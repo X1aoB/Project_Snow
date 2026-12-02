@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "client_version": "3.6.0.215",
+  "facts": [
+    {
+      "character_id": "78aa7ab99154",
+      "field": "height",
+      "value": "155cm",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/riki.txt#Key=testContent42@L44",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,16,1,1}@L46",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1161@L48",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl161@L218"
+      ]
+    },
+    {
+      "character_id": "6455a5dcff6a",
+      "field": "armor",
+      "value": "小天师",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl201_title@L245",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,20,1,1}@L51",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1191@L51",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl201@L243",
+        "Data/Source/character_armors/卜卜/小天师__d8ae840858e4.wikitext#L8"
+      ]
+    },
+    {
+      "character_id": "4370a74d6fda",
+      "field": "height",
+      "value": "180cm",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/riki.txt#Key=testContent7@L11",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,3,1,1}@L9",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1031@L9",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl031@L33",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,3,2,1}@L10",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1032@L10",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl032@L38",
+        "Data/Source/character_armors/妮塔/悸响__196629041daa.wikitext#L19"
+      ]
+    },
+    {
+      "character_id": "4370a74d6fda",
+      "field": "armor",
+      "value": "悸响",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl032_title@L40",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,3,2,1}@L10",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1032@L10",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl032@L38",
+        "Data/Source/character_armors/妮塔/悸响__196629041daa.wikitext#L8"
+      ]
+    },
+    {
+      "character_id": "43f05917bfa1",
+      "field": "armor",
+      "value": "姐姐大人",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl111_title@L135",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,11,1,1}@L31",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1111@L31",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl111@L133"
+      ]
+    },
+    {
+      "character_id": "8d5b5c3912bb",
+      "field": "height",
+      "value": "165cm",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/riki.txt#Key=testContent17@L21",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,7,1,1}@L22",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1071@L22",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl071@L88",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,7,2,1}@L23",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1072@L23",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl072@L93"
+      ]
+    },
+    {
+      "character_id": "cf0569ac6de9",
+      "field": "armor",
+      "value": "养生专家",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl101_title@L120",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,10,1,1}@L28",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1101@L28",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl101@L118"
+      ]
+    },
+    {
+      "character_id": "98322bd505f4",
+      "field": "armor",
+      "value": "观测者",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl141_title@L180",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,14,1,1}@L40",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1141@L42",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl141@L178"
+      ]
+    },
+    {
+      "character_id": "ca0144ccd81b",
+      "field": "armor",
+      "value": "星期三",
+      "evidence": [
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl021_title@L20",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/item/templates/card.txt#GPDL={1,2,1,1}@L6",
+        "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1021@L6",
+        "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl021@L18"
+      ]
+    }
+  ]
+}

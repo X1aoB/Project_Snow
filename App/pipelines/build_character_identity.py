@@ -1,4 +1,4 @@
-"""Build the always-on character identity card from the read-only wiki pages.
+"""Build the always-on character identity card from wiki pages and sourced facts.
 
 Every selectable character has armor pages under ``Data/Source/character_armors``;
 only some have a ``character_profiles`` page.  Facts a character must always know
@@ -21,7 +21,8 @@ from pathlib import Path
 APP_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_PATH = APP_ROOT / "backend/snow_app/mvp_character_registry.json"
 OUTPUT_PATH = APP_ROOT / "config/public_knowledge/character_identity.v1.json"
-KNOWLEDGE_VERSION = "snow-identity-2026-11-08.1"
+SUPPLEMENT_PATH = OUTPUT_PATH.with_name("character_identity_supplement.v1.json")
+KNOWLEDGE_VERSION = "snow-identity-2026-12-01.1"
 _TAGS = re.compile(r"<[^>]+>")
 _ROW = re.compile(r"<th[^>]*>((?:(?!</?th\b).)*?)</th>\s*<td[^>]*>(.*?)</td>", re.S)
 
@@ -76,7 +77,44 @@ def character_card(character: dict, armor_root: Path, data_root: Path) -> tuple[
     return card, problems
 
 
-def build(data_root: Path) -> tuple[dict, list[str]]:
+def apply_supplement(cards: list[dict], supplement: dict) -> list[str]:
+    """Merge individually sourced heights and armor names without replacing a wiki fact."""
+    if supplement.get("schema_version") != 1 or not isinstance(supplement.get("facts"), list):
+        return ["unsupported character identity supplement"]
+    by_id = {card["character_id"]: card for card in cards}
+    seen = set()
+    problems = []
+    for fact in supplement["facts"]:
+        if not isinstance(fact, dict):
+            problems.append("invalid supplement record")
+            continue
+        character_id, field, value = (fact.get(key) for key in ("character_id", "field", "value"))
+        refs = fact.get("evidence")
+        if (not isinstance(character_id, str) or character_id not in by_id
+                or field not in ("height", "armor") or not isinstance(value, str) or not value.strip()
+                or not isinstance(refs, list) or not refs or not all(isinstance(ref, str) and ref.strip() for ref in refs)):
+            problems.append(f"invalid supplement for {character_id} / {field}")
+            continue
+        card = by_id[character_id]
+        evidence_key = f"armor:{value}" if field == "armor" else field
+        key = (character_id, evidence_key)
+        if key in seen:
+            problems.append(f"duplicate supplement for {character_id} / {evidence_key}")
+            continue
+        seen.add(key)
+        if field == "height":
+            if not re.fullmatch(r"[1-9]\d{1,2}(?:\.\d+)?cm", value) or card.get(field, value) != value:
+                problems.append(f"invalid or conflicting height for {character_id}")
+                continue
+            card[field] = value
+        elif value not in card["armors"]:
+            card["armors"].append(value)
+        existing = card["evidence"].get(evidence_key, [])
+        card["evidence"][evidence_key] = list(dict.fromkeys([*existing, *refs]))
+    return problems
+
+
+def build(data_root: Path, supplement_path: Path = SUPPLEMENT_PATH) -> tuple[dict, list[str]]:
     registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))["characters"]
     armor_root = data_root / "Source/character_armors"
     cards, problems = [], []
@@ -86,12 +124,14 @@ def build(data_root: Path) -> tuple[dict, list[str]]:
         problems.extend(found)
         problems.extend(f"{character['display_name']}: missing {field}"
                         for field in ("birthday",) if field not in card)
+    supplement = json.loads(supplement_path.read_text(encoding="utf-8"))
+    problems.extend(apply_supplement(cards, supplement))
     payload = {
         "schema_version": 1,
         "knowledge_version": KNOWLEDGE_VERSION,
         "release_status": "active",
         "policy": {
-            "source": "read_only_wiki_armor_infobox",
+            "source": "read_only_wiki_armor_infobox_and_sourced_identity_supplement",
             "scope": "facts_a_character_always_knows_about_herself",
             "birthday_timezone": "Asia/Shanghai",
             "user_chat_can_modify": False,
