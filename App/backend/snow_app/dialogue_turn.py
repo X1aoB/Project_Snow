@@ -1,9 +1,10 @@
 """Pure turn interpretation; a frame describes intent, never authorizes facts."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import re
 from typing import Any, Literal, Mapping
+from . import story_recall
 
 Domain = Literal["casual", "canon_recall", "session_recall"]
 TimeScope = Literal["now", "past", "future", "hypothetical"]
@@ -180,6 +181,14 @@ def parse_turn_frame(message: str, *, communication_channel: str = "text") -> Tu
         clauses.append(TurnClause(f"c{len(clauses)}", text, domain, time_scope, negated, quoted, action))
     if not clauses:
         clauses = [TurnClause("c0", str(message or "").strip())]
+    if story_recall.enabled() and story_recall.question_clue(message):
+        # Quoted words remain non-actionable. A recent shared conversation,
+        # live action, or mixed present/future request keeps its original domain.
+        outside = [item for item in clauses if not item.quoted]
+        if outside and all(item.domain == "casual" and item.action == "none"
+                           and not item.negated and item.time_scope not in {"future", "hypothetical"}
+                           for item in outside):
+            clauses = [replace(item, domain="canon_recall", time_scope="past") for item in clauses]
     active = [item for item in clauses if not item.quoted and not item.negated] or clauses
     selected = next((item for item in active if item.domain == "canon_recall"), None)
     selected = selected or next((item for item in active if item.domain == "session_recall"), None) or active[-1]

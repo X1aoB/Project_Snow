@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -196,8 +197,18 @@ def _build_fixture(root: Path, version: str = "2026.08.14.1") -> Path:
     # These tests check release contents, not the host. The 12 GiB free-space floor stays on even with
     # enforce_disk_guard=False, and CI runners now mount /tmp with about 8 GiB, so report ample space here;
     # the floor itself is covered by test_free_space_floor_applies_without_the_ratio_guard.
-    with patch("scripts.build_data_release.shutil.disk_usage", return_value=AMPLE_DISK):
-        build_release(version, runtime, output_root, denylist, enforce_disk_guard=False)
+    fixture_data = root / "corpus-fixture" / "Data"
+    wiki_page = fixture_data / "Source/a.wikitext"
+    wiki_page.parent.mkdir(parents=True)
+    wiki_page.write_text("synthetic retained wording", encoding="utf-8")
+    locks = root / "fixture-retained.json"
+    locks.write_text(json.dumps({"schema_version": 1, "rows": [{
+        "local_path": documents[0]["local_path"], "line": 1,
+        "sha256": hashlib.sha256(wiki_page.read_bytes()).hexdigest(),
+    }]}), encoding="utf-8")
+    with (patch("scripts.build_data_release.shutil.disk_usage", return_value=AMPLE_DISK),
+          patch("scripts.build_data_release.RETAINED_WIKI_LINES", locks)):
+        build_release(version, runtime, output_root, denylist, enforce_disk_guard=False, data_root=fixture_data)
     return output_root / version
 
 
