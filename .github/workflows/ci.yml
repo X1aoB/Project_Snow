@@ -702,6 +702,7 @@ jobs:
             Start-Sleep -Seconds (10 * $attempt)
           }
       - run: npm audit --audit-level=high
+      - run: node --test test/desktop-archive.test.cjs
       - run: npm run smoke:brand
 
   gate:
