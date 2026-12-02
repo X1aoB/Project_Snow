@@ -2,8 +2,8 @@
   "schema_version": "project-snow-release-artifacts-1",
   "artifacts": {
     "data": {
-      "version": "2026.11.23.1",
-      "manifest_sha256": "a081b62590be8dabaa7db0e0e5c0bdfe24c24398799a8b26088299fdd7db58d7"
+      "version": "2026.12.01.1",
+      "manifest_sha256": "fc29b289e717ce767745d2496d3d7a8dbef726c01a132b74b23fd34e11ba460d"
     },
     "avatar": {
       "version": "2026.10.18.character.webp92.2",

@@ -4,8 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
+
+STORY_DATA_VERSION = "2026.12.01.1"
+STORY_PARENT_SHA256 = "a081b62590be8dabaa7db0e0e5c0bdfe24c24398799a8b26088299fdd7db58d7"
+STORY_PARENT_INVENTORY = "c669719eba9255bf3bd08296b655d6f118b5610d43e78384b8044b008f35acbb"
+STORY_TABLES = ("story/annotations.v1.json", "story/retained_lines.v1.json")
+STORY_TABLE_SHA256 = {
+    "story/annotations.v1.json": "2fa6adb3f616d10c447c46b41f7e7bdbeeb0b59b18274032493e6ec10a3f998f",
+    "story/retained_lines.v1.json": "40c890d43b7e2c5698f958c487bef9a716429a4422dfd713bb59f72f43a8f25a",
+}
+STORY_CHANGES = (
+    "Added position and speaker labels based on comparison with client story structure",
+    "Recorded fingerprints of selected BWiki lines for future source checks",
+)
 
 
 class DataReleaseError(RuntimeError):
@@ -32,6 +46,39 @@ def iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
             if not isinstance(row, dict):
                 raise DataReleaseError(f"non-object JSONL row in {path.name} at line {line_number}")
             yield row
+
+
+def require_public_document(row: dict[str, Any]) -> None:
+    if str(row.get("source_type", "")).startswith("game_") or (
+        row.get("source_origin") == "game" or (row.get("metadata") or {}).get("source_origin") == "game"
+    ):
+        raise DataReleaseError("game-source documents are outside the public data declaration")
+
+
+def _verify_story_extension(root: Path, manifest: dict[str, Any], paths: set[str], licenses: dict[str, Any]) -> None:
+    if not set(STORY_TABLES) <= paths or manifest.get("parent_manifest_sha256") != STORY_PARENT_SHA256:
+        raise DataReleaseError("story release is missing its parent or side tables")
+    replacements = {"ATTRIBUTION.jsonl", "LICENSES.json", *STORY_TABLES}
+    table_hashes = {row["path"]: row["sha256"] for row in manifest["files"] if row["path"] in STORY_TABLES}
+    if table_hashes != STORY_TABLE_SHA256:
+        raise DataReleaseError("story side tables differ from the reviewed release")
+    inherited = sorted(
+        (row for row in manifest["files"] if row["path"] not in replacements), key=lambda r: r["path"]
+    )
+    payload = {"statistics": manifest.get("statistics"), "files": inherited}
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != STORY_PARENT_INVENTORY:
+        raise DataReleaseError("story release does not preserve the approved parent corpus and indexes")
+    if not set(STORY_CHANGES) <= set(licenses["content"].get("modifications", [])):
+        raise DataReleaseError("story release modifications missing from licence declaration")
+    credits = {
+        row["source_local_path"]: set(row["modifications"])
+        for row in iter_jsonl(root / "ATTRIBUTION.jsonl")
+    }
+    for table, change in zip(STORY_TABLES, STORY_CHANGES, strict=True):
+        pages = json.loads((root / table).read_text(encoding="utf8"))["rows"]
+        if any(change not in credits.get(row["local_path"], ()) for row in pages):
+            raise DataReleaseError("story source page lacks its transformation credit")
 
 
 def _release_file(root: Path, relative: str) -> Path:
@@ -103,4 +150,6 @@ def verify_data_release(root: Path, expected_version: str | None = None) -> dict
     content_license = licenses.get("content") if isinstance(licenses, dict) else None
     if not isinstance(content_license, dict) or content_license.get("version") != "4.0":
         raise DataReleaseError("data content licence version is not verified")
+    if version == STORY_DATA_VERSION:
+        _verify_story_extension(root, manifest, seen, licenses)
     return manifest

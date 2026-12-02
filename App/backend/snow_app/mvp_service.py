@@ -35,6 +35,8 @@ import httpx
 
 from .chat_store import ConversationStore
 from . import dialogue_style
+from . import story_annotations
+from . import story_recall
 from .config import Settings
 from .factual_grounding import affirmative_clauses, relationship_body, relationship_evidence, unsupported_formal_claims
 from .generation_stream import (
@@ -4602,7 +4604,9 @@ class MVPService:
         character_id: str | None = None,
     ) -> bool:
         document_id = str(document.get("document_id") or "")
-        allowed_ids = set(view.get("retrieval_document_ids", []))
+        allowed_ids = view.get("retrieval_document_ids", [])
+        if not isinstance(allowed_ids, frozenset):
+            allowed_ids = set(allowed_ids)
         if document_id not in allowed_ids:
             # Runtime-enriched logistics pages may be absent from an old view
             # because their manifest relationship was empty.  Admit only a
@@ -5977,6 +5981,13 @@ class MVPService:
                 ranking_intents = ("daily",)
         documents = self._runtime_documents_by_id()
         candidates: dict[str, dict[str, Any]] = {}
+        clue = story_recall.question_clue(message) if story_recall.enabled() else None
+        if clue and (latest_requested or {"relationship", "logistics", "companion_social"}.intersection(intents)
+                     or (isinstance(style_context, dict) and style_context.get("status") in {"active", "unresolved"})):
+            clue = None
+        if clue:
+            view = {**view, "retrieval_document_ids": frozenset(view.get("retrieval_document_ids", []))}
+        story_matches = {}
         for hit in hits:
             document_id = str(hit.get("citation", {}).get("document_id") or "")
             document = documents.get(document_id)
@@ -5992,12 +6003,16 @@ class MVPService:
         # (typically hundreds, not the entire corpus) and makes explicit facts
         # retrievable even when the user's wording does not match a title.
         for document in documents.values():
-            if document.get("document_id") in candidates:
+            if not clue and document.get("document_id") in candidates:
                 continue
             if not self._allowed_document(document, view, style_context, character_id):
                 continue
-            if self._is_direct_document(document, character_id):
-                candidates[str(document["document_id"])] = self._hit_from_document(document)
+            document_id = str(document["document_id"])
+            strength = clue.match(document) if clue else 0
+            if strength and self.repository._is_allowed_context(document, character_id):
+                story_matches[document_id] = strength
+            if document_id not in candidates and (document_id in story_matches or self._is_direct_document(document, character_id)):
+                candidates[document_id] = self._hit_from_document(document)
 
         active_style = style_context if isinstance(style_context, dict) else {}
         active_costume_id = str(active_style.get("costume_id") or "")
@@ -6296,6 +6311,13 @@ class MVPService:
                 selected[replacement] = mandatory_hit
                 selected_ids.add(mandatory_id)
 
+        if story_matches:
+            # Preserve the ordinary ranked tail. A bounded source-grounded
+            # reservation lets adjacent passages survive the one-story quota.
+            proven = [candidates[i] for i in sorted(story_matches,
+                      key=lambda i: (story_matches[i], float(candidates[i].get("score") or 0), i), reverse=True)[:2]]
+            reserved = {h["citation"]["document_id"] for h in proven}
+            selected = (proven + [h for h in selected if h["citation"]["document_id"] not in reserved])[:max(1,min(limit,8))]
         return selected, intents
 
     def retrieve(
@@ -6494,7 +6516,8 @@ class MVPService:
                 if len(promoted_social_hits) >= max(1, min(limit, 12)):
                     break
             filtered = promoted_social_hits
-        if (frame is not None and not canon_clauses) or (frame is None and question_focus in {
+        legacy_story_question = frame is None and story_recall.enabled() and story_recall.question_clue(message)
+        if (frame is not None and not canon_clauses) or (frame is None and not legacy_story_question and question_focus in {
             "date_or_occasion",
             "food_or_drink",
             "shared_meal",
@@ -7312,7 +7335,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             remaining = max(0, evidence_budget - consumed)
             if not remaining:
                 break
-            evidence_text = record["text"][: min(per_document_limit, remaining)]
+            presented = record["text"]
+            if story_annotations.enabled():
+                index = story_annotations.release_index(self.runtime_root)
+                presented = story_annotations.render(index, record["document_id"], presented)
+            evidence_text = presented[: min(per_document_limit, remaining)]
             consumed += len(evidence_text)
             evidence.append({**record, "text": evidence_text})
         provisional = [

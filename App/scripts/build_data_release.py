@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -15,10 +16,18 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
-from backend.snow_app.data_release import file_sha256, iter_jsonl, verify_data_release
+from backend.snow_app.data_release import (
+    DataReleaseError,
+    file_sha256,
+    iter_jsonl,
+    require_public_document,
+    verify_data_release,
+)
 from backend.snow_app.mvp_policy import MVP_CHARACTERS
+from pipelines.check_story_evidence import verify_retained_lines
 
 
+RETAINED_WIKI_LINES = APP_ROOT / "config" / "story_evidence" / "retained_lines.v1.json"
 PUBLIC_CONTENT_LICENSE = "CC BY-NC-SA 4.0; page-specific notices take precedence"
 PUBLIC_LICENSE_URL = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
 PUBLIC_LICENSE_SOURCE = (
@@ -79,6 +88,7 @@ def publish_documents(
             document_id = str(row.get("document_id") or "")
             if not document_id:
                 raise RuntimeError("document release row is missing document_id")
+            require_public_document(row)
             document_ids.append(document_id)
             row["source_license"] = PUBLIC_CONTENT_LICENSE
             target.write(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
@@ -173,6 +183,18 @@ def validate_graph(nodes_path: Path, edges_path: Path) -> tuple[int, int]:
     return len(node_ids), edge_count
 
 
+def check_build_capacity(path: Path, *, allow_high_used_ratio: bool = False) -> None:
+    """Check disk usage on the requested volume, including paths yet to be created."""
+    resolved = path.resolve()
+    volume = next(parent for parent in (resolved, *resolved.parents) if parent.exists())
+    usage = shutil.disk_usage(volume)
+    used_ratio = (usage.total - usage.free) / usage.total
+    if usage.free < 12 * 1024**3 or (not allow_high_used_ratio and used_ratio >= 0.70):
+        raise DataReleaseError(
+            f"refusing data release: disk used={used_ratio:.1%}, free={usage.free / 1024**3:.1f} GiB"
+        )
+
+
 def build_release(
     version: str,
     runtime: Path,
@@ -181,14 +203,19 @@ def build_release(
     *,
     enforce_disk_guard: bool = True,
     source_review_path: Path | None = None,
+    data_root: Path | None = None,
 ) -> dict[str, Any]:
     runtime = runtime.resolve()
-    usage = shutil.disk_usage(runtime)
-    used_ratio = (usage.total - usage.free) / usage.total
-    if usage.free < 12 * 1024**3 or (enforce_disk_guard and used_ratio >= 0.70):
-        raise RuntimeError(
-            f"refusing data release: disk used={used_ratio:.1%}, free={usage.free / 1024**3:.1f} GiB"
-        )
+    check_build_capacity(runtime, allow_high_used_ratio=not enforce_disk_guard)
+    data_root = Path(data_root or os.environ.get("DATA_ROOT") or APP_ROOT.parent / "Data").resolve()
+    documents = runtime / "lakehouse" / "documents.jsonl"
+    if not documents.is_file():
+        raise RuntimeError(f"missing release artifacts: {documents}")
+    pages = {row.get("local_path") for row in iter_jsonl(documents)}
+    try:
+        verify_retained_lines(RETAINED_WIKI_LINES, data_root, pages)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"retained Wiki source check failed:\n{exc}") from exc
     output = (output_root / version).resolve()
     output.mkdir(parents=True, exist_ok=False)
     try:
@@ -318,6 +345,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("--runtime-root", type=Path, default=APP_ROOT / "runtime")
+    parser.add_argument("--data-root", type=Path, help="Wiki Data directory (defaults to DATA_ROOT or checkout Data)")
     parser.add_argument("--output-root", type=Path, default=APP_ROOT / "runtime" / "releases")
     parser.add_argument("--denylist", type=Path, default=APP_ROOT / "config" / "content_denylist.json")
     parser.add_argument(
@@ -339,6 +367,7 @@ def main() -> int:
             args.denylist,
             enforce_disk_guard=not args.allow_high_used_ratio,
             source_review_path=args.source_review,
+            data_root=args.data_root,
         )
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc

@@ -13,7 +13,8 @@
   },
   "devDependencies": {
     "electron": "44.9.3",
-    "electron-builder": "26.15.3"
+    "electron-builder": "26.15.3",
+    "tar": "file:tools/node-gyp-tar"
   },
   "build": {
     "appId": "com.projectsnow.mvp",
@@ -39,6 +40,14 @@
       ],
       "artifactName": "Xiaoji-Terminal-Preview-${version}.exe",
       "icon": "assets/xiaoji-icon.ico"
+    }
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "8.0.5"
+    },
+    "node-gyp": {
+      "tar": "$tar"
     }
   }
 }

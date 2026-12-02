@@ -253,10 +253,22 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Prepare corpus-free data contract fixture
         run: python scripts/prepare_ci_runtime.py --views
+      - name: Prepare the frozen 1.4.0 reader for synthetic rollback tests
+        run: |
+          baseline=625df63f40d3622864f43323cd0fa9e6f72aff9a
+          git fetch --no-tags --depth=1 origin "$baseline"
+          mkdir "$RUNNER_TEMP/snow-1.4.0-reader"
+          git -C .. archive "$baseline" App/backend | tar -x -C "$RUNNER_TEMP/snow-1.4.0-reader"
+          echo "SNOW_141_LEGACY_APP=$RUNNER_TEMP/snow-1.4.0-reader/App" >> "$GITHUB_ENV"
       - name: Validate data release and architecture contracts
         run: >-
           python -m pytest
           tests/test_data_release.py
+          tests/test_story_data_release.py
+          tests/test_full_build_retained_lines.py
+          tests/test_story_annotations.py
+          tests/test_story_recall_rank.py
+          tests/test_character_identity_supplement.py
           tests/test_style_release.py
           tests/test_style_corpus_audit.py
           tests/test_review_state_preservation.py
@@ -690,6 +702,7 @@ jobs:
             Start-Sleep -Seconds (10 * $attempt)
           }
       - run: npm audit --audit-level=high
+      - run: node --test test/desktop-archive.test.cjs
       - run: npm run smoke:brand
 
   gate:

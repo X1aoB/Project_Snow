@@ -4,8 +4,11 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
+from io import BytesIO, StringIO
 from pathlib import Path, PurePosixPath
+from unittest.mock import patch
 
 import pytest
 
@@ -127,6 +130,98 @@ def ready(staged, **options):
     return acceptance.prepare(
         paths, "green", CANDIDATE, CURRENT, evidence, now=NOW, execute=execute, **options
     )
+
+
+@pytest.fixture
+def story_candidate(staged, monkeypatch):
+    paths, execute, runtime, build, evidence, calls, write = staged
+    version = "fixture.story.data"
+    manifest_name = "releases/colours/green-manifest.json"
+    manifest = json.loads((paths.root / manifest_name).read_text())
+    manifest.update(app_version="1.4.1", data_version=version)
+    write(manifest_name, acceptance.encoded(manifest).decode())
+    pending_name = "releases/pending-candidate.json"
+    pending = json.loads((paths.root / pending_name).read_text())
+    pending["manifest_sha256"] = acceptance.sha256((paths.root / manifest_name).read_bytes())
+    write(pending_name, json.dumps(pending))
+    flags = dict.fromkeys(acceptance.STORY_FLAGS, "true")
+    environment = flags | {"PUBLIC_DATA_VERSION": version}
+    write("runtime/public-candidate.env", "".join(f"{key}={value}\n" for key, value in environment.items()))
+    for key, value in flags.items():
+        monkeypatch.setenv(key, value)
+    build.update(app_version="1.4.1", data_version=version)
+    evidence["story_release"] = {
+        "data_version": version,
+        "story_annotations_v1": True,
+        "story_recall_rank_v1": True,
+    }
+
+    def run_synthetic_container(command):
+        if command[1] != "exec":
+            return execute(command)
+        assert command[2:5] == [runtime["green"]["id"], "python", "-c"]
+        output = StringIO()
+        with patch("urllib.request.urlopen", return_value=BytesIO(acceptance.encoded(build))) as loopback:
+            with redirect_stdout(output):
+                exec(command[-1], {})
+        loopback.assert_called_once_with("http://127.0.0.1:8000/public/v1/build-info", timeout=10)
+        return output.getvalue()
+
+    return paths, run_synthetic_container, runtime, build, evidence, calls, write
+
+
+def test_story_forward_receipt_binds_both_flags_and_preserves_old_snapshots(story_candidate, monkeypatch):
+    receipt = approved(story_candidate)
+    paths, execute, _, _, evidence, _, _ = story_candidate
+    document = acceptance.load_receipt(paths, receipt["receipt_id"])
+    assert document["snapshot"]["story_release"] == evidence["story_release"]
+    assert "story_release" not in document["snapshot"]["public_environments"]["current"]
+    monkeypatch.setenv("PUBLIC_STORY_RECALL_RANK_V1", "false")
+    with pytest.raises(maintenance.MaintenanceError, match="running story"):
+        acceptance.verify(paths, "green", CANDIDATE, now=NOW, execute=execute)
+
+
+@pytest.mark.parametrize("key", tuple(acceptance.STORY_FLAGS))
+@pytest.mark.parametrize("value", (None, "false", "on"))
+def test_story_forward_requires_both_strictly_enabled_in_container(story_candidate, monkeypatch, key, value):
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    with pytest.raises(maintenance.MaintenanceError, match="running story"):
+        ready(story_candidate)
+
+
+@pytest.mark.parametrize("key", (*acceptance.STORY_FLAGS, "PUBLIC_DATA_VERSION"))
+def test_story_forward_rejects_incomplete_saved_compose_env(story_candidate, key):
+    path = story_candidate[0].root / "runtime/public-candidate.env"
+    lines = path.read_text().splitlines(True)
+    path.write_text("".join(line for line in lines if not line.startswith(key + "=")))
+    with pytest.raises(maintenance.MaintenanceError, match="Candidate environment"):
+        ready(story_candidate)
+
+
+def test_story_forward_rechecks_build_info_data_version(story_candidate):
+    receipt = ready(story_candidate)
+    paths, execute, _, build, _, _, _ = story_candidate
+    build["data_version"] = "fixture.old"
+    with pytest.raises(maintenance.MaintenanceError, match="data version"):
+        acceptance.approve(paths, receipt["receipt_id"], CURRENT, now=NOW, execute=execute)
+
+
+@pytest.mark.parametrize("change", ("missing", "wrong-version", "missing-flag", "non-boolean"))
+def test_story_forward_requires_exact_operator_evidence(story_candidate, change):
+    evidence = story_candidate[4]
+    if change == "missing":
+        del evidence["story_release"]
+    elif change == "wrong-version":
+        evidence["story_release"]["data_version"] = "other"
+    elif change == "missing-flag":
+        del evidence["story_release"]["story_annotations_v1"]
+    else:
+        evidence["story_release"]["story_annotations_v1"] = 1
+    with pytest.raises(maintenance.MaintenanceError, match="Candidate evidence"):
+        ready(story_candidate)
 
 
 @pytest.mark.parametrize("enabled", (False, True))
