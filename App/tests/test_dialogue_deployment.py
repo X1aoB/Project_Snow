@@ -216,6 +216,23 @@ def test_style_modes_are_frozen_and_roundtrip(builder):
     assert result.returncode == 0 and rebuilt == output
 
 
+def test_story_candidate_preserves_legacy_flags_and_freezes_two_switches(builder):
+    template = Path(__file__).resolve().parents[1] / "ops/candidate-flags/1.4.1.env"
+    overrides = template.read_text(encoding="utf8")
+    result, output = build(builder, override=overrides)
+    assert result.returncode == 0, result.stderr
+    snapshot = settings(output)
+    assert settings(overrides).items() <= snapshot.items()
+    for flag in ("PUBLIC_STORY_RECALL_RANK_V1", "PUBLIC_STORY_ANNOTATIONS_V1"):
+        assert snapshot[flag] == "true"
+        result, legacy = build(builder)
+        assert result.returncode == 0 and settings(legacy)[flag] == "false"
+        result, unchanged = build(builder, override=f"{flag}=typo\n", existing="prior\n")
+        assert result.returncode != 0 and unchanged == "prior\n"
+    result, rebuilt = build(builder, source=output)
+    assert result.returncode == 0 and rebuilt == output
+
+
 @pytest.mark.parametrize("setting", ["COPY=typo", "WINDOW=8", "COEFFICIENT=nan", "BOGUS=1"])
 def test_invalid_style_setting_preserves_snapshot(builder, setting):
     result, output = build(builder, override=f"PROJECT_SNOW_STYLE_{setting}\n", existing="prior\n")

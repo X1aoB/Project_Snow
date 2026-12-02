@@ -850,6 +850,8 @@ build_candidate_public_env() {
   public_voice_survey_v1=true
   # Freeze experimental dialogue settings into each colour snapshot.
   public_openai_parameter_adapter=on
+  public_story_recall_rank_v1=false
+  public_story_annotations_v1=false
   style_examples=static
   style_signature_guard=bubu_legacy
   style_signature_prompt=bubu_legacy
@@ -865,6 +867,12 @@ build_candidate_public_env() {
   style_keep_repeated_lines=true
   set_dialogue_experiment() {
     case "$1" in
+      PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1)
+        case "$2" in true|false) ;; *) return 1 ;; esac
+        case "$1" in
+          PUBLIC_STORY_RECALL_RANK_V1) public_story_recall_rank_v1="$2" ;;
+          PUBLIC_STORY_ANNOTATIONS_V1) public_story_annotations_v1="$2" ;;
+        esac ;;
       PUBLIC_OPENAI_PARAMETER_ADAPTER)
         case "$2" in on|off) ;; *) return 1 ;; esac
         public_openai_parameter_adapter="$2" ;;
@@ -934,6 +942,7 @@ build_candidate_public_env() {
       PUBLIC_CHAT_LATENCY_V2|PUBLIC_VERIFIED_BLOCK_STREAM|PUBLIC_MOTION_V2|\
       PUBLIC_DIALOGUE_DOMAINS_V2|PUBLIC_SCENE_ACTIONS_V2|PUBLIC_SESSION_MEMORY_V2|\
       PUBLIC_UI_SNOW_ADV|PUBLIC_PROACTIVE_MESSAGES_ENABLED|PUBLIC_BYOK_RETENTION_ENABLED|\
+      PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|\
       PUBLIC_VOICE_SURVEY_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*|\
       PUBLIC_APP_VERSION|PUBLIC_DATA_VERSION|PUBLIC_MEDIA_VERSION|PUBLIC_MEDIA_ROOT|\
       PUBLIC_EXPERIENCE_NOTICE_VERSION|PUBLIC_ARRIVAL_PROBABILITY|\
@@ -959,7 +968,7 @@ build_candidate_public_env() {
     esac
     public_seen="$public_seen$public_key|"
     case "$public_key" in
-      PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*)
+      PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*)
         set_dialogue_experiment "$public_key" "$public_value" || { echo "Invalid dialogue experiment setting." >&2; return 1; } ;;
       PUBLIC_ENABLED_PROVIDERS)
         public_enabled_providers="$public_value"
@@ -1058,14 +1067,14 @@ build_candidate_public_env() {
           case "$public_override_key" in
             PUBLIC_DIALOGUE_DOMAINS_V2|PUBLIC_SCENE_ACTIONS_V2|PUBLIC_SESSION_MEMORY_V2|PUBLIC_UI_SNOW_ADV|\
             PUBLIC_PROACTIVE_MESSAGES_ENABLED|PUBLIC_BYOK_RETENTION_ENABLED|PUBLIC_VOICE_SURVEY_V1|\
-            PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*) ;;
+            PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*) ;;
             *) echo 'Candidate dialogue flags contain a disallowed key.' >&2; return 1 ;;
           esac
           case "$public_override_seen" in
             *"|$public_override_key|"*) echo 'Candidate dialogue flags contain a duplicate key.' >&2; return 1 ;;
           esac
           case "$public_override_key" in
-            PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*)
+            PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*)
               set_dialogue_experiment "$public_override_key" "$public_override_value" || {
                 echo 'Invalid candidate dialogue experiment setting.' >&2; return 1
               } ;;
@@ -1173,6 +1182,8 @@ build_candidate_public_env() {
       "$public_ui_snow_adv" "$public_proactive_messages_enabled" "$public_byok_retention_enabled" || return 1
     printf 'PUBLIC_VOICE_SURVEY_V1=%s\n' "$public_voice_survey_v1" || return 1
     printf 'PUBLIC_OPENAI_PARAMETER_ADAPTER=%s\n' "$public_openai_parameter_adapter" || return 1
+    printf 'PUBLIC_STORY_RECALL_RANK_V1=%s\nPUBLIC_STORY_ANNOTATIONS_V1=%s\n' \
+      "$public_story_recall_rank_v1" "$public_story_annotations_v1" || return 1
     printf 'PROJECT_SNOW_STYLE_EXAMPLES=%s\n' "$style_examples" || return 1
     printf 'PROJECT_SNOW_STYLE_SIGNATURE_GUARD=%s\n' "$style_signature_guard" || return 1
     printf 'PROJECT_SNOW_STYLE_SIGNATURE_PROMPT=%s\n' "$style_signature_prompt" || return 1

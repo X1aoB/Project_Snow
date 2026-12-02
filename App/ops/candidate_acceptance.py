@@ -42,6 +42,10 @@ INTERFACE_FLAGS = {
     "PUBLIC_BYOK_RETENTION_ENABLED": "byok_retention_enabled",
     "PUBLIC_VOICE_SURVEY_V1": "voice_survey_v1",
 }
+STORY_FLAGS = {
+    "PUBLIC_STORY_RECALL_RANK_V1": "story_recall_rank_v1",
+    "PUBLIC_STORY_ANNOTATIONS_V1": "story_annotations_v1",
+}
 HASH = re.compile(r"^[0-9a-f]{64}$")
 FRONTEND_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -81,7 +85,7 @@ class DeadlineCommands:
         return run(command, timeout=min(20, remaining))
 
 
-def encoded(value: dict) -> bytes:
+def encoded(value: object) -> bytes:
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
@@ -138,7 +142,9 @@ def container_identity(colour: str, image: str, execute: Callable = run) -> dict
     return actual
 
 
-def public_environment_identity(paths: Paths, compose_environment: Path) -> dict:
+def public_environment_identity(
+    paths: Paths, compose_environment: Path, *, story_data_version: str | None = None
+) -> dict:
     # Compose reads the referenced file again when promoting/recreating an API.
     # Bind its bytes as well as the pointer; never include credential-bearing
     # environment values in receipts or Docker diagnostics.
@@ -155,6 +161,11 @@ def public_environment_identity(paths: Paths, compose_environment: Path) -> dict
     payload = read_payload(source)
     identity = {"path": str(source), "sha256": sha256(payload)}
     values = read_environment(source)
+    if story_data_version is not None and (
+        values.get("PUBLIC_DATA_VERSION") != story_data_version
+        or any(values.get(key) != "true" for key in STORY_FLAGS)
+    ):
+        raise MaintenanceError("Candidate environment differs from the story flags or signed data version")
     if any(key in values for key in DIALOGUE_FLAGS):
         if any(values.get(key) not in {"true", "false"} for key in DIALOGUE_FLAGS):
             raise MaintenanceError("Acceptance requires all dialogue rollout flags as strict booleans")
@@ -222,27 +233,52 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
         raise MaintenanceError("Candidate manifest, stage receipt and reservation disagree")
     candidate = container_identity(colour, public_image, execute)
     probe = (
-        "import json, urllib.request; "
+        "import json, os, urllib.request; "
         "r=urllib.request.urlopen('http://127.0.0.1:8000/public/v1/build-info', timeout=10); "
-        "print(json.dumps(json.load(r)))"
+        "build=json.load(r); "
     )
+    story_release = manifest.get("app_version") == "1.4.1"
+    if story_release:
+        # Inspect only these two allowlisted variables in the running container.
+        probe += (
+            "build['story_features']={name: os.getenv(key) == 'true' "
+            f"for key, name in {STORY_FLAGS!r}.items()}}; "
+        )
+    probe += "print(json.dumps(build))"
     build = json.loads(execute(["docker", "exec", candidate["id"], "python", "-c", probe]))
     if build.get("revision") != commit or build.get("app_version") != manifest.get("app_version"):
         raise MaintenanceError("Running candidate build identity differs from the signed release")
     if frontend_identity(build.get("frontend")) != frontend:
         raise MaintenanceError("Running candidate frontend differs from the signed release")
-    return {
+    story_data_version = None
+    if story_release:
+        story_data_version = manifest.get("data_version")
+        if (
+            not isinstance(story_data_version, str)
+            or not story_data_version
+            or build.get("data_version") != story_data_version
+        ):
+            raise MaintenanceError("Running story candidate data version differs from the signed release")
+        expected = dict.fromkeys(STORY_FLAGS.values(), True)
+        if encoded(build.get("story_features")) != encoded(expected):
+            raise MaintenanceError("Both running story candidate flags must be enabled")
+    observed = {
         "files": {name: sha256(payload) for name, payload in payloads.items()},
         "public_environments": {
             "current": public_environment_identity(paths, paths.root / "runtime" / "compose.env"),
             "candidate": public_environment_identity(
-                paths, paths.root / "runtime" / "colours" / f"{colour}.compose.env"
+                paths,
+                paths.root / "runtime" / "colours" / f"{colour}.compose.env",
+                story_data_version=story_data_version,
             ),
         },
         "candidate_container": candidate,
         "current_container": container_identity(active["colour"], active["image"], execute),
         "frontend": frontend,
     }
+    if story_release:
+        observed["story_release"] = {"data_version": build["data_version"], **build["story_features"]}
+    return observed
 
 
 def load_receipt(paths: Paths, identifier: str) -> dict:
@@ -302,6 +338,10 @@ def prepare(
     ):
         raise MaintenanceError("Candidate evidence must identify this release and pass every required check")
     observed = snapshot(paths, colour, commit, expected_current, execute)
+    if "story_release" in observed and encoded(evidence.get("story_release")) != encoded(
+        observed["story_release"]
+    ):
+        raise MaintenanceError("Candidate evidence differs from the running story flags or data version")
     rollout = observed["public_environments"]["candidate"].get("rollout_features")
     if rollout is not None and (evidence.get("rollout_features") != rollout
                                 or any(type(value) is not bool for value in (evidence.get("rollout_features") or {}).values())):

@@ -31,6 +31,21 @@
 `{"ui_snow_adv": true}`，值必须与实际环境的严格布尔值一致。已有的三项对话开关仍通过
 `rollout_features` 记录；开启新界面不会代替或重置它们。改变候选环境会使已有回执失效。
 
+向前发布 1.4.1 时，证据还须写入以下 `story_release` 字段。维护者填写已确认的实际
+数据版本。验收脚本读取候选容器的 `build-info.data_version`，核对签名 manifest 及该色
+Compose 引用的环境文件，再检查运行容器及该环境文件内两个开关均为小写 `true`。
+准备、批准及晋级前的复核均执行这些检查。
+
+```json
+{
+  "story_release": {
+    "data_version": "2026.12.01.1",
+    "story_recall_rank_v1": true,
+    "story_annotations_v1": true
+  }
+}
+```
+
 以下命令中的 SHA 和回执 ID 必须替换为实际完整值。脚本只在 Linux root 下执行，使用既有发布锁；
 不要在已持锁的父进程内运行 `prepare` 或 `approve`。
 
