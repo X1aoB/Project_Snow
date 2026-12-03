@@ -1,6 +1,6 @@
 # 小吉终端 1.4.1 发布验证
 
-本次改动基于 `625df63f40d3622864f43323cd0fa9e6f72aff9a`。当前为本机验证阶段。GitHub CI、线上当前 SHA、候选回执和可重建回退锚点须在实际发布时记录。公告预检分为本机内容预览与签名后两个真实提交之间的检查。后者才可用于候选回执。
+本次改动基于 `625df63f40d3622864f43323cd0fa9e6f72aff9a`。本机回归、签名提交和 PR 验证已完成。候选回执须绑定实际主线构建、当时的线上 SHA、可重建的回退锚点，以及这两个提交之间的公告预检。
 
 ## 检索、语料与身份
 
@@ -63,6 +63,12 @@
 与 CI data 作业相同的 11 个测试模块使用合成输入运行，64 项及 3 个子测通过，4 项因本机缺少隔离 Neo4j 跳过。专用与通用构建器的测试覆盖默认 70% 边界、启用例外且可用恰好 12 GiB、低于下限一字节，以及从构建到绑定期间空间跌破下限。详见 `runtime/release-1.4.1/package/ci-data-1202.xml` 与 `capacity-guard-final.xml`。
 
 绑定正式包后，服务与部署回归按与首轮相同的受影响用例重跑，使用合成数据、Git Bash、独立临时目录和冻结的 1.4.0 读取器。合计 409 项及 757 个子测通过，9 项因本机环境条件跳过，0 个失败。JUnit 与环境清单位于 `runtime/release-1.4.1/package/post-pin-integration-20261202/`。另在正式新包上关闭排序、标注，用同一冻结开发集重放检索，对照 1.4.0 父包响应的字节长度、整体摘要和逐字段摘要。102/102 道开发题完整响应逐字节一致，供应商调用为零。逐题比较记录位于 `runtime/release-1.4.1/package/child-off-byte-check.json`。本轮重放只使用开发集。
+
+## Windows 桌面夜测
+
+12 月 1 日的夜测在 `npm audit --audit-level=high` 检出 cross-spawn 的严重级别问题。12 月 2 日同一步又检出 tar 的高危问题。两次运行均使用 1.4.0 主线。桌面依赖已更新至 cross-spawn 7.1.2 和 tar 8.0.5，node-gyp 的适配层保留了流式解包接口。[12 月 1 日夜测](https://github.com/X1aoB/Project_Snow/actions/runs/46609268877) · [12 月 2 日夜测](https://github.com/X1aoB/Project_Snow/actions/runs/46912446162)
+
+Windows 本机用 Node 22.23.5 和 npm 10.9.9 从锁文件安装，审计结果为 0 个严重、0 个高危、6 个中危。普通文件归档、流式头文件安装、错误传递和 Electron 品牌窗口均通过测试。修复提交 `0753363e` 通过 Windows 桌面作业、完整夜测和 PR 检查。#127 的合并提交为 `328adcde`，Git 树与通过检查的提交一致。[完整夜测](https://github.com/X1aoB/Project_Snow/actions/runs/46926644720) · [PR 检查](https://github.com/X1aoB/Project_Snow/actions/runs/46929690884) · [PR #127](https://github.com/X1aoB/Project_Snow/pull/127)
 
 ## 签名、候选与生产
 
