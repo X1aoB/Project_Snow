@@ -19,4 +19,8 @@
 
 正式包位于 `App/runtime/releases/2026.12.01.1`。大小 297,948,662 字节，manifest 的 SHA-256 为 `fc29b289e717ce767745d2496d3d7a8dbef726c01a132b74b23fd34e11ba460d`。实际生成的摘要已写入发行指针。两版校验器通过，两个读取器完成真实父、新、父读回。文件与标注差异见 `runtime/release-1.4.1/package/payload-1202.json`，六次读取记录见同目录 `reader-old-new-old.json`。线上的新服务索引与原有可回退索引需在 stage 时分别核验。
 
-本次 pin 后的集成 JUnit、容量边界与开发集的真实包回归位置见[本机发布验证](../release-1.4.1-validation.md)。签名计划和各次预期 tree 见本机 `App/runtime/release-1.4.1/pre-sign/signing-plan.json`。签名后推进远端 CI、服务器容量检查和候选验收。上传前和 stage 前均以服务器原有检查为准，失败即停下报告小B。[发布验证](../release-1.4.1-validation.md)
+本次固定版本后的集成 JUnit、容量边界与开发集真实包回归见[本机发布验证](../release-1.4.1-validation.md#本机构建后的回归证据)。代码与数据变更的签名计划保存在本机 `App/runtime/release-1.4.1/pre-sign/signing-plan.json`。
+
+## 12 月 3 日生产交接
+
+小B批准具体候选后，蓝色生产切到 `a75b14340637808919795238b31ea90030521929`，数据为 `2026.12.01.1`。上传、暂存和晋级三次均通过服务器容量检查。现场核对了新服务索引、旧锚点、正式开关、三道回忆题、公开公告及上线后十分钟的监控。逐项结果、限制与证据文件列于[生产验收](../release-1.4.1-validation.md#候选验收与生产晋级)。
