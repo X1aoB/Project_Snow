@@ -50,7 +50,7 @@ RUN pip install --no-cache-dir --upgrade \
         /opt/venv/lib/python3.12/site-packages/wheel \
         /opt/venv/lib/python3.12/site-packages/wheel-*.dist-info
 
-FROM system-base
+FROM system-base AS source-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -67,3 +67,21 @@ COPY --from=builder --chown=10001:10001 /models /models
 COPY infra/embedding_service.py /app/embedding_service.py
 USER embedding
 CMD ["python", "-m", "uvicorn", "embedding_service:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# BuildKit uses the approved model and Python environment for this security update.
+# The complete source recipe remains available with --target source-runtime.
+FROM ghcr.io/x1aob/project_snow-embedding@sha256:31b1263b50684aa368c3d324a33c6addb223767512dd85b3d886b74cffda9cd6 AS patched-runtime
+
+# CI supplies the fingerprint of the current build context with --label.
+LABEL io.project-snow.embedding-inputs-sha256=""
+USER root
+RUN set -eu; \
+    other_packages() { dpkg-query -W -f='${Package} ${Architecture} ${Version}\n' | sed '/^libzstd1 /d'; }; \
+    before="$(other_packages)"; \
+    apt-get update; \
+    apt-get install -y --only-upgrade --no-install-recommends --no-remove libzstd1; \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
+    test "$before" = "$(other_packages)"; \
+    rm -rf /var/lib/apt/lists/*
+COPY infra/embedding_service.py /app/embedding_service.py
+USER embedding

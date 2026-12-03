@@ -98,6 +98,7 @@ jobs:
           tests/test_change_classifier.py
           tests/test_prepare_embedding_context.py
           tests/test_approved_embedding_baseline.py
+          tests/test_verify_embedding_model_files.py
           tests/test_release_manifest.py
           tests/test_frontend_release_contracts.py
           tests/test_candidate_acceptance.py
@@ -479,6 +480,7 @@ jobs:
             docker rm -f snow-embedding snow-embedding-old >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
+          python App/scripts/verify_embedding_model_files.py --compare-images "$PREVIOUS_REFERENCE" project-snow-embedding:ci
           docker run -d --name snow-embedding -p 18001:8000 project-snow-embedding:ci
           docker run -d --name snow-embedding-old -p 18002:8000 "$PREVIOUS_REFERENCE"
           for port in 18001 18002; do
