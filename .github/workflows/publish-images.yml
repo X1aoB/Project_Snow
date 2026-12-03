@@ -162,6 +162,7 @@ jobs:
           trap cleanup EXIT
           docker pull "$IMAGE@$NEW_DIGEST"
           docker pull "$IMAGE@$PREVIOUS_DIGEST"
+          python App/scripts/verify_embedding_model_files.py --compare-images "$IMAGE@$PREVIOUS_DIGEST" "$IMAGE@$NEW_DIGEST"
           docker run -d --name snow-embedding-new -p 18001:8000 "$IMAGE@$NEW_DIGEST"
           docker run -d --name snow-embedding-old -p 18002:8000 "$IMAGE@$PREVIOUS_DIGEST"
           for port in 18001 18002; do

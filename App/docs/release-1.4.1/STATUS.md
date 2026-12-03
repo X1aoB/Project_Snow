@@ -10,6 +10,7 @@
 | 身份卡 | 3 项身高与 6 套玩家可用装甲已核对并重新生成，真实 Data 的 --check 通过。参见 [HANDOFF-identity](HANDOFF-identity.md)。|
 | 后续资料 | 16 项说明已交付至 Reserve_Snow/prototype/report/后续可用资料-逆向文本.md。36 个包复算 SHA-256，50 条成员定位实提。参见 [HANDOFF-future](HANDOFF-future.md)。|
 | 版本与发布 | 按小B 12 月 2 日的本机授权已构建并固定 `2026.12.01.1`。构建前 C 盘使用率 90.54%，可用 87.64 GiB。两个版本实读父包、新包，再回退父包，8,799 个文档 ID 及 FTS 结果一致。参见 [HANDOFF-release](HANDOFF-release.md)。|
+| 共享嵌入服务 | #128 合并后的发布扫描在旧镜像检出 libzstd1。服务器实测宿主机已安装 Debian 修订，运行中的嵌入容器仍为旧版。本轮修补容器并校验原模型，跟踪见 [HANDOFF-embedding-security](HANDOFF-embedding-security.md)。|
 
 小B已撤回删除要求。D10 的 28 个位置全部保留，其中 17 个涉及亲密叙述或上下文，另外 11 个涉及称呼、地点或其他措辞。D2 与 D3 的逐行记录区分了可找到历史补丁的情况，以及仅能证明当前文本有别的情况。D4 三个说话人标注来自 Claude 的补充。
 

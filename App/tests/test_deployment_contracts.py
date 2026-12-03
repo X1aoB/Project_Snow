@@ -3264,6 +3264,10 @@ require_runner_controller_binding
         self.assertIn("docker/login-action@", workflow)
         self.assertIn("Resolve approved shared embedding baseline", workflow)
         self.assertIn(
+            'verify_embedding_model_files.py --compare-images "$PREVIOUS_REFERENCE" project-snow-embedding:ci',
+            workflow,
+        )
+        self.assertIn(
             "python App/scripts/compare_embedding_vectors.py compare embed-old.json embed-new.json",
             workflow,
         )
@@ -3302,6 +3306,10 @@ require_runner_controller_binding
         # When the embedding image is rebuilt, publish must prove the pushed
         # digest matches the previously released vectors before the manifest.
         self.assertIn("Prove the new embedding image matches the previously released vectors", release)
+        self.assertIn(
+            'verify_embedding_model_files.py --compare-images "$IMAGE@$PREVIOUS_DIGEST" "$IMAGE@$NEW_DIGEST"',
+            release,
+        )
         self.assertIn(
             "python App/scripts/compare_embedding_vectors.py compare embed-old.json embed-new.json",
             release,

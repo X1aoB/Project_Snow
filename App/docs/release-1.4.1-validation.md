@@ -70,6 +70,10 @@
 
 Windows 本机用 Node 22.23.5 和 npm 10.9.9 从锁文件安装，审计结果为 0 个严重、0 个高危、6 个中危。普通文件归档、流式头文件安装、错误传递和 Electron 品牌窗口均通过测试。修复提交 `0753363e` 通过 Windows 桌面作业、完整夜测和 PR 检查。#127 的合并提交为 `328adcde`，Git 树与通过检查的提交一致。[完整夜测](https://github.com/X1aoB/Project_Snow/actions/runs/46926644720) · [PR 检查](https://github.com/X1aoB/Project_Snow/actions/runs/46929690884) · [PR #127](https://github.com/X1aoB/Project_Snow/pull/127)
 
+## 共享嵌入镜像
+
+主线发布的 Trivy 扫描检出 libzstd1 安全问题。实际服务器上，宿主机已安装 Debian 修订，共享容器仍带旧包。构建、模型逐文件比对、向量校验及服务器维护证据按镜像摘要记录。见[共享服务交接](release-1.4.1/HANDOFF-embedding-security.md)。
+
 ## 签名、候选与生产
 
 1. 容量、真实包验证、回归与预期 tree 核实后，等小B说「我在电脑前」才签名提交。随后推送、开 PR、等待 CI 全绿、合并，核对 required-checks 与 release-proof 对应实际合并 SHA。

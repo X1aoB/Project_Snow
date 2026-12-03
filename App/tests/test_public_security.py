@@ -117,6 +117,27 @@ class PublicSecurityTests(TestCase):
         self.assertIn("/opt/venv/lib/python3.12/site-packages/setuptools", embedding_dockerfile)
         self.assertIn("/opt/venv/lib/python3.12/site-packages/wheel", embedding_dockerfile)
 
+    def test_default_embedding_image_patches_the_approved_runtime(self) -> None:
+        app_root = Path(__file__).resolve().parents[1]
+        dockerfile = (app_root / "infra" / "embedding.Dockerfile").read_text(encoding="utf-8")
+        source, final = dockerfile.rsplit("\nFROM ", 1)
+        self.assertIn("FROM system-base AS source-runtime", source)
+        base, instructions = final.split("\n", 1)
+        self.assertEqual(
+            base,
+            "ghcr.io/x1aob/project_snow-embedding@sha256:"
+            "31b1263b50684aa368c3d324a33c6addb223767512dd85b3d886b74cffda9cd6 AS patched-runtime",
+        )
+        self.assertIn('LABEL io.project-snow.embedding-inputs-sha256=""', instructions)
+        self.assertIn("--only-upgrade --no-install-recommends --no-remove libzstd1", instructions)
+        self.assertIn("dpkg --compare-versions", instructions)
+        self.assertIn("ge '1.5.7+dfsg-1+deb13u1'", instructions)
+        self.assertIn('test "$before" = "$(other_packages)"', instructions)
+        copies = [line for line in instructions.splitlines() if line.startswith("COPY ")]
+        self.assertEqual(copies, ["COPY infra/embedding_service.py /app/embedding_service.py"])
+        users = [line for line in instructions.splitlines() if line.startswith("USER ")]
+        self.assertEqual(users, ["USER root", "USER embedding"])
+
     def test_local_public_compose_uses_turnstile_test_keys_only(self) -> None:
         app_root = Path(__file__).resolve().parents[1]
         local_compose = yaml.safe_load((app_root / "compose.yml").read_text(encoding="utf-8"))
