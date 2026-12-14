@@ -1,0 +1,266 @@
+"""The real pages on the real application, on a loopback port.
+
+Only four things are made up: what the model says, the recording of a line, the character data, and mail. So these tests
+see the same routes, the same checks and the same database rows as a visitor does, and can count what would cost money.
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import socket
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import replace
+from urllib.parse import urlsplit
+
+import httpx
+import uvicorn
+from PIL import Image, ImageChops
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.staticfiles import StaticFiles
+
+from backend.snow_app.accounts.runtime import create_local_schema
+from backend.snow_app.config import Settings
+from backend.snow_app.group_generation import GroupSources
+from backend.snow_app.public_main import create_app
+from backend.snow_app.voice_pay.pricing import billable_characters
+from backend.snow_app.voice_pay.providers import SynthesisResult
+from backend.snow_app.voice_v1.providers import ai_wave
+from backend.snow_app.voice_v1.security import Voice
+from scripts.prepare_ci_runtime import load_registry, write_character_views
+from scripts.serve_communicator_200 import production_policy
+from tests.group_fixtures import Sources
+from tests.test_accounts_store import OLD_KEY
+from tests.test_public_api import _settings
+from tests.test_voice_draw import FakeBailian
+
+KEY = "sk-synthetic-browser-tests-only"
+VOICE_KEY = "sk-synthetic-bailian-voices-only"
+POLICY = production_policy()
+NAMES = {row["display_name"]: row["character_id"] for row in load_registry()["characters"]}
+LIFU, MIYA, FENNI = NAMES["里芙"], NAMES["米娅"], NAMES["芬妮"]
+GROUP_FEATURES = ("mentions", "quote", "stickers", "topic", "invite", "shared_memory", "proactive", "gathering_tools", "continue_chat", "group_profile", "unread_time")
+
+
+class Site:
+    """`spent` lists everything a visitor would pay for: one entry per model call and per synthesis."""
+
+    def __init__(self, folder, **changes):
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.origin = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        self.spent: list[tuple[str, str]] = []
+        self.reply = lambda message: f"我听见了：{message}"
+        self.group_line = lambda speaker: "大家好呀。"
+        self.replies_as: list[str] = []  # what each chat request asked for: "" or "voice"
+        self.hold = threading.Event()  # cleared: the model is still thinking
+        self.hold.set()
+        # Alibaba for voices drawn with the visitor's own Bailian key.
+        self.vendor = FakeBailian(VOICE_KEY)
+        (folder / "objects").mkdir(exist_ok=True)
+        flags = dict.fromkeys(("dialogue_domains_v2", "scene_actions_v2", "session_memory_v2", "ui_snow_adv", "proactive_messages_enabled", "byok_retention_enabled",
+                               "group_chat_v1", "gathering_v1", "accounts_v1", "cloud_records_v1", "voice_billing_v1"), True)
+        settings = replace(_settings(), public_origin=self.origin, development_origins=(), turnstile_site_key="",
+                           database_url=f"sqlite+pysqlite:///{(folder / 'site.sqlite3').as_posix()}", account_keys=OLD_KEY,
+                           cloud_object_root=folder / "objects", **{**flags, "group_features": GROUP_FEATURES, "enabled_providers": ("deepseek", "openai"), **changes})
+        # The application serializes its SQLite work on one thread. A browser can close
+        # before a request finishes, so never borrow its connection on the test thread.
+        self.test_database = create_engine(settings.database_url, poolclass=NullPool)
+        write_character_views(load_registry(), folder / "mvp/character_views.jsonl")
+        self.app = app = create_app(settings, replace(Settings.from_environment(), runtime_root=folder, data_root=folder))
+        app.user_middleware.append(Middleware(BaseHTTPMiddleware, dispatch=self._in_front))
+        if settings.accounts_v1:
+            create_local_schema(app.state.account_gate.accounts.engine)
+        app.state.chat_service.chat = self._chat
+        sources = Sources()
+        sources.registry = lambda known=GroupSources(None).registry(): known
+        sources.available_ids = set(sources.registry())
+        app.state.group_service.sources = sources
+        client = httpx.AsyncClient(transport=httpx.MockTransport(self._model))
+
+        async def connected():
+            return client
+        app.state.provider_http._for_current_loop = connected
+        app.state.voice_sockets = self._speech  # her speech, over the fake task protocol
+        if settings.voice_billing_v1:
+            app.state.speech.open([Voice(key=f"test-{person}", character_id=person, provider="local", model="qwen-audio-3.1-tts-plus", kind="private_clone",
+                                         source_sha256="0" * 64, provider_voice="synthetic") for person in (LIFU, MIYA, FENNI)], self, private_loopback=True, demo=True)
+
+    @staticmethod
+    async def _in_front(request, call_next):
+        request.state.local_preview_byok = request.url.path == "/public/v1/byok/session"  # no human check
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = POLICY
+        return response
+
+    async def _chat(self, request, subject, provider, api_key, *, gate_reserved=False, v2_context=None):
+        assert api_key == KEY or provider.provider_id == "codex_subscription"
+        self.spent.append(("chat", request.message))
+        self.replies_as.append(request.reply_as)
+        while not self.hold.is_set():
+            await asyncio.sleep(.02)
+        places = (v2_context or {}).get("movement_catalog") or []
+        blocks = [{"type": "speech" if request.communication_channel == "in_person" else "message", "text": self.reply(request.message)}]
+        return {"request_id": str(request.request_id), "character_id": request.character_id, "answer": blocks[0]["text"], "content_blocks": blocks,
+                "communication_channel": request.communication_channel, "state_package": request.state_package, "expression_state": "gentle_smile", "stage_motion": "none",
+                "usage": {"provider_calls": 1, "total_tokens": 120}, "diagnostics": {"timings_ms": {"provider_http_calls": 1}},
+                **({"_v2_interaction_decision": {"decision": "accept_now", "location_id": places[0]["location_id"], "activity_id": places[0]["activity_id"]}} if places else {})}
+
+    def _speech(self, url, headers):
+        """The vendor's socket, with every line it is asked to read counted as spent: speech is what costs."""
+        connection, site = self.vendor.socket(url, headers), self
+        send = connection.send
+
+        async def counted(raw):
+            message = json.loads(raw)
+            if message["header"]["action"] == "continue-task":
+                site.spent.append(("voice", message["payload"]["input"]["text"]))
+            await send(raw)
+        connection.send = counted
+        return connection
+
+    def _model(self, request):
+        if request.url.path.endswith("/customization"):
+            return self.vendor(request)
+        assert request.headers["authorization"] == f"Bearer {KEY}"
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "deepseek-chat", "created": 1}, {"id": "deepseek-chat-2", "created": 2}]})
+        content = json.loads(request.content)["messages"][-1]["content"]
+        try:
+            prompt = json.loads(content)
+        except ValueError:
+            prompt = {}
+        if "eligible" in prompt:
+            self.spent.append(("director", ""))
+            answer = json.dumps({"speakers": []})
+        elif "speaker" in prompt:
+            self.spent.append(("group", prompt["speaker"]))
+            gathering = prompt.get("channel", prompt.get("communication_channel")) == "in_person" or '"speech"' in content
+            answer = json.dumps({"speaker": prompt["speaker"], "content_blocks": [{"type": "speech" if gathering else "message", "text": self.group_line(prompt["speaker"])}], "used_document_ids": [],
+                                 **({"expression_state": "happy", "stage_motion": "none"} if gathering else {})}, ensure_ascii=False)
+        else:
+            self.spent.append(("letter", ""))
+            answer = "今天的风很舒服。你在忙吗？"
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
+
+    def synthesize(self, line, voice):
+        self.spent.append(("speech", line.text))
+        return SynthesisResult(ai_wave(bytes(24000), 24000), billable_characters(line.text))
+
+    def serve(self, folder):
+        """Other pages from now on, for example those of an older release. Nothing else changes."""
+        for route in self.app.routes:
+            if place := {"public_frontend": "public_frontend", "shared_immersive_design": "frontend/shared", "shared_immersive_assets": "frontend/assets/immersive"}.get(getattr(route, "name", "")):
+                route.app = StaticFiles(directory=folder / place, html=place == "public_frontend")
+
+    def count(self, kind):
+        return sum(item == kind for item, _ in self.spent)
+
+    @contextmanager
+    def running(self):
+        server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", access_log=False, log_level="critical", proxy_headers=False))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [self.listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 20
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert server.started
+            yield self
+        finally:
+            self.hold.set()
+            server.should_exit = True
+            thread.join(10)
+            if thread.is_alive():
+                raise RuntimeError("The synthetic site did not stop")
+            # The application uses a StaticPool. Release its last SQLite file
+            # handle before a short-lived test directory is removed on Windows.
+            self.app.state.public_store.engine.dispose()
+            self.test_database.dispose()
+
+
+class Visitor:
+    """One browser profile. `errors` collects what a visitor should never cause: script errors, forbidden loads and unexpected answers."""
+
+    def __init__(self, site, browser, *, phone=False, letters=False, **options):
+        self.site, self.errors = site, []
+        self.context = browser.new_context(viewport={"width": 390, "height": 844} if phone else {"width": 1280, "height": 800}, is_mobile=phone, has_touch=phone, locale="zh-CN",
+                                           reduced_motion="reduce", **options)
+        self.context.set_default_timeout(12000)
+        self.context.route("**/*", lambda route: route.continue_() if urlsplit(route.request.url).hostname == "127.0.0.1" else route.abort())
+        self.context.add_init_script("localStorage.setItem('project-snow-public:welcome:2', 'seen');")
+        self.context.add_init_script("document.addEventListener('securitypolicyviolation', event => console.error('policy', event.effectiveDirective, event.blockedURI, event.sourceFile, event.lineNumber));")
+        self.letters = letters
+        self.page = self.open()
+
+    def open(self, address="#home"):
+        page = self.context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(f"script: {error}"))
+        page.on("console", lambda line: self.errors.append(line.text) if line.text.startswith("policy ") else None)
+        page.on("response", lambda answer: self.errors.append(f"{answer.status} {urlsplit(answer.url).path}") if answer.status >= 400 else None)
+        if not self.letters:  # Messages that arrive on their own have their own test; elsewhere they would disturb the counting.
+            page.route("**/public/v2/letters", lambda route: route.fulfill(status=429, json={"detail": {"code": "letter_visit_limit"}}))
+        page.goto(f"{self.site.origin}/{address}")
+        self.started(page)
+        return page
+
+    def run(self, body, value=None, page=None):
+        """Run a function body in the page with `host`, the surface that every page module gets."""
+        return (page or self.page).evaluate("async value => { const host = window.__projectSnowTest?.host, wait = ms => new Promise(done => setTimeout(done, ms)); " + body + " }", value)
+
+    def until(self, body, value=None, page=None, seconds=10):
+        """Ask again until the answer is something. Playwright's own waiting awaits no promise and needs eval, which the policy forbids."""
+        deadline = time.monotonic() + seconds
+        while not (answer := self.run(body, value, page)):
+            assert time.monotonic() < deadline, f"never happened: {body}"
+            (page or self.page).wait_for_timeout(40)
+        return answer
+
+    def started(self, page=None):
+        self.until("return host?.state.characters.length > 0", page=page)
+
+    def connect(self, page=None):
+        page = page or self.page
+        self.run("void host.openConnect();", page=page)
+        sheet = page.locator("dialog[open]")
+        sheet.locator("input[type=password]").fill(KEY)
+        sheet.get_by_role("button", name="接通", exact=True).click()
+        sheet.wait_for(state="detached")
+
+    def say(self, text, page=None):
+        page = page or self.page
+        page.locator("#message-input").fill(text)
+        page.locator("#send-message").click()
+
+    def nothing_shines_through(self):
+        """Home and the settings cover the conversation. The picture must be the same with and without what lies underneath."""
+        def picture(visibility):
+            self.run("document.querySelector('#talk').style.visibility = value;", visibility)
+            return self.page.locator(".chat-panel").screenshot(animations="disabled")
+        for place in (["home"], ["page", "view"]):
+            self.run("host.go(...value); await wait(400);", place)
+            # Clouds and short notes move on their own and change less than one in a hundred; a box on top changes six.
+            assert min(changed(picture(""), picture("hidden")) for _ in range(3)) < .025, place
+            self.run("document.querySelector('#talk').style.visibility = ''; host.go('chat'); await wait(200);")
+
+    def messages(self, person, page=None):
+        return self.run("return (await host.messagesOf(value)).map(item => ({ role: item.role, status: item.status, text: item.contentBlocks.map(block => block.text).join(' '), proof: Boolean(item.voiceProof), id: item.requestId, channel: item.communicationChannel }));", person, page)
+
+    def unexpected(self, *expected):
+        return [line for line in self.errors if not any(part in line for part in ("429 /public/v2/letters", *expected))]
+
+
+def changed(one, other):
+    """The share of visibly different points in two pictures."""
+    steps = ImageChops.difference(*(Image.open(io.BytesIO(picture)).convert("L") for picture in (one, other))).histogram()
+    return sum(steps[16:]) / sum(steps)
+
+
+def chromium(playwright):
+    return playwright.chromium.launch(channel=os.getenv("PROJECT_SNOW_PLAYWRIGHT_CHANNEL") or None)

@@ -95,15 +95,29 @@ export function normalizeFeaturePreferences(value = {}) {
   const preferences = object(value), usage = object(preferences.usagePreferences);
   return { ...copy(preferences), favoriteLines: favoriteLines(preferences.favoriteLines),
     deletedMemoryIds: identifiers(preferences.deletedMemoryIds, 500),
-    usagePreferences: { ...copy(usage), showUsage: usage.showUsage !== false },
+    usagePreferences: { ...copy(usage), showUsage: usage.showUsage === true },
     rendezvousReminders: normalizeRendezvousReminders(preferences.rendezvousReminders),
     proactiveUsage: normalizeProactiveUsage(preferences.proactiveUsage),
     ...(Object.hasOwn(preferences, "readingPreferences") ? { readingPreferences: normalizeReadingPreferences(preferences.readingPreferences) } : {}),
     reminderPreferences: { ...copy(object(preferences.reminderPreferences)), enabled: preferences.reminderPreferences?.enabled !== false } };
 }
+// The IDs are the collection. The bounded sticker cache also covers recently
+// used items, which do not become favourites simply by being in a backup.
+function mergeStickerLibrary(current, incoming) {
+  if (![current, incoming].some(value => Array.isArray(value.favoriteStickerIds) || Array.isArray(value.favoriteStickers))) return {};
+  const combined = [...list(current.favoriteStickerIds), ...list(incoming.favoriteStickerIds)];
+  const favoriteStickerIds = identifiers(combined, combined.length), cached = new Map();
+  for (const sticker of [...list(current.favoriteStickers), ...list(incoming.favoriteStickers)]) {
+    const id = string(sticker?.asset_id);
+    if (id && !cached.has(id)) cached.set(id, sticker);
+  }
+  const order = new Set([...favoriteStickerIds, ...cached.keys()]);
+  return { favoriteStickerIds, favoriteStickers: [...order].map(id => cached.get(id)).filter(Boolean).slice(0, 120) };
+}
 export function mergeFeaturePreferences(current = {}, incoming = {}, options = {}) {
   const existing = normalizeFeaturePreferences(current), imported = normalizeFeaturePreferences(incoming);
   return normalizeFeaturePreferences({ ...imported, ...existing,
+    ...mergeStickerLibrary(existing, imported),
     favoriteLines: [...imported.favoriteLines, ...existing.favoriteLines],
     deletedMemoryIds: [...imported.deletedMemoryIds, ...existing.deletedMemoryIds],
     usagePreferences: { ...object(incoming.usagePreferences), ...object(current.usagePreferences) },
@@ -150,10 +164,12 @@ function usagePart(value, kind, fallbackModel = "") {
     model: string(usage.model) || fallbackModel };
 }
 function sumParts(parts) {
-  const paid = parts.filter(part => part.calls !== 0);
+  const paid = parts.filter(part => part.calls !== 0), hers = paid.filter(part => part.kind === "proactive");
   const knownCalls = paid.filter(part => part.calls !== null), knownTokens = paid.filter(part => part.tokens !== null);
   return { calls: !paid.length ? 0 : !knownCalls.length ? null : knownCalls.reduce((sum, part) => sum + part.calls, 0),
     tokens: !paid.length ? 0 : !knownTokens.length ? null : knownTokens.reduce((sum, part) => sum + part.tokens, 0),
+    // What the characters started on their own.
+    hers: hers.reduce((sum, part) => sum + (part.calls || 0), 0),
     partial: paid.some(part => part.calls === null) || (knownTokens.length > 0 && knownTokens.length < paid.length) };
 }
 function messageCharacter(message) { return string(message.characterId || message.character_id); }
@@ -201,7 +217,7 @@ export function createFeatureLogic(adapter) {
     // Cost aggregation keeps no dialogue text, snapshots, or proof material.
     const value = {};
     for (const key of ["id", "characterId", "character_id", "role", "status", "requestId", "request_id", "createdAt", "created_at",
-      "source", "usage", "extraUsage", "extra_usage", "model"]) {
+      "source", "communicationChannel", "communication_channel", "usage", "extraUsage", "extra_usage", "model"]) {
       if (Object.hasOwn(message, key)) value[key] = copy(message[key]);
     }
     const previous = messages.get(message.id);
@@ -225,7 +241,14 @@ export function createFeatureLogic(adapter) {
     const receipt = normalizeProactiveUsage([value])[0];
     if (!receipt) return;
     const key = requestKey(receipt), previous = receipts.get(key);
-    receipts.set(key, normalizeProactiveUsage([previous, receipt])[0]);
+    const merged = normalizeProactiveUsage([previous, receipt])[0];
+    const sources = {presence_arrival:"arrival", chat_failure:"reply", summary_failure:"summary", activity:"activity"};
+    if (typeof value.key === "string" && value.key.startsWith("operation_usage_v1:") && Object.hasOwn(sources,value.source)) {
+      merged.key = value.key;
+      merged.source = value.source;
+      merged.partKind = sources[value.source];
+    }
+    receipts.set(key, merged);
   };
   const unsubscribeUsage = adapter.on("usage-saved", receipt => {
     if (disposed) return;
@@ -252,7 +275,7 @@ export function createFeatureLogic(adapter) {
       for (const message of saved) cache(message);
       const savedUsage = [...receipts].filter(([key]) => changedUsage.has(key)).map(([, value]) => value);
       receipts.clear();
-      for (const value of normalizeProactiveUsage([...preferences().proactiveUsage, ...list(usage)])) if (!changedUsage.has(requestKey(value))) cacheUsage(value);
+      for (const value of [...preferences().proactiveUsage, ...list(usage)]) if (value && !changedUsage.has(requestKey(value))) cacheUsage(value);
       for (const value of savedUsage) cacheUsage(value);
     }).finally(() => { activeReads.delete(current); activeUsageReads.delete(current); });
   }
@@ -268,10 +291,19 @@ export function createFeatureLogic(adapter) {
     return filterDeletedMemories(record.memories, preferences().deletedMemoryIds).map(item => {
       const memory = object(item.memory), locationId = string(memory.location_id);
       const location = catalog.find(place => string(place.location_id || place.id) === locationId);
-      return { id: string(memory.memory_id), kind: string(memory.kind), text: string(memory.value),
+      const origin = string(memory.source_message_ids?.[0]);
+      const turn = [...(groups.get(characterId + ":" + memory.source_request_id)?.values() || [])], message = turn[0];
+      const channel = message?.communicationChannel || message?.communication_channel;
+      const source = origin.startsWith("group:in_person:") ? "小聚" : origin.startsWith("group:text:") ? "群聊"
+        : origin === "solo:in_person" || channel === "in_person" ? "面对面"
+        : origin === "solo:text" || channel === "text" ? "通讯器" : "";
+      return { source, id: string(memory.memory_id), kind: string(memory.kind), text: string(memory.value),
         occurredAt: string(memory.occurred_at), locationId,
         locationName: string(location?.display_name || location?.location_name || location?.name),
-        sourceMessageIds: copy(list(memory.source_message_ids)) };
+        sourceMessageIds: copy(list(memory.source_message_ids)),
+        // Where to go back to: a message of this conversation, or a round of a group.
+        messageId: string((turn.find(item => item.role === "assistant") || message)?.id),
+        groupId: string(memory.memory_id).startsWith("g:") ? string(memory.segment_id) : "", requestId: string(memory.source_request_id) };
     }).filter(item => item.id).sort((a, b) => stamp(b.occurredAt) - stamp(a.occurredAt) || b.id.localeCompare(a.id));
   }
   async function mutateMemory(characterId, id, restoring) {
@@ -315,17 +347,49 @@ export function createFeatureLogic(adapter) {
     });
   }
   function groupParts(group) {
-    const replies = group.filter(item => item.role === "assistant" && (item.usage !== null && item.usage !== undefined || item.status === "sent"));
+    const receipt = receipts.get(requestKey(group[0]));
+    const replies = group.filter(item => item.role === "assistant" && (item.usage != null || item.status === "sent")
+      && !(receipt?.partKind === "arrival" && item.source === "scene_action"));
     // Replays may have different local ids; an empty replay cannot erase an observed receipt.
     // IndexedDB primary-key ordering puts arrival receipts before scene placeholders.
     const reply = replies.filter(item => item.source === "presence_arrival").at(-1) || replies.at(-1), parts = [];
-    if (reply) parts.push(usagePart(replies.reduce((usage, item) => mergeUsageReceipt(usage, item.usage),
-      reply.source === "proactive_reminder" ? receipts.get(requestKey(reply))?.usage || {} : {}),
-      reply.source === "presence_arrival" ? "arrival" : reply.source === "proactive_reminder" ? "proactive" : "reply",
-      string(reply.model) || (reply.source === "proactive_reminder" ? string(receipts.get(requestKey(reply))?.model) : "")));
+    const kind = receipt?.partKind || (reply?.source === "presence_arrival" ? "arrival"
+      : reply?.source === "proactive_reminder" || receipt ? "proactive" : "reply");
+    if (reply || receipt) parts.push(usagePart(replies.reduce((usage, item) => mergeUsageReceipt(usage, item.usage), receipt?.usage || {}),
+      kind,
+      string(reply?.model) || string(receipt?.model)));
     const extras = normalizeExtraUsage(group.flatMap(item => list(item.extraUsage || item.extra_usage)));
-    for (const extra of extras) parts.push(usagePart(extra, "summary"));
+    for (const extra of extras) {
+      const failed = receipts.get(requestKey({characterId: messageCharacter(group[0]), requestId: extra.requestId}));
+      parts.push(usagePart(mergeUsageReceipt(failed?.usage, extra), "summary"));
+    }
     return parts;
+  }
+  function characterDay(day, owner = null) {
+    const extras = new Map(), parts = [], observed = new Set();
+    for (const values of groups.values()) {
+      const group = [...values.values()];
+      if (owner && messageCharacter(group[0]) !== owner) continue;
+      const receipt = receipts.get(requestKey(group[0]));
+      const assignedDay = receipt ? dayKey(receipt.createdAt) : roundDay(group);
+      for (const extra of normalizeExtraUsage(group.flatMap(item => list(item.extraUsage || item.extra_usage)))) {
+        const key = requestKey({characterId: messageCharacter(group[0]), requestId: extra.requestId});
+        observed.add(key);
+        if (assignedDay === day) extras.set(key, mergeUsageReceipt(extras.get(key) || receipts.get(key)?.usage, extra));
+      }
+      if (assignedDay !== day) continue;
+      const round = groupParts(group);
+      if (receipt) observed.add(requestKey(group[0]));
+      parts.push(...round.filter(part => part.kind !== "summary"));
+    }
+    for (const [key, receipt] of receipts) {
+      const created = stamp(receipt.createdAt ?? receipt.created_at);
+      if (owner && messageCharacter(receipt) !== owner) continue;
+      if (observed.has(key) || !created || !Number.isFinite(new Date(created).getTime()) || dayKey(created) !== day) continue;
+      parts.push(usagePart(receipt.usage, receipt.partKind || "proactive", string(receipt.model)));
+    }
+    parts.push(...[...extras.values()].map(extra => usagePart(extra, "summary")));
+    return sumParts(parts);
   }
   function roundParts(messageId) {
     const message = messages.get(messageId);
@@ -453,24 +517,27 @@ export function createFeatureLogic(adapter) {
     },
     usage: {
       round(messageId) { const parts = roundParts(messageId); return { ...sumParts(parts), parts: copy(parts) }; },
-      today() {
-        const today = string(adapter.snapshot().localDayKey) || dayKey(Date.now()), extras = [], parts = [], observed = new Set();
-        for (const values of groups.values()) {
-          const group = [...values.values()];
-          const proactive = group.find(message => message.source === "proactive_reminder"), receipt = proactive && receipts.get(requestKey(proactive));
-          if ((receipt ? dayKey(receipt.createdAt) : roundDay(group)) !== today) continue;
-          const round = groupParts(group);
-          if (round.some(part => part.kind === "proactive")) observed.add(requestKey(group[0]));
-          parts.push(...round.filter(part => part.kind !== "summary"));
-          extras.push(...group.flatMap(item => list(item.extraUsage || item.extra_usage)));
+      today() { return characterDay(string(adapter.snapshot().localDayKey) || dayKey(Date.now())); },
+      async byOwner(day) {
+        await ready;
+        const token = historyToken(), groupRecords = await adapter.groupUsageRecords?.() || [];
+        if (!currentHistory(token)) return [];
+        const characters = new Set([...messages.values(), ...receipts.values()].map(messageCharacter).filter(Boolean));
+        const rows = [];
+        for (const characterId of characters) {
+          const total = characterDay(day, characterId);
+          if (total.calls !== 0 || total.partial) rows.push({day, characterId, ...total});
         }
-        for (const [key, receipt] of receipts) {
-          const created = stamp(receipt.createdAt ?? receipt.created_at);
-          if (observed.has(key) || !created || !Number.isFinite(new Date(created).getTime()) || dayKey(created) !== today) continue;
-          parts.push(usagePart(receipt.usage, "proactive", string(receipt.model)));
+        const grouped = new Map();
+        for (const row of groupRecords) {
+          const started = stamp(row.createdAt);
+          const groupDay = row.day || (started && Number.isFinite(new Date(started).getTime()) ? dayKey(started) : "");
+          if (groupDay !== day || !row.usage) continue;
+          if (!grouped.has(row.groupId)) grouped.set(row.groupId, []);
+          grouped.get(row.groupId).push(usagePart(row.usage, row.proactive ? "proactive" : row.usage.kind || "group_chat"));
         }
-        parts.push(...normalizeExtraUsage(extras).map(extra => usagePart(extra, "summary")));
-        return sumParts(parts);
+        for (const [groupId, parts] of grouped) rows.push({day, groupId, ...sumParts(parts)});
+        return rows;
       },
       preferences: () => copy(preferences().usagePreferences),
       setPreferences(patch) {

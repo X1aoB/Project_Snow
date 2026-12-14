@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import hashlib
 import html
 import json
+import posixpath
 from pathlib import Path
 import re
 from typing import Any
@@ -128,6 +129,11 @@ def fingerprint(app_root: Path) -> dict[str, Any]:
             document = payload.decode("utf-8")
             for dependency in asset.dependencies:
                 document, replaced = _replace_reference(document, dependency, url_map[dependency])
+                relative = posixpath.relpath(dependency, posixpath.dirname(asset.public_url))
+                if not relative.startswith('.'):
+                    relative = './' + relative
+                document, relative_count = _replace_reference(document, relative, url_map[dependency])
+                replaced += relative_count
                 # A second invocation accepts the already fingerprinted import.
                 if not replaced and url_map[dependency] not in document:
                     raise ValueError(f"unreferenced entry dependency: {dependency}")

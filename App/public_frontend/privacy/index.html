@@ -1,47 +1,116 @@
 <!doctype html>
-<html lang="zh-CN" class="privacy-root">
+<html lang="zh-CN" data-tone="light" class="doc-root">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <title>隐私与素材 · 小吉终端</title>
-    <meta name="description" content="了解小吉终端的本地会话记录、模型服务、隐私处理与角色素材来源。" />
+    <meta name="description" content="小吉终端保存什么、发给谁、保留多久，以及角色素材的来源和许可。" />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://snow.xiaob.dev/privacy/" />
     <link rel="icon" type="image/png" sizes="32x32" href="/shared/brand/xiaoji-icon-32.png" />
     <link rel="apple-touch-icon" sizes="192x192" href="/shared/brand/xiaoji-icon-192.png" />
-    <link rel="stylesheet" href="/shared/immersive.css?v=0.9.2" />
-    <link rel="stylesheet" href="/app.css?v=1.2.0" />
-    <link rel="stylesheet" href="/snow-adv.css?v=1.2.0" />
+    <link rel="stylesheet" href="/sky.css" />
+    <link rel="stylesheet" href="/privacy/privacy.css" />
   </head>
-  <body class="privacy-page">
-    <header class="privacy-header">
-      <a class="brand-lockup" href="/"><img class="brand-mark" src="/shared/brand/xiaoji-icon-192.png" alt="" aria-hidden="true" /><span><strong>小吉终端</strong><small>隐私与素材</small></span></a>
-      <a class="secondary-button link-button" href="/">返回体验</a>
-    </header>
-    <main class="privacy-main">
-      <section class="privacy-hero"><span class="panel-kicker">隐私版本 1.2.0 · 2026-11-09 新增功能调研说明 · 素材说明 2026-09-09 更新</span><h1>隐私、模型调用与素材来源</h1><p>小吉终端 是非官方、非商业的 AI 角色互动实验。模型回答可能出错或偏离原作，请勿输入真实密码、证件、财务或其他敏感信息。</p></section>
-      <div class="privacy-grid">
-        <article><h2>可选访问统计（默认关闭）</h2><p>仅在你选择“允许访问统计”后，记录页面访问、公开角色选择和请求编号，用于使用情况与入口转化分析。不读取聊天正文、凭据、联系方式、原始 IP、反馈或浏览器聊天数据库，也不上传查询参数。匿名标识、会话和同意/拒绝偏好使用独立存储；标识与偏好最多保留 30 天。浏览器标识不代表无法关联的完全匿名数据。</p><p>可随时在“设置 → 隐私 → 访问统计设置”中撤销；本来源所有已打开标签页停止后续访问统计并清除统计标识，未发送事件被放弃，聊天和业务存储不受影响。已接收事件不会因撤销自动删除：原始统计事件保留目标 7 天，匿名辅助记录最多 30 天，日聚合最多 90 天。GPC 或 DNT 浏览器信号同样会关闭访问统计。</p><p>个人网站与本应用分别决定是否允许并各自保存标识，不合并长期或跨设备身份。仅当两端均已允许时，一次性入口编号用于关联点击后 30 分钟内的成功对话；尚未允许时丢弃编号，之后允许也不补报先前入口。采集和本机分析只用于本站使用与服务改进；公开页展示延迟汇总，隐藏不满足发布条件的小样本，缺失不等于零。</p></article>
-        <article><h2>独立的服务质量统计</h2><p>既有脱敏生成完成日志中的请求编号、公开角色、完成时间、成功与否及耗时，独立用于计算已记录生成请求量和成功率。此处理不依赖浏览器访问统计同意，不带访问统计匿名/会话标识，不转发聊天正文、凭据或详细错误。拒绝访问统计后，基础服务质量统计仍会进行。</p><p>该请求量不代表所有 HTTP 请求、预校验拒绝或全部聊天尝试；没有完成日志的情况不能解释为成功。公开接口只返回达到发布条件的延迟汇总；统计服务不可用不影响聊天。</p></article>
-        <article><h2>API Key 与模型供应商</h2><p>Key 会经过 小吉终端 服务器内存并发送给你选择的官方模型接口，但不写入数据库、磁盘、反馈或日志。服务器签发的凭证默认只保存在当前标签页，最长有效 12 小时，关闭标签页或清除会话存储即可移除。你也可以在设置中主动选择把凭证在本机浏览器保存 2 小时、24 小时、3 天或 7 天：保存期间凭证放在浏览器的本地存储里，关闭标签页不会清除，使用同一浏览器的人都能用它调用你的模型服务，请勿在公共或共用设备上开启。所有凭证都采用固定绝对期限，不会滑动续期；它们由服务器加密，并非端到端加密，服务器不保存 Key。在设置中点「清除模型会话」会删除本机凭证，并通知服务器让本机保存的凭证立即作废。</p><div id="provider-privacy-links" class="source-links"></div></article>
-        <article><h2>第三方中转站</h2><p>选择「第三方中转站」时，你的 Key 和对话内容会经 小吉终端 服务器转发到你填写的中转站地址，再由它转发给模型服务。中转站由第三方运营，能看到你的 Key、全部对话内容和用量；本站只检查地址格式（只接受 https 域名，拒绝 IP、本机与内网名称，服务器出口另外拦截内网和保留地址段），无法担保它的安全、稳定、计费或数据去向。地址与 Key 一起加密封进凭证，会话期间不能更换；本站记录里只保留中转站的主机名。请只使用你信任的中转站。</p></article>
-        <article><h2>Codex 个人订阅连接</h2><p>选择 Codex 订阅时，网站通过一次性配对码连接你自己电脑上的个人连接器。请求内容经过本站服务器，再由本机官方 Codex App Server 使用你的订阅生成；OpenAI 登录凭据留在本机，不上传本站。配对凭证只保存在当前标签页，最长有效 12 小时。连接器在运行期间保留请求结果以防重复调用，退出后清除；断开连接会撤销本站的配对。每位使用者须连接自己的账号，具体模型权限和额度以 OpenAI 当前计划为准。</p></article>
-        <article><h2>发送给模型的内容</h2><p>一次对话最多携带当前消息、最近 24 条消息、连续性摘要、角色系统指令和检索到的公开剧情资料。启用新版对话时，还会携带最多十二条相关的本地经历；原作资料和共同经历分开使用。每次用户操作最多发起两次模型请求，可能包括一次受控重写；每 12 轮一次的可关闭摘要也会消耗你选择的 API 或订阅额度。新版赴约和场景切换本身不调用模型，旧版到场反应仍可能消耗额度。「角色主动来消息」默认关闭；开启并确认费用后，当天约定的提醒到点且页面开着时，会调用一次模型生成一条消息，携带的内容不超出上述范围，每个约定最多 1 条、每天最多 3 条，不会在页面关闭时生成或离线补发。你可以在确认时自行选择这次授权的有效时长，范围与模型凭证的本机保存时长一致，且不会超过凭证本身的剩余有效期；到期或更换模型后需要再次确认。</p></article>
-        <article><h2>浏览器本地历史</h2><p>聊天、摘要、草稿、收藏及独立的会话经历以明文保存在当前浏览器 IndexedDB，不会自动跨设备同步。场景凭证用于确认约定及共同经历归属，完整经历索引留在浏览器，每轮仅发送相关部分；它们不能改写原作资料。导出备份不包含签名场景凭证，导入历史不会恢复旧场景的权威状态。可选择永不自动清理、保留 30 天或 90 天，并可删除单个角色或全部本地数据。存储不可用时将退化为“本次不会保存”。</p></article>
-        <article><h2>Cookie、缓存与滥用防护</h2><p>首次进行写操作时建立一个 30 天的 <code>__Host-snow_anon</code> 匿名 Cookie。幂等请求结果最多缓存 10 分钟。原始 IP 不写入业务数据库；限流只使用每日轮换的 HMAC-IP 指纹，最长保留 48 小时。</p></article>
-        <article><h2>功能调研</h2><p>公告中的功能调研是自愿填写的，用来了解大家对角色语音、账号注册、模型托管和多端同步的看法，不代表这些功能一定会上线。提交后只保存你的选择和可选的建议，用匿名 Cookie 的单向哈希保证每人只有一份答案；再次提交会更新原来的答案。不记录原始 IP 和浏览器信息，建议内容不进入日志，也不会发送给任何模型或第三方。请不要在建议里写联系方式。答案自最后一次提交起保存 180 天，到期自动删除；汇总时只使用计数和比例，不公开单份答案。</p></article>
-        <article><h2>Cloudflare</h2><p>站点通过 Cloudflare Tunnel/CDN 提供，并使用 Turnstile 防止自动滥用。Cloudflare 可能处理 IP、浏览器和挑战信号；详见 <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noreferrer">Turnstile 隐私补充说明</a>。本站不接入第三方内容分析或广告统计。</p></article>
-        <article><h2>反馈与 QQ</h2><p>“附带相关对话上下文”默认勾选，但可在提交前取消并预览。取消后服务器会丢弃对话、模型、阶段和诊断字段。反馈正文与可选的加密 QQ 保存 30 天；加密备份最多额外保留 7 天。如已启用通知邮件，邮件只含反馈编号和时间，不含正文、对话、诊断或 QQ。</p></article>
-      </div>
-      <section class="privacy-section"><h2>角色头像来源与许可</h2><p>原角色头像作为独立、不可变媒体包部署，记录 BWiki 文件页、固定修订、上传者、原始 URL/哈希和裁剪转换；缺少任一项时整个包不会公开。下方署名索引保留该媒体包的原始记录。</p><p>胧嫣当前网页头像复用已批准的默认表情脸部裁剪图，仅缩小为两种头像尺寸，随前端发布。该同人衍生素材尚未完成独立权利核验，按项目运营者明确授权发布，原有来源归属与下架处理继续适用。它不属于下方 BWiki 原头像记录，也不因随应用发布而采用代码的 GPL 许可。<a href="/assets/avatars/longyan-neutral-provenance.json">查看默认表情头像的来源、转换与校验记录（JSON）</a></p><div id="avatar-attribution" class="attribution-list"><p>正在读取公开署名索引……</p></div></section>
-      <section class="privacy-section"><h2>小吉终端图标</h2><p>网页与桌面应用图标参考操作者提供的游戏截图，经 AI 修复生成并调整展示；这不是从 Wiki 下载的官方高清素材，也不表示本项目已确认原始美术权属或获得额外授权。</p></section>
-      <section class="privacy-section"><h2>米娅舞台表情（0.9.5）</h2><p>面对面舞台使用 18 组由操作者逐一确认的米娅静态表情头像与全身立绘派生图。按照操作者在 2026-09-02 的明确指示，首次发布跳过独立素材权利核验；这不表示 小吉终端 已确认相关原始美术权属或获得额外授权。该豁免仅适用于这 18 组派生图，权利人可通过页面底部邮箱请求更正或下架。</p><p><a href="/assets/expressions/mia/manifest.json">查看表情选择、哈希、转换与豁免清单（JSON）</a></p></section>
-      <section class="privacy-section"><h2>表情资源</h2><p id="sticker-attribution-summary">正在读取表情署名信息……</p><p><a id="download-attributions" href="/public/v1/attributions">下载完整头像与表情署名索引（JSON）</a></p></section>
-      <section class="privacy-section"><h2>知识数据</h2><p id="knowledge-attribution-summary">正在读取知识数据署名信息……</p><p><a id="download-data-attributions" href="/public/v1/attributions/data">下载逐页固定修订与校验索引（JSON）</a></p></section>
-      <section class="privacy-section"><h2>许可边界</h2><p>BWiki 首页固定修订 21546 表示：若无特殊说明，Wiki 内容按 CC BY-NC-SA 提供。小吉终端 对逐个文件页检查特别例外，并按 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" rel="noreferrer">CC BY-NC-SA 4.0</a>署名、标注处理并保持非商业与相同方式共享。该说明不代表游戏原始美术权属已经由 小吉终端 确认，也不表示官方认可；文件页的特殊声明优先。</p><p class="snow-adv-attribution" hidden>字体与图标：正文与名牌使用霞鹜文楷屏幕阅读版（LXGW WenKai Screen），依 <a href="https://scripts.sil.org/OFL" rel="noreferrer">SIL OFL 1.1</a> 使用；界面图标取自 <a href="https://lucide.dev/" rel="noreferrer">Lucide</a>，依 ISC 许可使用。</p></section>
-      <section class="privacy-section"><h2>项目与联系</h2><div class="source-links"><a id="privacy-project-link" href="https://github.com/X1aoB/Project_Snow">小吉终端 源码</a><a id="privacy-website-link" href="https://github.com/X1aoB/MyWebsite">MyWebsite 源码</a><a id="privacy-release-link" href="https://github.com/X1aoB/Project_Snow/releases">版本发布</a><a href="mailto:admin@xiaob.dev">隐私、版权更正与下架联系</a></div><p>小吉终端 自有代码采用 GPL-3.0-only。本站不设置广告、付费墙、捐赠导流或商业推广。</p></section>
+  <body>
+    <header class="doc-head"><a class="brand" href="/"><img src="/shared/brand/xiaoji-icon-192.png" width="34" height="34" alt="" />小吉终端</a><a class="btn sm" href="/">回到聊天</a></header>
+    <main class="doc">
+      <h1>隐私与素材来源</h1>
+      <p class="lead">小吉终端是非官方的同人应用，角色的话由 AI 生成，可能出错，也可能偏离原作。请不要在聊天里写真实密码、证件或财务信息。</p>
+      <p class="fine">2026-12-10 更新，适用于 2.0.0</p>
+      <nav aria-label="目录"><a href="#chat">你的聊天</a><a href="#key">API Key</a><a href="#account" data-when="accounts" hidden>账号和协议</a><a href="#site">网站记录什么</a><a href="#source">素材来源</a><a href="#contact">联系</a></nav>
+
+      <section id="chat">
+        <h2>你的聊天</h2>
+        <h3>存在哪里</h3>
+        <p>聊天、前情摘要、草稿、收藏和她们的手账以明文存在当前浏览器里，能打开这台设备的人都看得到。公用电脑用完请清空。你可以导出全部记录，删除某位角色或某个群的记录，或者全部清空。导出的文件也是明文。</p>
+        <p data-when="accounts" hidden>登录后可以把记录加密存到云端，换设备接着聊。不登录就只在这台设备上。</p>
+        <h3>发给谁</h3>
+        <p>发消息时，内容经过小吉终端的服务器，交给你选的模型厂商。一次最多包括：这条消息、最近 24 条消息、前情摘要、角色设定、查到的公开剧情资料，和最多 12 件她记得的事。服务器日志里不出现聊天内容。为了断网后能取回结果，这次的回复会在服务器上暂存，通常 10 分钟，最长 1 天。</p>
+        <h3>会调用几次模型</h3>
+        <p>单聊发一条，最多调用两次，第二次用来修正。每 12 轮整理一次前情，设置里可以关。赴约和换地方本身不调用模型。费用由厂商直接向你收取。</p>
+        <h3>她们主动发来的消息</h3>
+        <p>默认打开，随时能在「设置 · 聊天」里关。打开网站时最多 3 位会发来消息，4 小时内不再重复。约好的时间到了也可能有人提醒你，每个约定 1 条，每天最多 3 条。每条调用一次模型。页面关着时不会发，也不会事后补发。</p>
+        <div data-when="groups" hidden>
+          <h3>群聊和小聚</h3>
+          <p>有几位回复就调用几次，另外可能有一次决定谁来说话、一次修正。每位角色只看得到群里的内容和她自己记得的事。一起去过的地方和约定可以在群里提，单独告诉她的心里话不会当众转述。</p>
+          <p>群里安静一小时后，可能有人先开口。每个群每天最多 1 轮，所有群合计 2 轮，每轮最多 3 位发言、调用 4 次。设置里可以关，也可以只给某个群开免打扰。小聚每轮最多调用 4 次，整理群里的前情最多 2 次。</p>
+        </div>
+      </section>
+
+      <section id="key">
+        <h2>API Key</h2>
+        <p>你填的 Key 在服务器内存里加密成一张凭证，放进你的浏览器。服务器不把 Key 写进数据库、磁盘、反馈或日志。之后每次聊天，凭证送到服务器解开一次，交给厂商的官方接口。</p>
+        <p>登录后默认选择加密托管 30 天，确认接通后生效。可取消托管或选择 2 小时、1 天、3 天、7 天、30 天，或者关掉页面就忘（最长 12 小时）。访客只在本机保存凭证。到期不会自动延长。凭证由服务器加密，不是端到端加密；有效期内，用这个浏览器的人都能用它聊天，费用算在你的厂商账户上。在「设置 · 通讯线路」里断开，凭证立即作废。</p>
+        <p data-when="accounts" hidden>登录后可以选择把 Key 加密存进账号，换设备不用重填。怎么存、存多久写在下面的《API Key 托管说明》里。</p>
+        <div id="provider-privacy-links" class="links"></div>
+        <div data-when="relay" hidden>
+          <h3>中转站</h3>
+          <p>选择中转站时，你的 Key 和对话会转发到你填的地址，再由它交给模型。中转站由第三方运营，看得到你的 Key、全部对话和用量。我们只接受 https 域名，并拦截内网地址，没有办法替它担保安全、计费和数据去向。地址和 Key 一起加密，我们的记录里只有它的主机名。</p>
+        </div>
+        <div data-when="codex" hidden>
+          <h3>Codex 订阅</h3>
+          <p>网站用一次性配对码连接你自己电脑上的连接器，由本机的官方 Codex 用你的订阅生成回复。OpenAI 的登录信息留在你的电脑上，不上传。配对凭证只在当前标签页有效，最长 12 小时。连接器运行时会保留结果，避免重复调用，退出后清除。每个人须连接自己的账号。</p>
+        </div>
+      </section>
+
+      <section id="account" data-when="accounts" hidden>
+        <h2>账号和协议</h2>
+        <p>不登录也能聊天。登录后多了云端记录和 Key 托管<span data-when="voice" hidden>，还有声音额度</span>。下面是登录和使用它们之前会请你同意的说明。</p>
+        <div id="account-documents"></div>
+      </section>
+
+      <section id="site">
+        <h2>网站记录什么</h2>
+        <h3>Cookie 和防滥用</h3>
+        <p>第一次操作时会写入一个匿名 Cookie <code>__Host-snow_anon</code>，保留 30 天，用来认出是同一个浏览器。数据库里没有原始 IP，只有每天换一次的指纹，最多留 48 小时，用来限制请求频率。</p>
+        <p>网站通过 Cloudflare 访问，并用它的 Turnstile 阻挡脚本。Cloudflare 可能处理 IP、浏览器和验证信号，见 <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noreferrer">Turnstile 的说明</a>。没有接入广告，也没有第三方内容分析。</p>
+        <h3>访问统计，默认关闭</h3>
+        <p>你允许之后，才会记录页面访问、选了哪位角色和请求编号，用来改进本站。不读取聊天、Key、联系方式、反馈、原始 IP 和聊天数据库，也不上传网址里的参数。标识和你的选择最多保留 30 天。这个标识能把同一个浏览器的访问连起来，不算完全匿名。</p>
+        <p>随时能在「设置 · 隐私与关于」里关掉，已打开的标签页会一起停止并清除标识，聊天不受影响。已经收到的事件按期限删除：原始事件目标 7 天，辅助记录最多 30 天，按天的汇总最多 90 天。浏览器开着 GPC 或 DNT 信号时也会关闭。</p>
+        <p>个人网站 xiaob.dev 和本站各自征求同意，各自保存标识，不合并长期身份。两边都允许时，用一次性编号关联从那边点过来后 30 分钟内的成功对话；有一边没允许，编号就丢弃，以后也不补报。公开页只展示延迟的汇总，样本太少的不显示。</p>
+        <h3>服务质量统计</h3>
+        <p>从脱敏的完成日志里统计请求编号、角色、完成时间、成功与否和耗时，算出请求量和成功率。它不含聊天内容和 Key，也不带访问统计的标识，所以不受上面的开关影响。没有完成日志的请求不会算成成功。</p>
+        <h3>反馈</h3>
+        <p>提交前可以看到会附带哪些对话，也可以取消附带；取消后服务器不保存对话和诊断信息。反馈和你留下的 QQ（加密）保存 30 天，加密备份最多再留 7 天。有新反馈时会发一封邮件给站长，里面有你写的内容和 QQ，没有对话、诊断信息和 IP。</p>
+        <h3>功能调研</h3>
+        <p>1.x 的功能调研已经结束。答案只和匿名 Cookie 的单向哈希相连，不含 IP 和浏览器信息，从最后一次提交起保存 180 天，到期自动删除。</p>
+      </section>
+
+      <section id="source">
+        <h2>素材来源和许可</h2>
+        <h3>角色头像</h3>
+        <p>来自 BWiki，每一张都记录了文件页、固定修订、上传者、原始地址、哈希和裁剪方式，缺一项整包就不会上线。胧嫣现在的头像由已批准的默认表情裁剪而来，权利核验还没有完成，按运营者的授权使用，见<a href="/assets/avatars/longyan-neutral-provenance.json">来源和转换记录</a>。它不采用代码的 GPL 许可。</p>
+        <details><summary>头像逐张署名</summary><div id="avatar-attribution" class="credits"><p>正在读取……</p></div></details>
+        <h3>静态立绘表情</h3>
+        <p>米娅的 18 组静态表情由运营者逐一确认。按运营者 2026-09-02 的指示，首次发布跳过了独立的权利核验，这不表示我们确认了原始美术的权属或得到了额外授权。见<a href="/assets/expressions/mia/manifest.json">选择、哈希和转换记录</a>。</p>
+        <div data-when="spine" hidden>
+          <h3>动态立绘</h3>
+          <p>骨骼和贴图来自《尘白禁区》22 套病号服，表情和动作由我们制作或审阅，其中 11 项使用生成的嘴部图。画面只在你的浏览器里播放，不使用摄像头和麦克风，设置里可以换成静态立绘。Spine WebGL 3.8.95 来自 Esoteric Software LLC，见 <a href="/spine-stage/SPINE-RUNTIMES-LICENSE-3.8.95.txt">Spine Runtimes 许可原文</a>。</p>
+        </div>
+        <div data-when="scenes" hidden><h3>场景背景</h3><p>由 AI 按场景绘制，不是游戏原图。</p></div>
+        <div data-when="voice" hidden><h3>角色的声音</h3><p>由 AI 合成，不是真人录音。页面上标注「AI 语音」，声音文件里也带有标识。</p></div>
+        <div data-when="voicedraw" hidden><h3>她们的声音</h3><p>只有声优本人和游戏运营方都书面同意的角色，才能抽她的声音。抽的时候，本站把她的一段录音和你的百炼 Key 发给阿里云百炼，在你的百炼账号里生成声音；她读台词时，台词也由你的 Key 发给阿里云合成，费用由阿里云向你收取。本站不保存声音文件，只记住你选了哪个声音：存在这个浏览器里，登录后随云端记录加密保存。声音由 AI 合成，页面上标注「AI 语音」，文件里也带有标识。</p></div>
+        <h3>表情包</h3>
+        <p id="sticker-attribution-summary">正在读取……</p>
+        <p><a id="download-attributions" href="/public/v1/attributions">头像和表情包的完整署名（JSON）</a></p>
+        <h3>剧情资料</h3>
+        <p id="knowledge-attribution-summary">正在读取……</p>
+        <p><a id="download-data-attributions" href="/public/v1/attributions/data">逐页的固定修订和校验（JSON）</a></p>
+        <h3>图标和字体</h3>
+        <p>小吉终端的图标参考游戏截图，经 AI 修复和调整，不是官方高清素材。手写字体是<a href="/assets/fonts/lxgw-wenkai-screen/OFL.txt">霞鹜文楷屏幕阅读版</a>（SIL OFL 1.1），部分界面图标取自 <a href="https://lucide.dev/" rel="noreferrer">Lucide</a>（ISC）。</p>
+        <h3>许可</h3>
+        <p>BWiki 首页的固定修订 21546 说明：没有特殊说明的内容按 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans" rel="noreferrer">CC BY-NC-SA 4.0</a> 提供。我们逐页检查例外，署名、标注修改，保持非商业和相同方式共享；文件页有特殊声明时以它为准。这不代表我们确认了游戏原始美术的权属，也不代表官方认可。</p>
+        <p>小吉终端自己的代码采用 GPL-3.0-only。<span data-unless="voice">网站没有广告、付费墙、捐赠导流和商业推广。</span><span data-when="voice" hidden>声音按厂商官方价 1 比 1 收费，网站不加价。没有广告、捐赠导流和商业推广。</span></p>
+      </section>
+
+      <section id="contact">
+        <h2>联系</h2>
+        <p>隐私、版权更正和下架请写信到 <a href="mailto:admin@xiaob.dev">admin@xiaob.dev</a>，其他问题可以在「设置 · 隐私与关于」里写反馈。</p>
+        <div class="links"><a id="privacy-project-link" href="https://github.com/X1aoB/Project_Snow">小吉终端源码</a><a id="privacy-website-link" href="https://github.com/X1aoB/MyWebsite">个人网站源码</a><a id="privacy-release-link" href="https://github.com/X1aoB/Project_Snow/releases">版本发布</a></div>
+      </section>
     </main>
-    <script type="module" src="/privacy/privacy.js?v=0.9.2"></script>
+    <script type="module" src="/privacy/privacy.js"></script>
   </body>
 </html>

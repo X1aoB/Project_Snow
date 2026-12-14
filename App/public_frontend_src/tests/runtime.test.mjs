@@ -49,7 +49,10 @@ test("compound pagination retrieves every equal-timestamp record in stable order
 });
 
 test("portable backups exclude nested credentials and subject-bound state", () => {
-  const copy = portableCopy({ credential: "secret", messages: [{ requestSnapshot: { api_key: "secret", state_package: "signed", request_id: "id" } }], statePackage: "signed" });
+  const copy = portableCopy({ credential: "secret", messages: [{ requestSnapshot: {
+    api_key: "secret", state_package: "signed", request_id: "id", password: "invalid-fixture",
+    consent_token: "invalid-fixture", pairingCode: "invalid-fixture",
+  } }], statePackage: "signed" });
   assert.deepEqual(copy, { messages: [{ requestSnapshot: { request_id: "id" } }] });
   const backup = { schema: "project-snow-history-1", databaseVersion: 4, exportedAt: "2026-09-07", threads: [{ characterId: "mia" }], messages: [{ id: "one", characterId: "mia", createdAt: 1, role: "user" }], appState: [{ key: "drafts", values: {} }] };
   assert.equal(validateHistoryBackup(backup).databaseVersion, 4);

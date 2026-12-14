@@ -3,10 +3,13 @@
 // the host so tab retention can use sessionStorage and other retention can use
 // localStorage without coupling this module to either global.
 const clone = value => structuredClone(value);
-const PREFIX = "proactive_request_v1:", NOTICE = "proactive-cost-2";
+const PREFIX = "proactive_request_v1:", LETTER_PREFIX = "letter_request_v1:", NOTICES = ["proactive-cost-2", "proactive-cost-3"];
+// The server said no before any model was asked, so there is nothing to look up later.
+const REFUSED = new Set(["letter_visit_limit", "letter_already_sent", "letter_in_progress", "proactive_messages_disabled", "invalid_proactive_authorization", "credential_invalid", "rate_limit_exceeded",
+  "generation_queue_full", "generation_queue_timeout", "service_draining", "invalid_request", "request_too_large", "provider_not_enabled"]);
 const AUTH_KEY = "project-snow-public:proactive-consent:v1", MAX_CONFIRMATION_MS = 7 * 24 * 60 * 60 * 1000;
 const DURATION_VALUES = new Set(["tab", "2h", "24h", "3d", "7d"]);
-const RETENTION_VALUES = new Set(["tab", "2h", "24h", "3d", "7d"]);
+const RETENTION_VALUES = new Set(["tab", "2h", "24h", "3d", "7d", "30d"]);
 const fail = reason => ({ ok: false, reason });
 const publicRecord = record => record ? { key: record.key, requestId: record.envelope.request_id,
   characterId: record.envelope.character_id, rendezvousId: record.envelope.rendezvous_id,
@@ -22,8 +25,10 @@ function receiptFor(record) {
 }
 
 export function createProactiveClient(adapter) {
+  // One notice covers everything it describes: version 3 adds messages she sends on her own.
+  let NOTICE = NOTICES[0], lettersEnabled = false, letterOperation = null;
   let consent = null, modelIdentity = "", modelSessionId = "", generation = 0, disposed = false;
-  let operation = null, serverEnabled = false;
+  let operation = null, serverEnabled = false, defaultEnabled = false;
   let storage = null, storageKind = "", storageLoaded = false, storedAuth = null, expiryTimer = 0;
   let authRetention = "", invalidatedGeneration = -1, contextQueue = Promise.resolve(), storageQueue = Promise.resolve();
   const snapshot = () => adapter.snapshot();
@@ -33,7 +38,7 @@ export function createProactiveClient(adapter) {
   const visible = () => adapter.visible?.() !== false;
   const savedEnabled = () => adapter.preferences()?.proactivePreferences?.enabled === true;
   const preferences = () => ({ enabled: savedEnabled() && Boolean(consent), requiresConfirmation: !consent,
-    serverEnabled, noticeVersion: NOTICE, busy: operation !== null,
+    serverEnabled, defaultEnabled, noticeVersion: NOTICE, busy: operation !== null,
     duration: consent?.duration ?? null, expiresAt: consent?.expires_at ?? null });
   const emit = () => adapter.emit?.("proactive-changed", preferences());
 
@@ -177,6 +182,8 @@ export function createProactiveClient(adapter) {
     const startedGeneration = generation;
     const value = await adapter.context(characterId);
     if (startedGeneration !== generation || disposed) return { ...value, model_session_id: modelSessionId };
+    lettersEnabled = value.letters?.enabled === true && value.letters.notice_version === NOTICES[1];
+    NOTICE = lettersEnabled ? NOTICES[1] : NOTICES[0];
     const bytes = new TextEncoder().encode(JSON.stringify([value.provider, value.model, value.reasoning_effort || null, value.credential]));
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
     const retention = retentionPolicy(value), kind = storageKindFor(retention), identityChanged = digest !== modelIdentity;
@@ -200,7 +207,8 @@ export function createProactiveClient(adapter) {
       }
       if (forceFresh && invalidatedGeneration === startedGeneration) invalidatedGeneration = -1;
     }
-    serverEnabled = value.enabled === true && value.notice_version === NOTICE;
+    defaultEnabled = value.default_enabled === true;
+    serverEnabled = value.enabled === true && (lettersEnabled || value.notice_version === NOTICE);
     if (consent && Date.parse(consent.expires_at) <= Date.now()) {
       consent = null; modelSessionId = ""; clearExpiryTimer(); await clearAuthStorage();
       if (startedGeneration !== generation || disposed) return { ...value, model_session_id: modelSessionId };
@@ -237,7 +245,13 @@ export function createProactiveClient(adapter) {
       if (!current(captured) || !visible()) return fail("inactive");
       if (!serverEnabled) return fail("server_disabled");
       if (!value.ready || !value.credential) return fail("model_required");
-      const duration = DURATION_VALUES.has(options.duration) ? options.duration : "tab";
+      if (options.automatic && (value.default_enabled !== true
+          || adapter.preferences()?.proactivePreferences?.enabled === false)) return fail("disabled");
+      if (value.default_enabled && !options.automatic) {
+        await preference(true);
+        if (!current(captured)) return fail("inactive");
+      }
+      const duration = options.duration === "30d" ? "7d" : DURATION_VALUES.has(options.duration) ? options.duration : "tab";
       const response = await adapter.request("/rendezvous/consent", { method: "POST", body: JSON.stringify({
         provider: value.provider, model: value.model, reasoning_effort: value.reasoning_effort || null,
         credential: value.credential, model_session_id: value.model_session_id,
@@ -256,7 +270,13 @@ export function createProactiveClient(adapter) {
       armExpiry(consent.expires_at); await saveAuth(); return { ok: true, ...preferences() };
     });
   }
+  async function preference(enabled) {
+    return adapter.request("/proactive/preference", { method: "POST",
+      body: JSON.stringify({ channel: "single", enabled }) });
+  }
   async function disable() {
+    if (disposed || snapshot().writerOwned === false) return preferences();
+    if (defaultEnabled) await preference(false);
     await invalidate();
     if (!disposed && snapshot().writerOwned !== false) await adapter.savePreferences({ proactivePreferences: { enabled: false } });
     return preferences();
@@ -285,7 +305,7 @@ export function createProactiveClient(adapter) {
   async function accept(response, record, captured) {
     if (!current(captured)) return fail("inactive");
     if (response?.request_id !== record.envelope.request_id || response.character_id !== record.envelope.character_id
-        || response.source !== "proactive_reminder" || !["completed", "failed", "unknown"].includes(response.status)) {
+        || response.source !== (record.letter ? "letter" : "proactive_reminder") || !["completed", "failed", "unknown"].includes(response.status)) {
       return retainUnknown(record, captured);
     }
     const updated = { ...record, status: response.status, usage: safeUsage(response.usage),
@@ -296,22 +316,34 @@ export function createProactiveClient(adapter) {
           || response.content_blocks.some(block => block?.type !== "message" || typeof block.text !== "string" || !block.text.trim())) {
         return retainUnknown(record, captured);
       }
-      await adapter.commit(clone(response), clone(updated));
+      await adapter.commit(clone(response), clone(settled(updated)));
     } else {
       await adapter.saveState(updated.usageReceipt.key, updated.usageReceipt);
       if (!current(captured)) return fail("inactive");
-      await adapter.saveState(record.key, updated);
+      await adapter.saveState(record.key, settled(updated));
     }
     adapter.emit?.("usage-saved", clone(updated.usageReceipt));
     return { ok: response.status === "completed", ...publicRecord(updated) };
   }
+  /** A finished letter only needs to be recognised again, not repeated. */
+  function settled(record) {
+    if (!record.letter || record.status === "unknown") return record;
+    const { request_id, character_id, model } = record.envelope;
+    return { ...record, envelope: { request_id, character_id, model } };
+  }
   async function dispatch(record, captured, authorization, recovery) {
     let result;
     try {
-      result = await adapter.request("/rendezvous/message", { method: "POST", timeoutMs: 180000,
+      result = await adapter.request(record.letter ? "/letters" : "/rendezvous/message", { method: "POST", timeoutMs: 180000,
         ...(recovery ? { headers: { "X-Snow-Recovery-Only": "1" } } : {}),
         body: JSON.stringify({ ...record.envelope, credential: authorization?.credential || "", consent_token: authorization?.consent_token || "" }) });
-    } catch {
+    } catch (error) {
+      const gone = recovery && error?.message === "request_result_unavailable";
+      if (record.letter && (gone || REFUSED.has(error?.message))) {
+        if (!current(captured)) return fail("inactive");
+        await adapter.saveState(record.key, settled({ ...record, status: gone ? "expired" : "failed", modelCalled: gone ? null : false }));
+        return fail(error.message);
+      }
       // Never generate a second request after an uncertain provider outcome.
       return retainUnknown(record, captured);
     }
@@ -349,6 +381,39 @@ export function createProactiveClient(adapter) {
       });
     });
   }
+  /** She writes first. Runs beside the visitor's own conversation, one at a time, and is saved before it is sent. */
+  function letter(characterId, { history = [], localHour = null, stillEligible = () => true } = {}) {
+    if (letterOperation) return Promise.resolve(fail("busy"));
+    const pending = (async () => {
+      const captured = token(), value = await context(characterId);
+      if (!current(captured) || !visible()) return fail("inactive");
+      if (!lettersEnabled || !serverEnabled) return fail("server_disabled");
+      if (!stillEligible()) return fail("inactive");
+      if (!savedEnabled() || !consent || !value.ready) return fail("cost_confirmation_required");
+      const requestId = crypto.randomUUID(), record = { key: LETTER_PREFIX + requestId, letter: true, status: "pending", dispatched: true, createdAt: Date.now(), envelope: {
+        request_id: requestId, character_id: characterId, state_package: value.state_package, recent_history: clone(history), ...(Number.isInteger(localHour) ? { local_hour: localHour } : {}),
+        provider: value.provider, model: value.model, reasoning_effort: value.reasoning_effort || null, model_session_id: value.model_session_id, notice_version: NOTICE } };
+      await adapter.saveState(record.key, clone(record));
+      const latest = await context(characterId);
+      if (!current(captured) || !visible() || !consent || !savedEnabled() || !stillEligible()
+          || latest.model_session_id !== value.model_session_id || latest.state_package !== value.state_package || adapter.contextCurrent?.(latest) === false) {
+        if (current(captured)) await adapter.saveState(record.key, settled({ ...record, status: "failed", dispatched: false, modelCalled: false }));
+        return fail("inactive");
+      }
+      return dispatch(record, captured, { credential: latest.credential, consent_token: consent.consent_token }, false);
+    })();
+    letterOperation = pending;
+    return pending.finally(() => { letterOperation = null; });
+  }
+  /** Ask once for the result of letters whose answer never arrived. This never writes a new one. */
+  async function recoverLetters() {
+    const records = (await adapter.readLetters?.() || []).filter(record => record?.letter && ["pending", "unknown"].includes(record.status) && record.envelope?.state_package);
+    for (const record of records) {
+      const captured = token();
+      if (!current(captured) || !visible()) return;
+      await dispatch(record, captured, null, true);
+    }
+  }
   async function requests() {
     const captured = token(), records = await adapter.readRequests();
     return current(captured) ? records.filter(record => record?.key?.startsWith(PREFIX) && record.envelope).map(publicRecord) : [];
@@ -365,7 +430,7 @@ export function createProactiveClient(adapter) {
         ? dispatch(record, captured, null, true) : fail("inactive"));
     });
   }
-  return { preferences, enable, disable, refresh, send, requests, recover, invalidate, clear: invalidate,
+  return { preferences, enable, disable, refresh, send, letter, recoverLetters, requests, recover, invalidate, clear: invalidate,
     setPreferences: patch => patch?.enabled === true ? enable(patch) : disable(),
     dispose() { disposed = true; clearExpiryTimer(); void invalidate(); } };
 }

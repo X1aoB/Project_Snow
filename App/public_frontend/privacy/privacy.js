@@ -1,46 +1,36 @@
-const attribution = document.getElementById("avatar-attribution");
-const escapeHtml = (value) => {
-  const span = document.createElement("span");
-  span.textContent = String(value ?? "");
-  return span.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-};
+// 隐私与素材页。正文是静态的，读不到配置也能看；这里只补上署名，并按网站开着的功能显示对应的段落。
+import { h } from "/ui/dom.js";
 
-async function load() {
-  const [configResponse, attributionResponse] = await Promise.all([
-    fetch("/public/v1/config", { credentials: "same-origin" }),
-    fetch("/public/v1/attributions", { credentials: "same-origin" }),
-  ]);
-  if (!configResponse.ok || !attributionResponse.ok) throw new Error("load_failed");
-  const config = await configResponse.json();
-  // 雪境 ADV (P5)：隐私页也按开关皮肤化。features.ui_snow_adv 为真时挂
-  // html[data-ui="snow-adv"]（与主页一致），snow-adv.css 的规则随之生效；关闭则不变。
-  // 字体与图标署名行默认带 hidden（[hidden]{display:none !important}），仅开关开启时显示。
-  const snowAdvOn = config?.features?.ui_snow_adv === true;
-  if (snowAdvOn) document.documentElement.dataset.ui = "snow-adv";
-  else delete document.documentElement.dataset.ui;
-  document.querySelectorAll(".snow-adv-attribution").forEach((node) => { node.hidden = !snowAdvOn; });
-  const attributions = await attributionResponse.json();
-  document.getElementById("privacy-project-link").href = config.source_links.project_snow;
-  document.getElementById("privacy-website-link").href = config.source_links.mywebsite;
-  document.getElementById("privacy-release-link").href = config.source_links.releases;
-  const providerLinks = document.getElementById("provider-privacy-links");
-  providerLinks.innerHTML = (config.providers || []).map((provider) =>
-    `<a href="${escapeHtml(provider.privacy_url || provider.documentation_url)}" rel="noreferrer">${escapeHtml(provider.display_name)} 隐私说明</a>`
-  ).join("");
-  attribution.innerHTML = (attributions.avatars || []).map((entry) => {
-    const source = `<a href="${escapeHtml(entry.file_page_url)}" rel="noreferrer">来源页</a>`;
-    const licenseSource = `<a href="${escapeHtml(entry.license_source_page)}" rel="noreferrer">许可依据</a>`;
-    return `<article><strong>${escapeHtml(entry.display_name)}</strong><span>${source} · 修订 ${escapeHtml(entry.source_revision_id)} · 上传者 ${escapeHtml(entry.source_uploader)}</span><span>${licenseSource} · ${escapeHtml(entry.license)} · 已标注裁剪与格式转换</span></article>`;
-  }).join("");
-  document.getElementById("sticker-attribution-summary").textContent =
-    `当前表情包含 ${(attributions.stickers || []).length} 项公开署名记录；每项保留文件页、固定修订、上传者、许可依据和显示衍生图的修改说明。`;
-  document.getElementById("download-attributions").href = config.attribution_url || "/public/v1/attributions";
-  const knowledge = attributions.knowledge_data || {};
-  const sourceCount = Number(knowledge.source_count || 0);
-  const modifications = Array.isArray(knowledge.modifications) ? knowledge.modifications.join("、") : "清洗、分段与检索加工";
-  document.getElementById("knowledge-attribution-summary").textContent =
-    `知识数据包 ${knowledge.version || "当前版本"} 记录 ${sourceCount || "全部"} 个来源页的固定修订；加工包括${modifications}。`;
-  document.getElementById("download-data-attributions").href = knowledge.url || "/public/v1/attributions/data";
+const $ = id => document.getElementById(id);
+const read = async url => { const response = await fetch(url, { credentials: "same-origin" }); if (!response.ok) throw Error("load_failed"); return response.json(); };
+const out = (href, text) => h("a", { href, rel: "noreferrer" }, text);
+
+// The same choice as on the main page. There it can also follow the hour, which needs no exactness here.
+try {
+  const choice = localStorage.getItem("project-snow-public:tone") || "auto", hour = new Date().getHours();
+  if (choice === "dark" || (choice === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : choice === "auto" && (hour >= 19 || hour < 5))) document.documentElement.dataset.tone = "dark";
+} catch { /* Private storage: stay light. */ }
+
+async function fillConfig() {
+  const config = await read("/public/v1/config"), on = { accounts: config.accounts?.enabled, voice: config.voice || config.accounts?.voice_credit, spine: config.group_chat?.features?.spine, scenes: config.scene_art,
+    groups: config.group_chat?.enabled || config.group_chat?.gathering_enabled, relay: config.providers?.some(provider => provider.provider_id === "relay"), codex: config.subscription?.enabled,
+    voicedraw: config.voice_draw?.characters?.length > 0 };
+  for (const node of document.querySelectorAll("[data-when]")) node.hidden = !on[node.dataset.when];
+  for (const node of document.querySelectorAll("[data-unless]")) node.hidden = Boolean(on[node.dataset.unless]);
+  for (const [id, link] of [["privacy-project-link", "project_snow"], ["privacy-website-link", "mywebsite"], ["privacy-release-link", "releases"]]) if (config.source_links?.[link]) $(id).href = config.source_links[link];
+  if (config.attribution_url) $("download-attributions").href = config.attribution_url;
+  $("provider-privacy-links").replaceChildren(...(config.providers || []).map(provider => out(provider.privacy_url || provider.documentation_url, `${provider.display_name} 的隐私说明`)));
+  if (!on.accounts) return;
+  const { documentText, documentTitle } = await import("/ui/legal.js");
+  $("account-documents").replaceChildren(...["terms", "privacy", "key_hosting", on.voice ? "voice_credit" : ""].filter(Boolean).map(name => h("details", { id: `document-${name}` }, h("summary", {}, documentTitle(name)), documentText(name))));
+}
+async function fillCredits() {
+  const { avatars = [], stickers = [], knowledge_data: knowledge = {} } = await read("/public/v1/attributions");
+  $("avatar-attribution").replaceChildren(...avatars.map(entry => h("article", {}, h("strong", {}, entry.display_name), h("span", {}, out(entry.file_page_url, "来源页"), ` · 修订 ${entry.source_revision_id} · 上传者 ${entry.source_uploader}`), h("span", {}, out(entry.license_source_page, "许可依据"), ` · ${entry.license} · 已裁剪和转换格式`))));
+  $("sticker-attribution-summary").textContent = `来自 BWiki，共 ${stickers.length} 张，每张都记录了文件页、固定修订、上传者、许可依据和修改说明。`;
+  $("knowledge-attribution-summary").textContent = `来自 ${knowledge.source_count || "全部"} 个公开页面的固定修订（资料包 ${knowledge.version || "当前版本"}），经过${Array.isArray(knowledge.modifications) ? knowledge.modifications.join("、") : "清洗、分段和检索加工"}。`;
+  if (knowledge.url) $("download-data-attributions").href = knowledge.url;
 }
 
-load().catch(() => { attribution.innerHTML = "<p>暂时无法读取媒体清单，请稍后刷新。</p>"; });
+void fillConfig().catch(() => {});
+void fillCredits().catch(() => { for (const id of ["avatar-attribution", "sticker-attribution-summary", "knowledge-attribution-summary"]) $(id).textContent = "署名信息暂时读不出来，请稍后刷新。"; });

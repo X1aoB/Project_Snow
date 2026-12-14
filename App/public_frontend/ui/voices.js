@@ -1,0 +1,781 @@
+// 她的声音：用你自己的阿里云百炼账号，从她的录音里抽一个声音，挑一个留下。
+// 抽和删不花钱；试听和她读台词由阿里云从你的百炼账户扣费，本站不收钱。只有拿到授权的角色会出现在这里。
+import { h, icon, sheet, toast, loadStyles, ask } from "/ui/dom.js";
+import { box, group, row, toggle, face } from "/ui/parts.js";
+import { KEEP, initialTerm } from "/ui/line.js";
+import { humanToken } from "/ui/turnstile.js";
+
+const LINE = "project-snow-public:voice-line", HAND = 3;
+const CONSOLE = "https://bailian.console.aliyun.com/cn-beijing/?tab=model#/api-key";
+export const PROBLEMS = {
+  voice_conflict: "另一台设备修改了音色，已刷新，请核对后再操作。", line_expired: "托管的语音线路已失效，请重新确认。",
+  voice_receipt_unknown: "上次合成没有回执。请先在百炼核对用量，再决定是否重新合成。",
+  voice_key_refused: "百炼不认这个 Key。请确认它是北京地域的 Key，并且开通了语音合成。", credential_invalid: "百炼 Key 失效了，请重新填写。", credential_expired: "百炼 Key 到期了，请重新填写。",
+  voice_vendor_balance: "你的百炼账户余额不足，充值后再试。", voice_vendor_busy: "百炼那边忙，稍等再试。", voice_vendor_full: "你的百炼账号里的自定义声音满 1000 个了，先删掉一些。",
+  voice_vendor_refused: "百炼没有接受这次请求。", voice_vendor_unreachable: "没有连上百炼，请稍后再试。", voice_vendor_failed: "百炼那边出了问题，请稍后再试。",
+  voice_vendor_timeout: "百炼太久没有回应。如果已经合成，可能已经扣费；再试会重新合成。", voice_vendor_incomplete: "声音没有收全，请再试一次。",
+  voice_unavailable: "她的声音现在用不了。", voice_not_yours: "这个声音不是在这里抽的，不能用。", line_not_hers: "这句读不了，它是换账号之前留下的。",
+  rate_limit_exceeded: "点得太快了，歇一会儿再来。", network: "网络断了，请再试一次。", voice_key_missing: "先填一个百炼 Key。", voice_not_kept: "先在资料卡里给她抽一个声音。",
+};
+export const say = code => PROBLEMS[code] || "没有成功，请再试一次。";
+
+/** The server supplies the eligible roster. The private preview can also list its local test recordings. */
+export const offered = (host, id) => (host.state.config?.voice_draw?.characters || []).some(item => item.character_id === id);
+const hosted = new WeakMap(), mutations = new WeakMap(), localOwner = new WeakMap();
+const activeCollection = host => {
+  const value = hosted.get(host);
+  return value && value.session === owner(host) && value.expires_ms > Date.now() ? value : null;
+};
+// A saved selection can outlive the key. Keep the display projection separate
+// from the exact credential/session check used for every paid operation.
+const shelfOwner = host => host.state.account?.signed_in ? host.state.account.records?.owner_tag || "" : "guest";
+const shelfKey = host => shelfOwner(host) && "voice_status_v1:" + shelfOwner(host);
+const summaries = new WeakMap();
+const hasEntry = entry => Boolean(entry?.kept || entry?.hand?.length || entry?.pending || entry?.paused);
+async function readSummary(host) {
+  const key = shelfKey(host);
+  if (!key || !host.storeGet) return;
+  const prior = summaries.get(host);
+  const saved = await host.storeGet("app_state", key).catch(() => null);
+  if (key === shelfKey(host) && saved && summaries.get(host) === prior) {
+    summaries.set(host, saved);
+    host.emit("voices-changed", {});
+  }
+}
+function rememberSummary(host, voices) {
+  const key = shelfKey(host);
+  if (!key || !host.state.writerOwned || !host.saveFeatureState) return;
+  const last = summaries.get(host), entries = last?.key === key ? { ...last.entries } : {};
+  for (const [id, entry] of Object.entries(voices)) {
+    if (hasEntry(entry)) entries[id] = entry.pending ? "待核对" : entry.kept ? "已选好" : "已有候选";
+    else delete entries[id];
+  }
+  // No hosted handles, voice IDs, keys or recordings in this local summary.
+  const next = {key, entries};
+  summaries.set(host, next);
+  void host.saveFeatureState(key, next).catch(() => {});
+}
+function archivedStatus(host, id) {
+  if (hasEntry(everyone(host)[id])) return "";
+  const prefs = host.state.featurePreferences || {}, ownerTag = shelfOwner(host);
+  const summary = summaries.get(host);
+  if (summary?.key === shelfKey(host) && summary.entries?.[id]) return summary.entries[id];
+  for (const record of [prefs, ...Object.values(prefs.voiceArchives || {})]) {
+    const entry = record?.voices?.[id];
+    if (!hasEntry(entry) || record.voiceOwner && record.voiceOwner !== ownerTag) continue;
+    // Pre-upgrade records have no reliable owner. Never make them playable
+    // or reveal private identifiers when the user signs in or changes keys.
+    if (!record.voiceOwner && owner(host)) return "本机有旧记录";
+    return entry.pending ? "待核对" : entry.kept ? "已选好" : "已有候选";
+  }
+  return "";
+}
+function everyone(host) {
+  const remote = activeCollection(host);
+  if (remote) return remote.voices;
+  const prefs = host.state.featurePreferences || {};
+  if (prefs.voiceOwner && prefs.voiceOwner !== shelfOwner(host)) return {};
+  if (!voiceLine(host)) return {};
+  if (prefs.voiceBinding && prefs.voiceBinding !== localOwner.get(host)) {
+    const prior = prefs.voiceArchives?.[localOwner.get(host)];
+    return prior && (!prior.voiceOwner || prior.voiceOwner === shelfOwner(host)) ? prior.voices || {} : {};
+  }
+  if (!prefs.voiceBinding && (owner(host) || localOwner.get(host))) return {};
+  return prefs.voices || {};
+}
+const entryOf = (host, id) => ({ kept: "", hand: [], paused: false, pending: false, ...everyone(host)[id] });
+function acceptCollection(host, value) {
+  if (value) {
+    hosted.set(host, {...value, session:owner(host), chat: value.linked ? current(host) : ""});
+    rememberSummary(host, value.voices || {});
+  }
+  else hosted.delete(host);
+}
+async function hydrate(host) {
+  const session = owner(host), before = hosted.get(host);
+  if (!session || !host.state.account?.signed_in || standalone.has(host) || linked.has(host)) return;
+  try {
+    const result = await host.v2("/voices/collection", { cache:"no-store" });
+    if (session !== owner(host) || hosted.get(host) !== before || standalone.has(host) || linked.has(host)) return;
+    acceptCollection(host, result.collection);
+    if (before || result.collection) host.emit("voices-changed", {});
+    for (const [id, entry] of Object.entries(result.collection?.voices || {})) {
+      if (entry.hand.some(item => item.state === "reviewing")) void watch(host, id);
+    }
+  } catch { /* A failed lookup cannot grant access or re-enable a prior account. */ }
+}
+async function collectionPost(host, body) {
+  return host.v2("/voices/collection", {method:"POST", body:JSON.stringify(body)});
+}
+// Serialize the short preference writes, never the vendor calls. Rebase on the latest hand.
+function save(host, id, change) {
+  const session = owner(host), identity = voiceLine(host)?.credential;
+  const job = (mutations.get(host) || Promise.resolve()).catch(() => {}).then(async () => {
+    if (session !== owner(host) || identity !== voiceLine(host)?.credential) throw Error("voice_conflict");
+    const entry = typeof change === "function" ? change(entryOf(host,id)) : change;
+    const remote = activeCollection(host);
+    if (remote) {
+      let result;
+      try {
+        result = await collectionPost(host, {action:"save", credential:remote.credential, revision:remote.revision, character_id:id, entry});
+      } catch (err) {
+        if (["voice_conflict","line_expired"].includes(err.message)) await hydrate(host);
+        throw err;
+      }
+      if (remote !== hosted.get(host) || session !== owner(host)) throw Error("voice_conflict");
+      acceptCollection(host, result.collection);
+    } else {
+      const prefs = host.state.featurePreferences || {}, voices = everyone(host);
+      const voiceArchives = { ...prefs.voiceArchives };
+      if (prefs.voices && voices !== prefs.voices && Object.values(prefs.voices).some(hasEntry)) {
+        const key = prefs.voiceBinding || "legacy";
+        voiceArchives[key] = { voices:prefs.voices, voiceOwner:prefs.voiceOwner || "" };
+      }
+      if (localOwner.has(host)) delete voiceArchives[localOwner.get(host)];
+      await host.saveUiPreferences({ voices:{ ...voices, [id]:entry }, voiceBinding:localOwner.get(host) || "",
+        voiceOwner:shelfOwner(host), voiceArchives }, true);
+    }
+    host.emit("voices-changed", {characterId:id});
+    return entry;
+  });
+  mutations.set(host, job);
+  return job;
+}
+export const keptVoice = (host, id) => {
+  const entry = entryOf(host, id);
+  return offered(host, id) && !entry.paused && !entry.pending ? entry.kept : "";
+};
+
+// ---------- 百炼 Key ----------
+function ownLine(host) {
+  for (const storage of [host.localPreferences, host.tabPreferences]) {
+    try {
+      const saved = JSON.parse(storage.getItem(LINE) || "null");
+      if (saved?.credential && saved.expiresAt > Date.now()) return saved;
+      if (saved) storage.removeItem(LINE);
+    } catch { /* Unreadable: as if there were none. */ }
+  }
+  return null;
+}
+// Only the fingerprint of an existing credential is persisted. A hosted handle never goes into storage.
+const LINK = "project-snow-public:voice-use-line";
+const linked = new WeakMap(), standalone = new WeakMap();
+function current(host) {
+  const s = host.state;
+  return s.provider === "dashscope" && s.credential !== host.constants.LOCAL_DEMO_SESSION && host.configured() ? s.credential : "";
+}
+const owner = host => host.state.account?.session_id || "";
+async function fingerprint(credential, session) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([credential, session])));
+  return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+}
+function unlink(host) {
+  stopTrying();
+  window.projectSnowVoice?.hush();
+  cancelBatch(); batch = null; selected.clear();
+  hosted.delete(host);
+  localOwner.delete(host);
+  linked.delete(host);
+  standalone.delete(host);
+  host.tabPreferences.removeItem(LINK);
+  host.localPreferences.removeItem(LINK);
+}
+export async function restoreVoiceLink(host) {
+  const credential = current(host), session = owner(host);
+  await readSummary(host);
+  if (session !== owner(host)) return;
+  const saved = ownLine(host);
+  if (saved?.binding && crypto.subtle && saved.binding === await fingerprint(saved.credential, session)
+      && session === owner(host) && saved.binding === ownLine(host)?.binding) {
+    localOwner.set(host, saved.binding);
+    standalone.set(host, { credential: saved.credential, session });
+    host.emit("voices-changed", {});
+  }
+  const marker = host.tabPreferences.getItem(LINK) || host.localPreferences.getItem(LINK);
+  if (!marker || !credential || !crypto.subtle) return hydrate(host);
+  if (marker === await fingerprint(credential, session) && credential === current(host) && session === owner(host)
+      && [host.tabPreferences, host.localPreferences].some(store => store.getItem(LINK) === marker)) {
+    localOwner.set(host, marker);
+    linked.set(host, { credential, session });
+    host.emit("voices-changed", {});
+  } else await hydrate(host);
+}
+export function guardVoiceAccess(host) {
+  let session = owner(host);
+  host.on("account-changed", () => {
+    if (session === owner(host)) return;
+    session = owner(host);
+    tried.clear();
+    forgetVoiceKey(host);
+    cancelBatch();
+    summaries.delete(host);
+    void readSummary(host).then(() => hydrate(host));
+  });
+  host.on("history-cleared", ({all}) => { if (all) summaries.delete(host); });
+  host.on("line-changed", () => {
+    const link = linked.get(host);
+    const remote = hosted.get(host);
+    if (link && link.credential !== current(host) || remote?.linked && current(host) !== remote.chat) {
+      unlink(host);
+      host.emit("voices-changed", {});
+    }
+  });
+}
+async function useCurrent(host) {
+  const credential = current(host), session = owner(host);
+  if (!credential) return false;
+  if (session && credential.startsWith(host.constants.ACCOUNT_LINE)) {
+    try {
+      const result = await collectionPost(host, {action:"link",credential});
+      if (credential !== current(host) || session !== owner(host)) return false;
+      unlink(host);
+      for (const storage of [host.localPreferences, host.tabPreferences]) storage.removeItem(LINE);
+      acceptCollection(host,result.collection);
+      host.emit("voices-changed", {});
+      toast("已关联账号里的百炼线路，音色随账号保存。");
+      return true;
+    } catch (err) { toast(say(err.message)); return false; }
+  }
+  const marker = crypto.subtle && await fingerprint(credential, session);
+  if (credential !== current(host) || session !== owner(host)) return false;
+  unlink(host);
+  for (const storage of [host.localPreferences, host.tabPreferences]) storage.removeItem(LINE);
+  const store = host.state.credentialRetention === "tab" ? host.tabPreferences : host.localPreferences;
+  if (marker) { store.setItem(LINK, marker); localOwner.set(host, marker); }
+  linked.set(host, { credential, session });
+  host.emit("voices-changed", {});
+  toast("已关联当前百炼 API，使用同一份加密凭证。");
+  return true;
+}
+function useButton(host, after = null) {
+  if (!current(host) || voiceLine(host)?.source === "line") return null;
+  return h("button.btn.sm.primary", { onclick: async () => {
+    if (await useCurrent(host)) after?.();
+    else toast("线路已经改变，请重新选择。");
+  } }, icon("line"), "使用当前百炼 API");
+}
+export function voiceLine(host) {
+  const remote = activeCollection(host);
+  if (remote) return {credential:remote.credential, source:remote.linked ? "line" : "own", hosted:true, expiresAt:remote.expires_ms};
+  const link = linked.get(host);
+  if (link && link.credential === current(host) && link.session === owner(host)) return { credential: link.credential, source: "line" };
+  const own = ownLine(host), approved = standalone.get(host);
+  if (!own) return null;
+  // Older anonymous previews stored an encrypted credential without a session marker.
+  if (own.binding || owner(host)) {
+    if (approved?.credential !== own.credential || approved.session !== owner(host)) return null;
+  }
+  return { credential: own.credential, source: "own", expiresAt: own.expiresAt };
+}
+export function forgetVoiceKey(host) {
+  unlink(host);
+  host.localPreferences.removeItem(LINE);
+  host.tabPreferences.removeItem(LINE);
+  host.emit("voices-changed", {});
+}
+export function openVoiceKey(host) {
+  return new Promise(resolve => {
+    const signed = !!host.state.account?.signed_in;
+    let done = false, keep = initialTerm(host.retentionPolicy(), signed);
+    const policy = host.retentionPolicy(), choices = KEEP.filter(([value]) => value === "tab" || policy?.options.includes(value));
+    if (!choices.some(([value]) => value === keep)) keep = "tab";
+    const input = h("input", { type: "password", placeholder: "粘贴百炼 API Key", autocomplete: "off", spellcheck: false, maxLength: 4096, "aria-label": "百炼 API Key" });
+    const error = h("p.error", { role: "alert" }), human = h("div"), submit = h("button.btn.primary", { type: "submit" }, "保存");
+    const reuse = useButton(host, () => { done = true; box.close(); });
+    const account = h("input", {type:"checkbox", checked:signed, disabled:keep === "tab"});
+    const select = h("select", { "aria-label": "Key 保存多久", onchange: event => { keep = event.target.value; account.disabled = keep === "tab"; if (account.disabled) account.checked = false; } }, choices.map(([value, label]) => h("option", { value, selected: value === keep }, label)));
+    const form = h("form.stack", { id: "voice-key-form", noValidate: true, onsubmit: async event => {
+      event.preventDefault();
+      const key = input.value.trim(), session = owner(host);
+      if (key.length < 8) { error.textContent = "先把 Key 粘贴进来。"; return input.focus(); }
+      submit.disabled = true;
+      if (reuse) reuse.disabled = true;
+      error.textContent = "";
+      try {
+        let token = "";
+        if (host.state.config.turnstile_site_key && (await host.api("/byok/verification", { timeoutMs: 10000, cache: "no-store" })).verification_required !== false) token = await humanToken(host, human, "byok-session");
+        const kept = keep !== "tab" && policy;
+        const store = kept && signed && account.checked;
+        if (session !== owner(host)) throw Error("voice_conflict");
+        const reply = await host.api("/byok/session", { method: "POST", timeoutMs: 30000, body: JSON.stringify({ provider: "dashscope", api_key: key, turnstile_token: token,
+          accepted_transit_notice: true, accepted_cost_notice: true, accepted_local_history_notice: true, retention: kept ? keep : "tab", purpose:"voice",
+          ...(store ? {store:"account", accepted_key_hosting:host.state.account.documents.key_hosting} : {}),
+          ...(kept ? { retention_notice_version: policy.notice_version, accepted_retention_notice: true } : {}) }) });
+        const binding = await fingerprint(reply.credential, session);
+        if (!box.dialog.open) return;
+        if (session !== owner(host)) { error.textContent = "登录状态已变更，请重新填写。"; input.value = ""; return; }
+        unlink(host);
+        for (const storage of [host.localPreferences,host.tabPreferences]) storage.removeItem(LINE);
+        if (reply.collection && store) {
+          acceptCollection(host, reply.collection);
+        } else {
+          (kept ? host.localPreferences : host.tabPreferences).setItem(LINE, JSON.stringify({credential:reply.credential,expiresAt:Date.parse(reply.expires_at),binding}));
+          localOwner.set(host,binding);
+          standalone.set(host, {credential:reply.credential, session});
+        }
+        input.value = "";
+        done = true;
+        box.close();
+        host.emit("voices-changed", {});
+        toast("百炼 Key 保存好了");
+      } catch (problem) { error.textContent = host.displayError(problem); } finally { submit.disabled = false; if (reuse) reuse.disabled = false; }
+    } }, h("label.field", {}, icon("key"), input), h("label.named", {}, "保存多久", h("span.field", {}, select)), signed && h("label.tick", {}, account, h("span", {}, h("b", {}, "加密存到我的账号"), h("small", {}, "确认保存即同意《API Key 托管说明》，已选与候选音色随账号恢复。"))), human, error);
+    submit.setAttribute("form", form.id);
+    const box = sheet({ title: "填写百炼 Key", note: "用自己的阿里云百炼北京地域 API Key。试听和语音合成由阿里云按官方价从你的账户扣费。", body: [
+      reuse && h("div.link-voice", {}, h("b", {}, "使用当前百炼 API？"), h("p", {}, "直接关联已有的加密凭证，无需再次填写。"), reuse), form,
+      h("p.fine", {}, "没有托管时，只在当前浏览器保存加密凭证。", h("a", { href: CONSOLE, target: "_blank", rel: "noreferrer" }, "去百炼获取 Key"))],
+    foot: [h("button.btn", { onclick: () => box.close() }, "取消"), submit], onclose: () => resolve(done) });
+    (reuse || input).focus();
+  });
+}
+
+// ---------- 请求 ----------
+async function call(host, path, body) {
+  const line = voiceLine(host);
+  if (!line) throw Error("voice_key_missing");
+  return host.v2(`/voices${path}`, { method: "POST", timeoutMs: 90000, body: JSON.stringify({ credential: line.credential, ...body }) });
+}
+const pendingAudio = new Map(), uncertain = new Set();
+async function audioOf(host, path, body, { automatic = false, wanted } = {}) {
+  const key = await fingerprint([path, body.voice_id, body.request_id, body.utterance_index], "speech");
+  if (pendingAudio.has(key)) return pendingAudio.get(key);
+  const work = billedAudio(host, key, path, body, automatic, wanted);
+  pendingAudio.set(key, work);
+  try { return await work; } finally { pendingAudio.delete(key); }
+}
+async function billedAudio(host, key, path, body, automatic, wanted) {
+  const flag = `project-snow-public:unconfirmed-voice:${key}`;
+  if (uncertain.has(key) || host.localPreferences.getItem(flag)) {
+    if (automatic) throw Error("voice_receipt_unknown");
+    if (!await ask({ title: "上次合成结果未知", note: "请先在百炼核对用量。即使没有收到音频，上次也可能已计费。继续将发起一次新的合成。",
+      action: "已核对，重新合成", danger: true })) throw Error("cancelled");
+  }
+  if (wanted && !wanted()) throw Error("cancelled");
+  if (body.credential !== voiceLine(host)?.credential) throw Error("voice_key_missing");
+  uncertain.add(key);
+  host.localPreferences.setItem(flag, "1");
+  const settled = () => { uncertain.delete(key); host.localPreferences.removeItem(flag); };
+  let response;
+  try {
+    response = await fetch(`/public/v2/voices${path}`, { method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(90000),
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (response.ok) {
+      const data = await response.arrayBuffer();
+      // The service always returns a complete PCM WAV, sometimes with a trailing attribution chunk.
+      const header = new DataView(data);
+      if (data.byteLength <= 44 || !response.headers.get("Content-Type")?.includes("audio/wav")
+          || header.getUint32(0) !== 0x52494646 || header.getUint32(8) !== 0x57415645
+          || header.getUint32(4, true) + 8 !== data.byteLength) throw Error("incomplete");
+      settled();
+      return data;
+    }
+  } catch { throw Error("voice_receipt_unknown"); }
+  const reason = (await response.json().catch(() => null))?.detail?.code;
+  if (response.status < 500 && response.status !== 408 && reason) {
+    settled();
+    throw Error(reason);
+  }
+  throw Error("voice_receipt_unknown");
+}
+/** One line of hers in the kept voice: a voice message, or her words face to face. Billed to the visitor's account by Alibaba. */
+export async function speak(host, item, options = {}) {
+  const line = voiceLine(host), voice = keptVoice(host, item.characterId);
+  if (!line) throw Error("voice_key_missing");
+  if (!voice) throw Error("voice_not_kept");
+  return audioOf(host, "/speak", { credential: line.credential, character_id: item.characterId, voice_id: voice, request_id: item.requestId,
+    utterance_index: item.index, text: item.text, proof: item.proof, style: item.style || "neutral" }, options);
+}
+
+// ---------- 试听 ----------
+// Blob addresses are not allowed by the page's security policy, so sound goes through Web Audio.
+let context = null, audition = null;
+const tried = new Map(); // what was already paid for while this page is open
+function stopTrying() {
+  const last = audition;
+  audition = null;
+  if (!last) return;
+  last.observer?.disconnect();
+  if (last.source) {
+    last.source.onended = null;
+    try { last.source.stop(); } catch { /* Already ended. */ }
+    last.source.disconnect();
+  }
+  last.button.replaceChildren(icon("play", true));
+  last.button.title = "试听";
+  last.button.setAttribute("aria-label", "试听");
+  last.button.removeAttribute("aria-busy");
+}
+window.addEventListener("pagehide", stopTrying);
+window.addEventListener("hashchange", stopTrying);
+async function tryVoice(host, id, voice, button) {
+  if (audition?.voice === voice) return stopTrying();
+  stopTrying();
+  const mine = audition = { button, voice };
+  const wanted = () => audition === mine && button.isConnected;
+  mine.observer = new MutationObserver(() => { if (audition === mine && !button.isConnected) stopTrying(); });
+  mine.observer.observe(document.body, { childList: true, subtree: true });
+  button.setAttribute("aria-busy", "true");
+  button.setAttribute("aria-label", "取消播放");
+  button.title = "准备试听中，再点一次取消播放";
+  try {
+    context ||= new AudioContext();
+    void context.resume().catch(() => {});
+    const line = voiceLine(host);
+    if (!line) throw Error("voice_key_missing");
+    const audio = tried.get(voice) || await audioOf(host, "/preview", { credential: line.credential, character_id: id, voice_id: voice, line: Math.floor(Math.random() * 20) }, { wanted });
+    tried.set(voice, audio);
+    if (!wanted()) return;
+    const decoded = await context.decodeAudioData(audio.slice(0));
+    if (!wanted() || line.credential !== voiceLine(host)?.credential) return;
+    const source = mine.source = context.createBufferSource();
+    source.buffer = decoded;
+    source.connect(context.destination);
+    source.onended = () => { if (audition === mine) stopTrying(); };
+    button.removeAttribute("aria-busy");
+    button.setAttribute("aria-label", "停止试听");
+    button.title = "停止试听";
+    button.replaceChildren(icon("pause", true));
+    source.start();
+  } catch (problem) {
+    if (wanted() && problem.message !== "cancelled") toast(say(problem.message));
+    if (audition === mine) stopTrying();
+  } finally { if (audition === mine && !mine.source) stopTrying(); }
+}
+
+// ---------- 抽、留、扔 ----------
+const drawing = new Set(), watching = new Set();
+async function discard(host, voices) {
+  if (!voices.length) return;
+  try { await call(host, "/discard", { voice_ids: voices }); } catch { /* Leftovers can be cleared later in 「角色声音」. */ }
+}
+let batch = null;
+const selected = new Set();
+function cancelBatch() {
+  if (batch) batch.cancelled = true;
+}
+const safeFailure = code => ["rate_limit_exceeded","voice_key_refused","line_expired","voice_not_yours",
+  "credential_expired","credential_invalid","voice_unavailable","voice_vendor_refused","voice_vendor_full","voice_vendor_balance"].includes(code);
+async function draw(host, id, job = null) {
+  if (drawing.has(id) || batch?.active && batch !== job) return false;
+  if (!voiceLine(host) && !await openVoiceKey(host)) return false;
+  const credential = voiceLine(host)?.credential;
+  if (drawing.has(id) || !credential || job && job.credential !== credential) return false;
+  const before = entryOf(host, id);
+  if (archivedStatus(host,id) === "待核对") { if (!job) toast("请先核对旧线路上的抽取结果。"); return false; }
+  if (before.pending) { if (!job) toast("请先核对上轮抽取结果。"); return false; }
+  drawing.add(id);
+  host.emit("voices-changed", { characterId: id });
+  let reserved = false;
+  try {
+    await save(host,id, entry => ({ ...entry, paused:true, pending:true }));
+    reserved = true;
+    if (credential !== voiceLine(host)?.credential) throw Error("voice_conflict");
+    window.projectSnowVoice?.hush();
+    const drawn = await call(host, "/draw", { character_id: id, skip: before.hand.map(item => item.clip) });
+    if (credential !== voiceLine(host)?.credential) throw Error("voice_conflict");
+    let old;
+    await save(host, id, entry => {
+      const hand = [...entry.hand, {voice:drawn.voice_id,clip:drawn.clip,state:drawn.state,at:Date.now()}];
+      if (hand.length > HAND) old = hand.shift();
+      return {...entry, hand, pending:false, paused:true};
+    });
+    if (old && credential === voiceLine(host)?.credential) await discard(host, [old.voice]);
+    if (drawn.state === "reviewing") void watch(host, id);
+    return true;
+  } catch (problem) {
+    if (reserved && safeFailure(problem.message) && credential === voiceLine(host)?.credential) {
+      await save(host,id, entry => ({ ...entry, paused:before.paused, pending:false })).catch(() => {});
+    }
+    if (job) {
+      job.errors.set(id, say(problem.message));
+      if (["rate_limit_exceeded","voice_key_refused","line_expired","voice_vendor_balance","voice_vendor_full","voice_conflict"].includes(problem.message)) job.cancelled = true;
+    } else toast(say(problem.message));
+    return false;
+  } finally {
+    drawing.delete(id);
+    host.emit("voices-changed", {characterId:id});
+  }
+}
+async function drawBatch(host, characters) {
+  if (batch?.active || drawing.size || !characters.length) return;
+  if (!voiceLine(host) && !await openVoiceKey(host)) return;
+  const credential = voiceLine(host)?.credential;
+  if (!credential || batch?.active) return;
+  if (!await ask({ title:"一起抽取 " + characters.length + " 个音色？",
+    note:"每人抽 1 个，会将对应录音交给百炼。重抽后暂停该角色语音，可选回原音色。候选满 3 个时换掉最早的一个。有待核对的角色会跳过。",
+    action:"开始抽取" }) || voiceLine(host)?.credential !== credential || batch?.active) return;
+  const ids = characters.map(c => c.character_id);
+  const job = batch = { credential, ids, active:true, cancelled:false, started:0, done:0, ok:0, errors:new Map() };
+  const paint = () => host.emit("voices-changed", {});
+  const worker = async () => {
+    while (!job.cancelled && job.started < ids.length && voiceLine(host)?.credential === credential) {
+      const id = ids[job.started++];
+      if (await draw(host, id, job)) job.ok++;
+      else if (!job.errors.has(id)) job.errors.set(id, "请核对上次抽取");
+      job.done++;
+      paint();
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  job.active = false;
+  if (batch !== job || voiceLine(host)?.credential !== credential) return;
+  selected.clear();
+  paint();
+  if (job.ok) toast(`已抽取 ${job.ok} 个音色，点「查看抽取结果」逐人试听、选定。`);
+}
+async function reconcile(host,id) {
+  const credential = voiceLine(host)?.credential;
+  if (!credential || drawing.has(id)) return;
+  const oldPending = archivedStatus(host,id) === "待核对";
+  try {
+    const {voices} = await call(host,"/mine",{});
+    if (credential !== voiceLine(host)?.credential) return;
+    const entry = entryOf(host,id);
+    const extra = voices.filter(row => row.character_id === id && row.voice_id !== entry.kept && !entry.hand.some(c => c.voice === row.voice_id));
+    if (extra.length > HAND - entry.hand.length) return toast("候选超过三个，请先腾出位置，并到百炼核对多余的声音。");
+    if (oldPending && !extra.length) return toast("旧线路的待核对记录仍保留。请检查原百炼账号后再抽取。");
+    if (!entry.pending && !extra.length) return toast("当前百炼账号没有找到可恢复的候选，原记录仍保留。");
+    const accept = await ask({title:"核对上次抽取",note:extra.length ? "找到 " + extra.length + " 个尚未保留的音色。要放回候选中吗？" :
+      "百炼暂无新音色。请核对百炼记录，确认后才可再次抽取。",action:extra.length ? "放回候选" : "已核对"});
+    if (!accept || credential !== voiceLine(host)?.credential) return;
+    await save(host,id, {...entry, pending:false, paused:entry.paused || extra.length > 0, hand:[...entry.hand,...extra.map(item => ({
+      voice:item.voice_id,clip:"recovered",state:item.state,at:Date.now()}))]});
+    void watch(host,id);
+  } catch (err) { toast(say(err.message)); }
+}
+/** A new voice is reviewed by Alibaba before it can speak. Usually seconds; the page asks for up to three minutes. */
+async function watch(host, id) {
+  const credential = voiceLine(host)?.credential;
+  if (!credential || watching.has(id)) return;
+  watching.add(id);
+  try {
+    for (let round = 0; round < 18; round += 1) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(14000, 3000 + round * 900)));
+      if (credential !== voiceLine(host)?.credential) return;
+      const waiting = entryOf(host, id).hand.filter(item => item.state === "reviewing");
+      if (!waiting.length) return;
+      for (const item of waiting) {
+        try {
+          const { state } = await call(host, "/state", { character_id: id, voice_id: item.voice });
+          if (credential !== voiceLine(host)?.credential) return;
+          if (state !== "reviewing") {
+            await save(host, id, entry => ({ ...entry, hand: entry.hand.map(card => card.voice === item.voice ? { ...card, state } : card) }));
+          }
+        } catch { /* Ask again next round. */ }
+      }
+    }
+  } finally { watching.delete(id); }
+}
+async function keep(host, id, voice) {
+  const credential = voiceLine(host)?.credential;
+  const entry = entryOf(host, id), leaving = [entry.kept, ...entry.hand.map(item => item.voice)].filter(value => value && value !== voice);
+  if (drawing.has(id) || entry.pending || !(entry.paused && entry.kept === voice || entry.hand.some(item => item.voice === voice && item.state === "ready"))) return;
+  try { await save(host,id, {kept:voice,hand:[],paused:false,pending:false}); }
+  catch (err) { return toast(say(err.message)); }
+  toast(window.projectSnowVoice?.automatic() ? "已选好声音。发语音和见面时都会用它。" : "已选好声音。见面自动朗读仍然关闭。");
+  if (credential && credential === voiceLine(host)?.credential) await discard(host, leaving);
+}
+async function drop(host, id, voice) {
+  const credential = voiceLine(host)?.credential;
+  const entry = entryOf(host, id);
+  if (drawing.has(id)) return;
+  try { await save(host,id,{...entry, kept: entry.kept === voice ? "" : entry.kept, hand: entry.hand.filter(item => item.voice !== voice)}); }
+  catch (err) { return toast(say(err.message)); }
+  if (entry.kept === voice) window.projectSnowVoice?.hush();
+  if (credential && credential === voiceLine(host)?.credential) await discard(host, [voice]);
+}
+/** Voices this site made in the visitor's account that nobody uses any more. */
+export async function cleanup(host) {
+  if (drawing.size || batch?.active || Object.values(everyone(host)).some(entry => entry.pending)) throw Error("voice_conflict");
+  if (activeCollection(host)) await hydrate(host);
+  const credential = voiceLine(host)?.credential;
+  const { voices } = await call(host, "/mine", {}), used = new Set(Object.values(everyone(host)).flatMap(entry => [entry.kept, ...(entry.hand || []).map(item => item.voice)]));
+  const prefs = host.state.featurePreferences || {};
+  for (const record of [prefs, ...Object.values(prefs.voiceArchives || {})]) {
+    for (const entry of Object.values(record.voices || {})) {
+      used.add(entry.kept);
+      for (const candidate of entry.hand || []) used.add(candidate.voice);
+    }
+  }
+  const extra = voices.filter(item => !archivedStatus(host,item.character_id) && !used.has(item.voice_id)).map(item => item.voice_id);
+  for (let at = 0; at < extra.length; at += 20) {
+    if (credential !== voiceLine(host)?.credential) throw Error("voice_key_missing");
+    await call(host, "/discard", { voice_ids: extra.slice(at, at + 20) });
+  }
+  return extra.length;
+}
+
+// ---------- 资料卡 ----------
+const STATES = { ready: "可以听了", reviewing: "阿里云审核中，一般几秒到几分钟", refused: "没通过审核，扔掉再抽一个吧", unknown: "审核状态待核对" };
+function card(host, id, item, number, kept = false) {
+  const previous = kept && entryOf(host,id).paused, locked = drawing.has(id) || entryOf(host,id).pending;
+  const play = h("button.ib", { "aria-label": "试听", title: "试听", disabled: item.state !== "ready", onclick: () => void tryVoice(host, id, item.voice, play) }, icon("play", true));
+  return h(kept ? "div.vcard.kept" : "div.vcard", {}, play, h("div", {}, h("b", {}, kept ? previous ? "原来的声音" : "现在的声音" : `第 ${number} 个`), h("small", {}, kept ? previous ? "已暂停，重新选定后生效" : "她读台词都用这个声音。" : STATES[item.state] || STATES.unknown)),
+    h("span.vcard-actions", {}, kept ? [previous && h("button.btn.sm", {disabled:locked, onclick:() => void keep(host,id,item.voice)}, "选回原声"),
+      h("button.btn.sm", {disabled:locked, onclick: () => void drop(host, id, item.voice) }, "不用了")]
+      : [item.state === "ready" ? h("button.btn.sm.primary", { disabled:locked, onclick: () => void keep(host, id, item.voice) }, "就是她了") : null, h("button.btn.sm", { onclick: () => void drop(host, id, item.voice) }, "扔掉")]));
+}
+/** 「她的声音」 in her profile (or under her name in 「角色声音」), or nothing when her voice is not offered. */
+export function voiceBox(host, character, { title = "她的声音", keyButton = true } = {}) {
+  const id = character.character_id;
+  if (!offered(host, id)) return null;
+  const entry = entryOf(host, id), busy = drawing.has(id), line = voiceLine(host), price = host.state.config.voice_draw.price_url;
+  if (entry.hand.some(item => item.state === "reviewing")) void watch(host, id);
+  const sampleCount = host.state.config.voice_draw.characters.find(item => item.character_id === id)?.clips;
+  const count = Number.isInteger(sampleCount) && sampleCount > 0 ? `${sampleCount} 段录音` : "";
+  const archived = archivedStatus(host,id);
+  const intro = h("p.prose", {}, "抽取她的一段录音，在你的百炼账号里复刻音色。最多保留 3 个候选，试听后选一个。");
+  const verify = async event => {
+    const session = owner(host), button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (!voiceLine(host) && !await openVoiceKey(host)) return;
+      if (session !== owner(host) || !voiceLine(host)) return;
+      if (keptVoice(host, id)) return toast("已恢复原来的音色。");
+      await reconcile(host, id);
+    } finally { button.disabled = false; }
+  };
+  const drawButton = h(archived || entry.kept || entry.hand.length ? "button.btn" : "button.btn.primary", { disabled: busy || batch?.active, onclick: () => entry.pending ? void reconcile(host,id) : void draw(host, id) },
+    busy ? "正在抽……大约十几秒" : archived ? "另抽一个" : entry.pending ? "核对上次抽取" : entry.hand.length >= HAND ? "再抽一个（换掉最早的一个）" : entry.kept || entry.hand.length ? "再抽一个" : "抽一个");
+  return box(title, archived || (entry.pending ? "待核对" : entry.paused ? "待选择 · 语音已暂停" : entry.kept ? "已选好" : count),
+    archived ? h("div.voice-archive", {}, h("b", {}, archived + (line ? " · 待核对线路" : " · 待授权")),
+      h("p", {}, line ? "已保留旧记录。核对当前百炼账号后可找回候选，选定前不会朗读。" : "音色记录仍在。试听和朗读需要原百炼账号的授权，无需重新抽取。"),
+      h("button.btn.primary", {disabled:busy || batch?.active, onclick:verify}, line ? "核对已有音色" : "授权并核对已有音色")) :
+      hasEntry(entry) && !line ? h("p.prose", {}, "已保存音色，试听和朗读需要百炼授权。") : hasEntry(entry) ? null : intro,
+    entry.kept || entry.hand.length ? h("div.vcards", {}, entry.kept ? card(host, id, { voice: entry.kept, state: "ready" }, 0, true) : null, entry.hand.map((item, at) => card(host, id, item, at + 1))) : null,
+    archived && (!line || archived === "待核对") ? null :
+      h("div.vdo", {}, drawButton, line || !keyButton ? null : useButton(host) || h("button.btn", { onclick: () => void openVoiceKey(host) }, "填写百炼 Key")),
+    h("p.fine", {}, window.projectSnowVoice?.automatic() ?
+      "选定后，见面和小聚会自动朗读新台词。试听与朗读使用百炼额度，可在「见面时用她的声音」关闭。" :
+      "见面自动朗读已关闭。试听和语音消息会使用百炼额度。", price ? h("a", { href: price, target: "_blank", rel: "noreferrer" }, "查看官方价格") : null));
+}
+
+// ---------- 设置里的「角色声音」 ----------
+// 12-09 「角色TTS百炼线路单独成立一个设置模块，辅助用户进行声音克隆并解释原理」: one page that explains how it
+// works, then walks through the key, drawing her voice, and when she speaks with it.
+let picked = "";
+async function removeLine(host) {
+  const remote = activeCollection(host);
+  const session = owner(host);
+  forgetVoiceKey(host);
+  try {
+    if (remote) {
+      await collectionPost(host,{action:"remove",credential:remote.credential,revision:remote.revision});
+      if (session !== owner(host) || voiceLine(host)) return;
+    }
+    toast("语音线路已移除，聊天线路不受影响。");
+  } catch (err) {
+    if (session !== owner(host) || voiceLine(host)) return;
+    toast("未能确认移除，请重新核对。");
+    await hydrate(host);
+  }
+}
+export function openChoice(host,id) {
+  picked = id;
+  host.go("page","voices");
+}
+function selectionBoard(host, characters, inspect) {
+  const job = batch, active = job?.active || drawing.size > 0;
+  const info = h("p.fine", {}, "选择头像可勾选多人，每位一轮抽 1 个。重抽后需重新选定才会开口。");
+  const selectedButton = h("button.btn.sm.primary", {disabled:active || !selected.size, onclick:() =>
+    void drawBatch(host,characters.filter(c => selected.has(c.character_id)))});
+  const reset = h("button.link.small", {onclick:() => { selected.clear(); sync(); }}, "清空选择");
+  const waiting = [], reviewing = [];
+  const list = h("div.cast-grid", {role:"group","aria-label":"批量抽取名单"}, characters.map(c => {
+    const id = c.character_id, e = entryOf(host,id);
+    const pending = e.pending || e.paused || e.hand.length;
+    if (e.hand.some(item => item.state === "reviewing")) reviewing.push(id);
+    if (pending) waiting.push(c);
+    const status = drawing.has(id) ? "抽取中" : e.pending ? "待核对" : reviewing.includes(id) ? "审核中" :
+      e.hand.some(i => i.state === "ready") ? "待选择" : e.hand.length ? "未通过" : e.kept && !e.paused ? voiceLine(host) ? "已启用" : "已选好 · 待授权" : e.paused ? "已暂停" : archivedStatus(host,id) || "未抽取";
+    return h("button", { "aria-pressed":String(selected.has(id)), dataset:{cast:id}, disabled:active,
+      onclick:() => { selected.has(id) ? selected.delete(id) : selected.add(id); sync(); } },
+      face(host,c), h("span",{},h("b",{},c.display_name),h("small",{dataset:{status}}, status)), icon("check"));
+  }));
+  function sync() {
+    for (const node of list.children) node.setAttribute("aria-pressed",String(selected.has(node.dataset.cast)));
+    selectedButton.textContent = selected.size ? "抽取所选 · " + selected.size : "抽取所选";
+    selectedButton.disabled = active || !selected.size; reset.hidden = active || !selected.size;
+  }
+  sync();
+  const progress = job && h("div.voice-progress", {role:"status"},
+    h("div",{},h("b",{},job.active ? job.cancelled ? "正在收尾" : "正在抽取" : job.done < job.ids.length ? "已停止" : "本轮完成"),
+      h("span",{},job.done + " / " + job.ids.length),
+      job.active && !job.cancelled && h("button.link.small", {onclick:() => { cancelBatch(); host.emit("voices-changed",{}); }}, "取消剩余任务")),
+    h("progress",{max:job.ids.length,value:job.done}),
+    h("small",{}, "已抽取 " + job.ok + " · 审核中 " + job.ids.filter(id=>reviewing.includes(id)).length +
+      " · 失败或跳过 " + job.errors.size + (job.active ? "" : " · 未开始 " + (job.ids.length-job.done))),
+    [...job.errors].map(([id,why])=>h("p",{}, host.characterById(id)?.display_name + " · " + why)));
+  const pending = waiting.length ? h("div.cast-pending", {}, h("b",{}, "抽取结果 · 待处理 " + waiting.length),
+    waiting.map(c=>h("button",{ onclick:()=>inspect(c.character_id) }, c.display_name, " · ",
+      list.querySelector(`[data-cast="${CSS.escape(c.character_id)}"] small`).textContent))) : null;
+  return [pending, group("批量抽取", h("div.cast-board",{},info,progress,
+    job?.ok && pending ? h("button.btn.soft", {onclick:()=>inspect(waiting.find(c=>job.ids.includes(c.character_id))?.character_id || waiting[0].character_id)}, "查看抽取结果") : null, list,
+    h("div.cast-actions",{},reset, h("button.btn.sm",{disabled:active,onclick:()=>void drawBatch(host,characters)},"全部抽取"),selectedButton)))];
+}
+export async function voicesPage(host) {
+  await Promise.all([loadStyles("/ui/panels.css"),loadStyles("/ui/cast.css")]);
+  const characters = (host.state.config?.voice_draw?.characters || []).map(item => host.characterById(item.character_id)).filter(Boolean);
+  const line = voiceLine(host), voice = window.projectSnowVoice, price = host.state.config.voice_draw.price_url;
+  const chosen = characters.filter(({character_id:id}) => keptVoice(host,id) || archivedStatus(host,id) === "已选好").length;
+  const clear = async () => {
+    if (!await ask({ title: "清理未使用的声音？", note: "会从当前百炼账号删除小吉终端创建、这台设备没有保留的声音。其他设备上的选择可能受影响。", action: "确认清理", danger: true })) return;
+    try { const count = await cleanup(host); toast(count ? `删掉了 ${count} 个没在用的声音` : "没有要清理的声音"); } catch (problem) { toast(say(problem.message)); }
+  };
+  const reuse = useButton(host), chooser = h("select", { "aria-label": "选择复刻角色" },
+    characters.map(item => h("option", { value: item.character_id }, item.display_name, keptVoice(host, item.character_id) ? " · 已选好" : archivedStatus(host,item.character_id) ? " · 有记录" : "")));
+  if (characters.some(item => item.character_id === picked)) chooser.value = picked;
+  const work = h("div.voice-work"), photo = h("div");
+  const show = () => {
+    picked = chooser.value;
+    const character = characters.find(item => item.character_id === picked);
+    if (!character) return;
+    photo.replaceChildren(face(host, character));
+    work.replaceChildren(voiceBox(host, character, { title: character.display_name, keyButton: false }));
+    host.bindAvatarImages(photo);
+  };
+  chooser.onchange = () => { stopTrying(); show(); };
+  show();
+  const [pending, board] = selectionBoard(host,characters,id => {
+    chooser.value = id; stopTrying(); show();
+    work.scrollIntoView({block:"nearest"}); chooser.focus({preventScroll:true});
+  });
+  function jump(node) {
+    node.tabIndex = -1;
+    node.focus({ preventScroll:true });
+    node.scrollIntoView({block:"start"});
+  }
+  const step = (number, title, text) => h("li", {}, h("i", {}, number), h("div", {}, h("b", {}, title), h("span", {}, text)));
+  return [h("h1", { tabIndex: -1 }, "角色声音"),
+    h("p", {}, "声音复刻使用你的阿里云百炼账号。试听和合成会产生费用。"),
+    characters.length ? h("div.cast-nav", {},
+      h("button.btn.soft", {onclick:()=>jump(board)}, icon("users"), "批量抽取"),
+      pending && h("button.btn.primary", {onclick:()=>jump(pending)}, "查看抽取结果"),
+      h("button.btn", {onclick:()=>jump(work)}, "单人试听与选择")) : null,
+    group("百炼 API",
+      reuse && h("div.link-voice", {}, h("b", {}, "使用当前百炼 API？"), h("p", {}, line ?
+        "将替换单独填写的语音凭证。请确认两个 Key 属于同一百炼账号。" : "复用通讯线路的加密凭证，无需重新填写。更换线路后需重新确认。"), reuse),
+      row(line ? line.source === "line" ? "已关联当前百炼 API" : "已经填好" : "还没有填写",
+        line ? (line.hosted ? "账号加密托管 · " + new Date(line.expiresAt).toLocaleDateString("zh-CN") + " 到期。候选和已选音色随账号恢复。" : line.source === "line" ? "使用通讯线路的加密凭证。" : "仅保存在当前浏览器，" + new Date(line.expiresAt).toLocaleString("zh-CN") + " 到期。") : "使用已开通语音合成的北京地域 API Key。",
+        line && h("button.btn.sm", {disabled:!!batch?.active, onclick: () => void removeLine(host) }, line.source === "line" ? "取消关联" : "删掉"),
+        h(line || reuse ? "button.btn.sm" : "button.btn.sm.primary", { onclick: () => void openVoiceKey(host) }, line ? "换一个" : reuse ? "单独填写" : "填写")),
+      line ? null : h("a.link.small.get-key", { href: CONSOLE, target: "_blank", rel: "noreferrer" }, "去阿里云百炼获取 Key", icon("go"))),
+    group(`音色选择 · 已选好 ${chosen} / ${characters.length}`, pending,
+      characters.length ? [h("div.voice-picker", {}, photo, h("label.field", {}, chooser)), work] : h("p.quiet", {}, "现在还没有角色开放声音。")),
+    characters.length ? board : null,
+    group("", h("details", {}, h("summary", {}, "声音复刻如何工作"), h("ol.howto", {},
+      step("1", "声线库", host.state.config.voice_draw?.local_test
+        ? "使用为本机测试准备的录音。每位角色的录音数量不同，抽完一轮可能会抽到同一段。"
+        : "只开放配音演员和游戏运营方均已书面授权的角色。"),
+      step("2", "复刻", "点「抽一个」后，随机选取一段录音发给阿里云百炼复刻。审核完成后可以试听。"),
+      step("3", "挑一个", "选中「就是她了」后，这位角色其余的候选声音会从百炼账号里删除。"),
+      step("4", "合成", "之后她说话时，使用 qwen-audio-3.1-tts-plus 合成，费用从你的百炼账户扣除。")),
+      h("p.fine", {}, "语音凭证可以单独托管。关联已有线路时沿用线路的保存方式。声音存在你自己的百炼账号里。所有语音都标注「AI 语音」。"))),
+    group("什么时候有声音",
+      voice ? row("见面时用她的声音", "打开后，见面和小聚时会自动合成新台词，使用你的百炼额度。舞台上也可以随时关闭。",
+        toggle("见面时用她的声音", voice.automatic(), async next => { voice.setAutomatic(next); return true; })) : null,
+      row("通讯器里请她发语音", "点输入框旁的「语音回复」，或者直接跟她说「发条语音」，她就回你一条语音。普通文字消息不会读出来。")),
+    group("其他",
+      line ? row("清理抽剩的声音", "删掉本站在你百炼账号里建过、现在没在用的声音。不花钱，不影响你自己建的声音。", h("button.btn.sm", { onclick: () => void clear() }, "清理")) : null,
+      price ? h("a.sr.door", { href: price, target: "_blank", rel: "noreferrer" }, h("b", {}, "阿里云官方价格"), h("span", {}, icon("go"))) : null)];
+}

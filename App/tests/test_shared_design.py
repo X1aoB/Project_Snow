@@ -12,11 +12,11 @@ class SharedDesignContractTests(TestCase):
     def setUpClass(cls) -> None:
         cls.app_root = Path(__file__).resolve().parents[1]
 
-    def test_local_and_public_surfaces_use_one_design_and_scene_root(self) -> None:
+    def test_the_workspace_uses_the_shared_design_and_there_is_one_scene_root(self) -> None:
         result = validate(self.app_root)
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["design_version"], "0.9.2")
-        self.assertEqual(result["shared_references"], {"local": True, "public": True})
+        self.assertEqual(result["shared_references"], {"local": True})
         self.assertEqual(result["missing_scenes"], [])
         self.assertEqual(result["duplicate_public_scene_assets"], [])
         self.assertEqual(result["required_scene_count"], len(REQUIRED_SCENES))
@@ -37,10 +37,6 @@ class SharedDesignContractTests(TestCase):
                 encoding="utf-8",
             )
             (root / "frontend" / "index.html").write_text(
-                '<link rel="stylesheet" href="/shared/immersive.css?v=0.9.2">',
-                encoding="utf-8",
-            )
-            (root / "public_frontend" / "index.html").write_text(
                 '<link rel="stylesheet" href="/shared/immersive.css?v=0.9.2">',
                 encoding="utf-8",
             )

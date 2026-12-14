@@ -1,0 +1,22 @@
+.model-picker .family-filter { display:flex; gap:6px; overflow:auto; padding:4px 0; scrollbar-width:thin; }
+.family-filter:empty { display:none; }
+.family-filter button { flex:none; background:var(--surface-2); border-radius:999px; padding:8px 14px; font-size:12px; color:var(--ink-2); font-weight:600; }
+.family-filter [aria-pressed=true] { background:var(--sky-soft); color:var(--sky-ink); }
+.model-picker .model-stats { color:var(--muted); font-size:12px; margin:0 2px; }
+.line-models { display:grid; gap:9px; min-width:0; }
+.line-model { display:grid; align-items:center; grid-template-columns:40px minmax(0,1fr) 18px; gap:12px; text-align:left; background:var(--surface-2); border:1px solid var(--line); border-radius:17px; padding:13px 14px; min-height:76px; color:var(--ink); }
+.line-model[aria-selected=true], .line-model:hover { background:linear-gradient(110deg,var(--sky-soft),var(--surface)); border-color:var(--sky-line); }
+.line-model i { display:grid; place-items:center; background:var(--surface); color:var(--sky-ink); box-shadow:var(--shadow-1); font:700 14px ui-monospace,monospace; width:40px; height:40px; border-radius:14px; }
+.line-model b { display:block; font-weight:650; font-size:15px; overflow-wrap:anywhere; }
+.line-model small { display:flex; gap:7px; align-items:center; flex-wrap:wrap; color:var(--muted); margin-top:6px; font-size:12px; }
+.line-model em { font-style:normal; padding:2px 8px; border-radius:6px; color:var(--sky-ink); background:var(--sky-soft); }
+.line-model svg { color:var(--sky-ink); width:17px; }
+@media(prefers-reduced-motion:no-preference) { .line-model { transition:background .2s,border-color .2s,transform .2s; } .line-model:active { transform:scale(.98); } }
+
+.model-picker .line-model i { background:color-mix(in srgb,var(--sky-ink) 8%,var(--surface)); }
+.model-picker .line-model[data-category="1"] i { background:#eeeaff; color:#5f43ae; }
+.model-picker .line-model[data-category="2"] i { background:#e4f7ee; color:#117057; }
+.model-picker .line-model[data-category="3"] i { background:#fff1dd; color:#914e16; }
+.model-picker .family-filter button { min-height:36px; }
+.model-picker .line-model:focus-visible { outline-offset:-3px; }
+.model-picker .line-model small { color:var(--ink-2); }

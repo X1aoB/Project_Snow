@@ -52,7 +52,7 @@ export function portableCopy(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
-    if (/^(credential|api_?key|authorization|cookie|state_?package|legacyStatePackage)$/i.test(key)) continue;
+    if (/^(credential|api_?key|authorization|cookie|password|consent_?token|pairing_?code|state_?package|legacyStatePackage)$/i.test(key)) continue;
     if (["__proto__", "constructor", "prototype"].includes(key)) continue;
     out[key] = portableCopy(item);
   }

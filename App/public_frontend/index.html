@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-snow-hold="1">
+<html lang="zh-CN" data-tone="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="referrer" content="same-origin" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#d5e9fb" />
     <title>小吉终端</title>
     <meta name="description" content="小吉终端是基于《尘白禁区》角色资料的开源 AI 角色互动应用，支持 22 位角色的文字通讯、面对面互动、表情与场景体验。" />
     <meta name="robots" content="index, follow" />
@@ -23,297 +24,145 @@
     <meta name="twitter:image" content="https://snow.xiaob.dev/shared/brand/xiaoji-icon-192.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/shared/brand/xiaoji-icon-32.png" />
     <link rel="apple-touch-icon" sizes="192x192" href="/shared/brand/xiaoji-icon-192.png" />
-    <link rel="stylesheet" href="/shared/immersive.css?v=0.9.2" />
-    <link rel="stylesheet" href="/app.css?v=1.2.0" />
-    <link rel="stylesheet" href="/snow-adv.css?v=1.2.0" />
+    <link rel="stylesheet" href="/sky.css" />
     <link rel="stylesheet" href="/statistics/notice.css" />
-    <link rel="modulepreload" href="/app.js?v=1.2.0" />
+    <link rel="modulepreload" href="/app.js" />
     <link rel="modulepreload" href="/modules/runtime.js" />
     <link rel="modulepreload" href="/dialogue-context.js" />
-    <link rel="modulepreload" href="/modules/snow-icons.js" />
-    <link rel="modulepreload" href="/modules/snow-world.js" />
+    <link rel="modulepreload" href="/ui/dom.js" />
+    <link rel="modulepreload" href="/ui/home.js" />
     <link rel="preload" href="/public/v1/config" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="/public/v1/characters" as="fetch" crossorigin="anonymous" />
   </head>
   <body>
-    <noscript><p>小吉终端是基于《尘白禁区》角色资料的开源 AI 角色互动应用。启用 JavaScript 后可使用文字通讯和面对面互动；也可阅读<a href="https://xiaob.dev/projects/project-snow/">项目介绍</a>及<a href="/privacy/">隐私与素材说明</a>。</p></noscript>
-    <div id="chat-app" class="app-shell" data-channel="text">
-      <aside id="contact-panel" class="contact-panel" aria-label="角色会话">
-        <header class="product-header">
-          <a class="brand-lockup" href="https://xiaob.dev/projects/project-snow/" rel="noreferrer">
-            <img class="brand-mark" src="/shared/brand/xiaoji-icon-192.png" alt="" aria-hidden="true" />
-            <span><strong>小吉终端</strong><small id="version-badge">1.0.0</small></span>
-          </a>
-          <button id="close-contacts" class="icon-button contact-close" type="button" aria-label="收起角色列表">×</button>
+    <svg hidden aria-hidden="true"><symbol id="i-outfit" viewBox="0 0 24 24"><path d="M9.5 5.5a2.5 2.5 0 1 1 3.7 2.2C12.4 8.15 12 8.5 12 9.5v1L2.8 16a1.55 1.55 0 0 0 .8 2.9h16.8a1.55 1.55 0 0 0 .8-2.9L12 10.5"/></symbol></svg>
+    <noscript><p>小吉终端是基于《尘白禁区》角色资料的开源 AI 角色互动应用。启用 JavaScript 后可使用文字通讯和面对面互动；也可阅读<a href="https://xiaob.dev/projects/project-snow/">项目介绍</a>及<a href="/privacy/">隐私说明</a>。</p></noscript>
+    <svg hidden aria-hidden="true"><symbol id="i-act" viewBox="0 0 24 24"><path d="m12 3 1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4zM18.5 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></symbol><symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M15.4 12v1.3a2.3 2.3 0 0 0 4.6 0V12a8 8 0 1 0-3.2 6.4"/></symbol><symbol id="i-auto" viewBox="0 0 24 24"><path d="M7 7v10l7-5z"/><path d="M17 7v10"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol><symbol id="i-bars" viewBox="0 0 24 24"><path d="M5 19v-8M12 19V5M19 19v-6"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5h11l-1.4-2.2V10a4.1 4.1 0 0 0-8.2 0v4.3z"/><path d="M10.2 19a2 2 0 0 0 3.6 0"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M6.5 4.5h10A1.5 1.5 0 0 1 18 6v13.5H7.8A1.8 1.8 0 0 1 6 17.7V5"/><path d="M6 17.7a1.8 1.8 0 0 1 1.8-1.8H18M9.5 8.5h5M9.5 11.5h3.5"/></symbol><symbol id="i-cal" viewBox="0 0 24 24"><rect x="4.5" y="5.5" width="15" height="14" rx="2.5"/><path d="M4.5 10h15M8.5 3.5v4M15.5 3.5v4"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.8"/><path d="M12 7.8v4.5l3 1.8"/></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.5 18.5a4 4 0 0 1-.4-8 5.2 5.2 0 0 1 10-.6 4.3 4.3 0 0 1-.6 8.6z"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V7A2.5 2.5 0 0 0 13 4.5H7A2.5 2.5 0 0 0 4.5 7v6A2.5 2.5 0 0 0 7 15.5h1.5"/></symbol><symbol id="i-dev" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="1.8"/><path d="M8.5 19.5h7"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19h3.4L19 8.4 15.6 5 5 15.6z"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12S6.2 6.2 12 6.2 21.2 12 21.2 12 17.8 17.8 12 17.8 2.8 12 2.8 12z"/><circle cx="12" cy="12" r="2.5"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M10 2h4l.5 2.6 2 .9 2.3-1.4 2.4 3.4-1.9 1.9.5 2.1 2.2 1.3-1 4-2.7.1-1.4 1.6.5 2.5-3.6 1.3-1.8-2-1.8 2L6.6 21l.5-2.5-1.4-1.6-2.7-.1-1-4 2.2-1.3.5-2.1-1.9-1.9 2.4-3.4 2.3 1.4 2-.9Z"/><circle cx="12" cy="12" r="3.5"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.2 2.3 3.3 5 3.3 8s-1.1 5.7-3.3 8c-2.2-2.3-3.3-5-3.3-8S9.8 6.3 12 4z"/></symbol><symbol id="i-go" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.5S4.5 15 4.5 9.6A3.9 3.9 0 0 1 12 7.9a3.9 3.9 0 0 1 7.5 1.7c0 5.4-7.5 9.9-7.5 9.9z"/></symbol><symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 12s3.3-5.6 9-5.6c1.5 0 2.8.4 4 1M21 12s-1.2 2-3.4 3.6"/><path d="M4 20 20 4"/></symbol><symbol id="i-hist" viewBox="0 0 24 24"><path d="M4.4 12a7.6 7.6 0 1 0 2.3-5.4"/><path d="M4.4 5.2v3.9h3.9M12 8v4.2l2.8 1.6"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="M4.5 11 12 4.8 19.5 11v7.2a1.3 1.3 0 0 1-1.3 1.3H5.8a1.3 1.3 0 0 1-1.3-1.3z"/><path d="M9.8 19.5v-5h4.4v5"/></symbol><symbol id="i-id" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M5.8 16c.7-1.5 1.8-2.2 3.2-2.2s2.5.7 3.2 2.2M14.5 10h3.5M14.5 13.5h3.5"/></symbol><symbol id="i-inb" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 14v4.5h14V14"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="3.5"/><path d="M10.6 11.4 18.5 3.5M15.5 6.5l2.5 2.5"/></symbol><symbol id="i-line" viewBox="0 0 24 24"><path d="M5 18v-3M9.7 18v-6M14.3 18V9M19 18V6"/></symbol><symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.8" y="5.8" width="16.4" height="12.4" rx="2.4"/><path d="m4.5 7.5 7.5 6 7.5-6"/></symbol><symbol id="i-map" viewBox="0 0 24 24"><path d="m4.5 6.8 5-2 5 2 5-2v12.4l-5 2-5-2-5 2z"/><path d="M9.5 4.8v12.4M14.5 6.8v12.4"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V20"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a6.4 6.4 0 0 0 10 10z"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></symbol><symbol id="i-msg" viewBox="0 0 24 24"><path d="M4.5 6.5h15v10h-9l-4 3v-3h-2z"/></symbol><symbol id="i-mute" viewBox="0 0 24 24"><path d="M6.5 16.5h11l-1.4-2.2V10a4.1 4.1 0 0 0-6.5-3.3M7.9 10v4.3l-1.4 2.2M4 4l16 16"/></symbol><symbol id="i-note" viewBox="0 0 24 24"><path d="M4.5 6.5h15v10h-9l-4 3v-3h-2z"/><path d="M12 9v3M12 14v.2"/></symbol><symbol id="i-out" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 14v4.5h14V14"/></symbol><symbol id="i-pass" viewBox="0 0 24 24"><path d="M8 11a4 4 0 1 1 3.9 5H11l-1.4 1.6H8V19H5.5v-2.4l3-3"/><path d="M14.5 10.2v.2"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 7v10M15 7v10"/></symbol><symbol id="i-pen" viewBox="0 0 24 24"><path d="M5 19l1-4L16.5 4.5l3 3L9 18z"/><path d="M14 7l3 3"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 20s-6-5.3-6-10.2a6 6 0 0 1 12 0C18 14.7 12 20 12 20z"/><circle cx="12" cy="9.8" r="2.2"/></symbol><symbol id="i-pinned" viewBox="0 0 24 24"><path d="M9 4.5h6l-1 5 3 3H7l3-3zM12 12.5v7"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M9 7v10l8-5z"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12 20 4.5 14.5 20l-3.2-6.3z"/><path d="m11.3 13.7 4-4"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.4 7 9 4.2-1.6 7-4.7 7-9V6z"/></symbol><symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 7v10l6-5zM13 7v10l6-5z"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.6 14.2c.9 1.1 2 1.7 3.4 1.7s2.5-.6 3.4-1.7"/><path d="M9.2 9.8v.2M14.8 9.8v.2"/></symbol><symbol id="i-sound" viewBox="0 0 24 24"><path d="M5 9.8v4.4h3l4.2 3.6V6.2L8 9.8zM15.6 9.4a4 4 0 0 1 0 5.2M18 6.9a7.6 7.6 0 0 1 0 10.2"/></symbol><symbol id="i-soundoff" viewBox="0 0 24 24"><path d="M5 9.8v4.4h3l4.2 3.6V6.2L8 9.8z"/><path d="m15.8 9.6 4.8 4.8M20.6 9.6l-4.8 4.8"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z"/></symbol><symbol id="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/></symbol><symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8.5h13M14 5l3.5 3.5L14 12M20 15.5H7M10 12l-3.5 3.5L10 19"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.9 12.2h8.2L17 7"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5c1-3.6 3.6-5.4 7-5.4s6 1.8 7 5.4"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3.5 18.5c.8-2.7 2.8-4.2 5.5-4.2s4.7 1.5 5.5 4.2"/><path d="M15.5 6.3a3 3 0 0 1 0 5.5M17.5 14.6c1.6.6 2.7 1.9 3.2 3.9"/></symbol><symbol id="i-wallet" viewBox="0 0 24 24"><rect x="4" y="6.5" width="16" height="12" rx="2.6"/><path d="M15 12.5h5M4 9.5h16"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol></svg>
+    <div id="chat-app" class="app" data-view="home" data-channel="text">
+      <aside id="contact-panel" class="pane list" aria-label="消息">
+        <header class="list-head">
+          <button id="go-home" class="brand" type="button" title="回到首页" aria-label="小吉终端，回到首页"><img src="/shared/brand/xiaoji-icon-192.png" alt="" width="32" height="32" /><strong>小吉终端</strong><span class="brand-home"><svg class="i" aria-hidden="true"><use href="#i-home" /></svg>首页</span></button>
+          <button id="create-group" class="ib" type="button" aria-label="新建群聊或发起小聚" title="新建群聊或发起小聚" aria-haspopup="menu" hidden><svg class="i" aria-hidden="true"><use href="#i-plus" /></svg></button>
+          <button id="close-communicator" class="ib" type="button" aria-label="收起通讯器，回到她身边" title="收起通讯器" hidden><svg class="i" aria-hidden="true"><use href="#i-back" /></svg></button>
         </header>
-        <div class="contact-service"><span id="connection-status" class="connection-status">正在连接</span><span>记录保存在当前浏览器</span></div>
-        <label class="contact-search"><span aria-hidden="true">⌕</span><input id="character-search" type="search" placeholder="搜索角色" autocomplete="off" /></label>
-        <div id="character-list" class="character-list" role="list" aria-label="角色列表"></div>
-        <footer class="contact-footer">
-          <button id="open-global-feedback" class="footer-command" type="button"><span>反馈</span></button>
-          <a class="footer-command" href="/privacy/"><span>隐私与素材</span></a>
-          <a class="footer-command" href="https://github.com/X1aoB/Project_Snow" rel="noreferrer"><span>GitHub</span></a>
-          <button id="open-settings" class="icon-button" type="button" aria-label="设置">⚙</button>
+        <label class="field search"><svg class="i" aria-hidden="true"><use href="#i-search" /></svg><input id="character-search" type="search" placeholder="搜索角色、群聊和聊天内容" aria-label="搜索角色、群聊和聊天内容" autocomplete="off" /></label>
+        <div id="character-list" class="rows" role="list" aria-label="角色和群聊"></div>
+        <footer class="list-foot">
+          <button id="open-account" class="me" type="button"><span id="me-avatar" class="av s"></span><span class="me-copy"><b id="me-name">分析员</b><small id="me-note" hidden></small></span></button>
+          <button id="open-usage" class="ib plain" type="button" aria-label="用量" title="用量"><svg class="i" aria-hidden="true"><use href="#i-bars" /></svg></button>
+          <button id="open-settings" class="ib plain" type="button" aria-label="设置" title="设置"><svg class="i" aria-hidden="true"><use href="#i-gear" /></svg><span>设置</span></button>
         </footer>
       </aside>
 
-      <main class="chat-panel">
+      <main class="pane chat-panel">
+        <section id="home-surface" class="cover home" aria-label="首页"></section>
+
+        <div id="talk" class="talk">
         <section id="text-surface" class="text-surface" aria-label="文字通讯">
+          <h1 id="chat-title" class="sr-only"></h1>
           <header class="chat-header">
-            <button id="open-contacts" class="icon-button contact-toggle" type="button" aria-label="打开角色列表" aria-expanded="false" aria-controls="contact-panel">☰</button>
-            <div id="active-character" class="active-character">
-              <span class="portrait portrait-text large">?</span><div><h1>选择角色</h1><p>从角色列表开始一段通讯</p></div>
-            </div>
-            <div class="chat-controls" aria-label="文字通讯控制">
-              <button id="header-config-model" class="secondary-button model-entry" type="button">配置模型</button>
-              <button id="go-in-person" class="presence-switch" type="button"><span id="go-in-person-label">去见她</span></button>
-              <button id="open-info" class="icon-button" type="button" aria-label="角色与场景">i</button>
-              <button id="open-announcements" class="icon-button announcement-entry" type="button" aria-label="公告与生日" aria-haspopup="dialog" aria-controls="announcements-dialog" title="公告与生日"><span aria-hidden="true">!</span><span class="announcement-unread-dot" hidden aria-hidden="true"></span></button>
+            <button id="open-contacts" class="ib back" type="button" aria-label="回到消息列表"><svg class="i" aria-hidden="true"><use href="#i-back" /></svg></button>
+            <button id="active-character" class="active-character" type="button" aria-label="打开资料卡"></button>
+            <div class="chat-controls">
+              <div class="meet"><span class="where"><svg class="i" aria-hidden="true"><use href="#i-pin" /></svg><span id="where-she-is"></span></span><button id="open-movement-shortcuts" class="btn" type="button" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-pin" /></svg>一起去</button><button id="go-in-person" class="btn primary" type="button">去见她</button></div>
+              <button id="open-info" class="ib" type="button" aria-label="资料卡" title="资料卡" aria-expanded="false" aria-controls="info-panel"><svg class="i" aria-hidden="true"><use href="#i-id" /></svg></button>
+              <button id="chat-more" class="ib" type="button" aria-label="更多" title="更多" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-more" /></svg></button>
             </div>
           </header>
           <section id="current-rendezvous" class="current-rendezvous" aria-label="当前约定" hidden></section>
-          <section id="timeline" class="timeline" aria-label="文字通讯记录" tabindex="0">
-            <div class="empty-conversation"><p>选择一位角色开始通讯。</p></div>
-          </section>
-          <button id="floating-feedback" class="floating-feedback" type="button">反馈</button>
-          <button id="new-replies" class="new-replies" type="button" hidden>有新回复</button>
+          <section id="timeline" class="timeline" aria-label="聊天记录" tabindex="0"></section>
+          <button id="new-replies" class="new-replies" type="button" hidden><svg class="i" aria-hidden="true"><use href="#i-down" /></svg>有新回复</button>
           <div id="conversation-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
         </section>
 
-        <section id="in-person-surface" class="in-person-surface" data-scene="generic" aria-label="面对面场景" hidden>
+        <section id="in-person-surface" class="in-person-surface" data-scene="generic" aria-label="面对面" hidden>
+          <div id="scene-stage" class="scene-stage">
+            <img id="scene-backdrop" class="scene-backdrop" alt="" hidden />
+            <img id="stage-character-art" class="stage-character-art" alt="" aria-hidden="true" decoding="async" hidden />
+            <div class="scene-fade" aria-hidden="true"></div>
+            <div id="stage-presence-status" class="stage-presence-status glass" role="status" hidden></div>
+          </div>
           <header class="scene-hud">
-            <button id="open-stage-contacts" class="scene-character-button" type="button" aria-label="展开或收起角色通讯栏" aria-expanded="true" aria-controls="contact-panel">
-              <span id="stage-header-avatar" class="portrait portrait-text">?</span>
-              <span><strong id="stage-character-name">选择角色</strong><small>面对面</small></span>
-              <span class="sidebar-toggle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3.5" y="4" width="17" height="16" rx="2.5"></rect><path d="M9 4v16"></path><path d="m13 9 3 3-3 3"></path></svg></span>
-            </button>
-            <div class="scene-location" aria-live="polite">
-              <span><strong id="stage-location">场景尚未建立</strong><small id="stage-activity">选择角色后读取当前位置</small></span>
+            <div class="hud-group">
+              <button id="open-communicator" class="pill glass" type="button" aria-label="拿出通讯器" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-msg" /></svg><span>通讯器</span></button>
+              <button id="open-stage-contacts" class="pill glass" type="button" aria-label="打开资料卡"><span id="stage-header-avatar" class="portrait"></span><span><strong id="stage-character-name"></strong><small><span id="stage-location"></span><span id="stage-time"></span></small></span></button>
+              <div id="scene-invitation-anchor" class="scene-invitation-anchor"><div id="joint-movement-notice" class="joint-movement-notice glass" role="status" aria-live="polite" hidden></div></div>
             </div>
-            <div class="scene-hud-actions">
-              <button id="open-transcript" class="scene-tool-button" type="button">回看</button>
-              <button id="open-communicator" class="scene-tool-button primary" type="button"><span class="desktop-label">打开通讯器</span><span class="mobile-label">通讯器</span></button>
-              <button id="toggle-stage-ui" class="scene-tool-button icon-only" type="button" aria-label="隐藏界面" title="隐藏界面（H）">◫</button>
-              <details id="stage-menu" class="scene-menu">
-                <summary class="scene-tool-button icon-only" aria-label="菜单">☰</summary>
-                <div class="scene-menu-popover">
-                  <button id="stage-open-settings" type="button">配置模型</button>
-                  <button id="stage-open-transcript" class="mobile-menu-action" type="button">回看对话</button>
-                  <button id="stage-toggle-ui" class="mobile-menu-action" type="button">隐藏界面</button>
-                  <button id="stage-open-feedback" type="button" disabled>反馈本条回复</button>
-                  <a href="/privacy/">隐私与素材</a>
-                </div>
-              </details>
-              <button id="stage-open-announcements" class="scene-tool-button icon-only announcement-entry" type="button" aria-label="公告与生日" aria-haspopup="dialog" aria-controls="announcements-dialog" title="公告与生日"><span aria-hidden="true">!</span><span class="announcement-unread-dot" hidden aria-hidden="true"></span></button>
-            </div>
-            <div id="scene-invitation-anchor" class="scene-invitation-anchor">
-              <div id="joint-movement-notice" class="joint-movement-notice" role="status" aria-live="polite" hidden></div>
+            <div class="hud-group">
+              <button id="stage-wardrobe" class="pill glass" type="button" aria-label="更换装甲" hidden><svg class="i" aria-hidden="true"><use href="#i-outfit" /></svg><span>换装</span></button>
+              <button id="stage-go-together" class="pill glass" type="button" aria-label="一起去别处"><svg class="i" aria-hidden="true"><use href="#i-pin" /></svg><span>一起去别处</span></button>
+              <button id="stage-invite" class="ib glass" type="button" aria-label="邀请其他人小聚" title="邀请其他人小聚" hidden><svg class="i" aria-hidden="true"><use href="#i-users" /></svg></button>
+              <button id="open-transcript" class="ib glass" type="button" aria-label="回看" title="回看"><svg class="i" aria-hidden="true"><use href="#i-hist" /></svg></button>
+              <button id="toggle-stage-ui" class="ib glass" type="button" aria-label="隐藏界面" title="隐藏界面（H）"><svg class="i" aria-hidden="true"><use href="#i-hide" /></svg></button>
+              <button id="stage-more" class="ib glass" type="button" aria-label="更多" title="更多" aria-haspopup="menu"><svg class="i" aria-hidden="true"><use href="#i-more" /></svg></button>
             </div>
           </header>
-          <div id="scene-stage" class="scene-stage">
-            <img id="scene-backdrop" class="scene-backdrop" src="/assets/immersive/scenes/generic.svg" alt="" aria-hidden="true" />
-            <div class="scene-decoration scene-decoration-back" aria-hidden="true"></div>
-            <div class="scene-decoration scene-decoration-front" aria-hidden="true"></div>
-            <div class="snow-atmosphere" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
-            <img id="stage-character-art" class="stage-character-art" alt="" aria-hidden="true" decoding="async" hidden />
-            <div id="presence-arrival-loading" class="presence-arrival-loading" role="status" aria-live="polite" hidden>
-              <div class="presence-arrival-loading-card"><div class="transition-footsteps" aria-hidden="true"></div><strong>正在靠近……</strong><span>她会在场景准备好后回应</span><div class="transition-dots" aria-hidden="true"><span></span><span></span><span></span></div></div>
-            </div>
-            <div id="scene-transition-layer" class="scene-transition-layer" data-phase="idle" hidden aria-live="polite"><div class="transition-card"><div class="transition-footsteps" aria-hidden="true"></div><strong id="transition-title">正在前往……</strong><span id="transition-detail">正在建立新的场景</span><div class="transition-dots"><span></span><span></span><span></span></div></div></div>
-            <div id="stage-presence-status" class="stage-presence-status" role="status" hidden></div>
-            <div id="stage-narration" class="stage-narration" aria-live="polite"></div>
-            <button id="restore-stage-ui" class="restore-stage-ui" type="button" hidden>显示界面</button>
-          </div>
-          <section id="stage-dialogue" class="stage-dialogue" aria-label="角色对白">
+          <button id="restore-stage-ui" class="restore-stage-ui" type="button" aria-label="显示界面" hidden></button>
+          <section id="stage-dialogue" class="stage-dialogue glass" aria-label="角色对白">
             <div class="stage-dialogue-copy">
-              <div class="stage-speaker-line"><strong id="stage-speaker">小吉终端</strong><span>面对面</span></div>
-              <div id="stage-speech" class="stage-speech"><p>选择一位角色，开始一段面对面的对话。</p></div>
+              <div class="stage-speaker-line"><strong id="stage-speaker" class="plate"></strong>
+                <button id="stage-activities" type="button" hidden aria-label="活动 · 偶遇、约会与游戏"><svg class="i" aria-hidden="true"><use href="#i-star" /></svg>活动</button>
+              </div>
+              <div id="stage-narration" class="stage-narration"></div>
+              <div id="stage-speech" class="stage-speech"></div>
               <div id="stage-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
             </div>
           </section>
         </section>
 
-        <div id="tab-session-banner" class="system-banner maintenance-banner" role="status" hidden><span>此页面仅供浏览，另一个标签页正在保存对话。</span><button id="take-over-session" class="secondary-button" type="button">在此标签页继续</button></div>
-        <div id="build-update-banner" class="system-banner maintenance-banner" role="status" hidden><span id="build-update-copy">新版本已就绪，草稿会在更新前保存。</span><button id="apply-build-update" class="secondary-button" type="button">保存并更新</button><button id="dismiss-build-update" class="icon-button" type="button" aria-label="稍后更新">×</button></div>
-        <div id="system-banner" class="system-banner" role="status" hidden></div>
+        <div id="arrival-curtain" class="arrival-curtain" role="status" aria-live="polite" hidden>
+          <div class="curtain-card"><span class="curtain-face"><img src="/shared/brand/xiaoji-icon-192.png" alt="" width="76" height="76" decoding="async" /></span><strong class="curtain-where"></strong><span class="curtain-road" aria-hidden="true"><i></i></span><small class="curtain-note"></small></div>
+        </div>
+
         <form id="composer" class="composer" autocomplete="off">
+          <div id="reply-chips" aria-live="polite" hidden></div>
           <div class="request-status-row" hidden>
             <div id="request-status" class="request-status" role="status" aria-live="polite" aria-atomic="true" aria-busy="false"></div>
-            <button id="stop-waiting" class="stop-waiting" type="button" hidden>停止等待</button>
-            <button id="fast-forward-reply" class="stop-waiting" type="button" hidden>立即显示</button>
+            <button id="stop-waiting" class="btn sm" type="button" hidden>停止等待</button>
+            <button id="fast-forward-reply" class="btn sm" type="button" hidden>立即显示</button>
           </div>
-          <div id="analyst-action-field" class="action-composer" role="region" aria-label="动作或神态草稿" hidden>
-            <div class="action-composer-heading"><label for="action-input">你的动作或神态 <span>可选，也可单独发送</span></label><button id="close-action" class="icon-button" type="button" aria-label="收起动作草稿">×</button></div>
-            <textarea id="action-input" rows="1" maxlength="1200" placeholder="描述动作或神态……"></textarea>
+          <div id="analyst-action-field" class="action-composer" role="region" aria-label="动作或神态" hidden>
+            <label for="action-input">你的动作或神态</label><button id="close-action" class="ib plain" type="button" aria-label="收起动作"><svg class="i" aria-hidden="true"><use href="#i-x" /></svg></button>
+            <textarea id="action-input" rows="1" maxlength="1200" placeholder="比如：把外套披到她肩上"></textarea>
           </div>
           <div id="selected-sticker" class="selected-sticker" role="status" aria-live="polite" hidden>
-            <span class="selected-sticker-preview"><img id="selected-sticker-image" alt="" /></span>
-            <span class="selected-sticker-copy"><strong>已选择表情</strong><small id="selected-sticker-caption"></small><span>发送时会单独作为一条消息</span></span>
-            <button id="clear-sticker" class="icon-button" type="button" aria-label="清除已选择表情" title="清除已选择表情">×</button>
+            <img id="selected-sticker-image" alt="" /><span id="selected-sticker-caption"></span>
+            <button id="clear-sticker" class="ib plain" type="button" aria-label="不发这个表情"><svg class="i" aria-hidden="true"><use href="#i-x" /></svg></button>
           </div>
           <div class="composer-row">
-            <div class="composer-tools" aria-label="输入工具">
-              <button id="toggle-sticker" class="primary-button text-only composer-tool-button" type="button" aria-label="选择表情包" aria-expanded="false" aria-controls="sticker-picker" title="发送表情包"><span class="composer-tool-icon" aria-hidden="true">☺</span><span class="composer-tool-label">表情包</span></button>
-              <button id="toggle-action" class="primary-button face-only composer-tool-button" type="button" aria-label="添加动作或神态" aria-expanded="false" aria-controls="analyst-action-field" title="添加动作或神态"><span class="composer-tool-icon" aria-hidden="true">✦</span><span class="composer-tool-label">动作</span><span class="action-draft-dot" aria-hidden="true" hidden></span></button>
-              <button id="open-movement-shortcuts" class="shortcut-button composer-tool-button" type="button" aria-label="邀请角色一起去其他地点" aria-haspopup="dialog"><span class="composer-tool-icon" aria-hidden="true">↗</span><span class="composer-tool-label">一起去</span></button>
-            </div>
-            <textarea id="message-input" rows="1" maxlength="2000" aria-label="输入对白或消息" placeholder="选择角色后输入消息……" disabled></textarea>
-            <button id="send-message" class="send-button" type="submit" aria-label="发送消息" disabled><span class="composer-tool-icon" aria-hidden="true">➤</span><span class="composer-tool-label">发送</span></button>
+            <button id="toggle-sticker" class="cbtn" type="button" aria-label="表情" title="表情" aria-expanded="false" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-smile" /></svg></button>
+            <button id="toggle-voice-ask" class="cbtn wide" type="button" aria-label="下条用语音回复" title="下条用语音回复" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-sound" /></svg><span>语音回复</span></button>
+            <button id="toggle-action" class="cbtn" type="button" aria-label="动作或神态" title="动作或神态" aria-expanded="false" aria-controls="analyst-action-field" hidden><svg class="i" aria-hidden="true"><use href="#i-act" /></svg><i id="action-draft-dot" hidden></i></button>
+            <textarea id="message-input" rows="1" maxlength="2000" aria-label="输入消息" disabled></textarea>
+            <button id="send-message" class="csend" type="submit" disabled><svg class="i" aria-hidden="true"><use href="#i-send" /></svg><span>发送</span></button>
           </div>
-          <div class="composer-foot" hidden><p>Enter 发送 · Shift+Enter 换行 · 单轮合计不超过 2,000 字</p><span id="input-count">0 / 2000</span></div>
+          <span id="input-count" class="input-count" hidden></span>
         </form>
-        <div id="mode-transition-layer" class="mode-transition-layer" data-phase="idle" hidden role="status" aria-live="polite" aria-busy="false">
-          <div class="transition-card"><div class="transition-dots" aria-hidden="true"><span></span><span></span><span></span></div><strong id="mode-transition-title">正在切换场景</strong><span id="mode-transition-detail">请稍候</span></div>
         </div>
+
+        <section id="page-surface" class="cover page" aria-label="设置" hidden></section>
       </main>
 
-      <aside id="info-panel" class="info-panel" aria-label="角色与场景" aria-hidden="true">
-        <header><div><span class="panel-kicker">当前会话</span><h2>角色与场景</h2></div><button id="close-info" class="icon-button" type="button" aria-label="关闭角色与场景">×</button></header>
-        <div id="info-content" class="info-content"></div>
-      </aside>
-      <aside id="transcript-panel" class="transcript-panel" aria-label="完整对话记录" aria-hidden="true">
-        <header><div><span class="panel-kicker">浏览器本地记录</span><h2>回看对话</h2></div><button id="close-transcript" class="icon-button" type="button" aria-label="关闭对话回看">×</button></header>
-        <div id="transcript-content" class="transcript-content"></div>
-      </aside>
-      <div id="drawer-scrim" class="drawer-scrim" hidden></div>
-    </div>
-
-    <dialog id="announcements-dialog" class="modal announcements-modal" aria-labelledby="announcements-title" aria-describedby="announcements-date">
-      <header class="announcements-header"><div><span class="panel-kicker">小吉终端 · 消息</span><h2 id="announcements-title">公告与生日</h2><p id="announcements-date" class="announcements-date"></p></div><button class="icon-button" type="button" data-close-dialog="announcements-dialog" aria-label="关闭公告">×</button></header>
-      <div class="announcement-tabs" role="tablist" aria-label="公告分类">
-        <button id="announcement-tab-updates" type="button" role="tab" aria-selected="true" aria-controls="announcement-panel-updates" data-announcement-tab="updates">更新公告<span id="announcement-update-badge" class="announcement-tab-badge" hidden>新</span></button>
-        <button id="announcement-tab-birthdays" type="button" role="tab" aria-selected="false" aria-controls="announcement-panel-birthdays" tabindex="-1" data-announcement-tab="birthdays">生日提醒<span id="announcement-birthday-badge" class="announcement-tab-badge" hidden></span></button>
+      <div class="banners">
+        <div id="tab-session-banner" class="banner" role="status" hidden><span>另一个标签页正在使用，这里只能看。</span><button id="take-over-session" class="btn sm" type="button">在这里继续</button></div>
+        <div id="build-update-banner" class="banner" role="status" hidden><span id="build-update-copy">有新版本，更新前会先保存草稿。</span><button id="apply-build-update" class="btn sm primary" type="button">更新</button><button id="dismiss-build-update" class="ib plain" type="button" aria-label="稍后更新"><svg class="i" aria-hidden="true"><use href="#i-x" /></svg></button></div>
+        <div id="system-banner" class="banner" role="status" hidden></div>
       </div>
-      <div id="announcement-status" class="announcement-status" role="status" aria-live="polite" hidden><p id="announcement-status-text"></p><button id="retry-announcements" class="secondary-button" type="button" hidden>重新加载</button></div>
-      <section id="announcement-panel-updates" class="announcement-panel" role="tabpanel" aria-labelledby="announcement-tab-updates" tabindex="0"><div id="announcement-voice-survey"></div><div id="announcement-birthday-highlight"></div><div id="announcement-updates"></div></section>
-      <section id="announcement-panel-birthdays" class="announcement-panel" role="tabpanel" aria-labelledby="announcement-tab-birthdays" tabindex="0" hidden><div id="announcement-birthdays-today"></div><h3 class="announcement-section-title">接下来的生日</h3><div id="announcement-birthdays-upcoming"></div><details class="birthday-calendar"><summary id="birthday-calendar-label">查看全部角色生日</summary><div id="announcement-birthday-calendar"></div></details><p class="birthday-attribution">生日日期整理自尘白禁区 Wiki，角色条目可查看原始资料。</p></section>
-      <footer class="announcements-footer"><span>随时点右上角「!」回看</span><button id="acknowledge-announcements" class="primary-button" type="button" data-close-dialog="announcements-dialog">知道了</button></footer>
-    </dialog>
 
-    <dialog id="presence-dialog" class="modal">
-      <form method="dialog"><header><div><span class="panel-kicker">场景转换</span><h2>去见她</h2></div><button class="icon-button" type="button" data-close-dialog="presence-dialog">×</button></header><div class="presence-dialog-scene"><div><strong id="presence-dialog-location">正在读取地点</strong><p id="presence-dialog-activity">请稍候。</p></div></div><p class="modal-context">前往后将进入面对面场景，并可能触发一次主动到场反应。</p><div class="modal-actions"><button type="button" class="secondary-button" data-close-dialog="presence-dialog">取消</button><button id="stay-on-communicator" type="button" class="secondary-button">继续通讯</button><button id="confirm-presence-transition" type="button" class="primary-button">前往</button></div></form>
-    </dialog>
+      <aside id="info-panel" class="pane drawer" aria-label="资料卡" hidden></aside>
+      <aside id="transcript-panel" class="pane drawer transcript" aria-label="回看" hidden><header class="drawer-head"><h2>回看</h2><button id="close-transcript" class="ib plain" type="button" aria-label="关闭回看"><svg class="i" aria-hidden="true"><use href="#i-x" /></svg></button></header><div id="transcript-content" class="transcript-content"></div></aside>
+      <div id="drawer-scrim" class="drawer-scrim" hidden></div>
+      <div id="communicator-scrim" class="communicator-scrim" hidden></div>
 
-    <dialog id="sticker-picker" class="modal sticker-modal">
-      <form method="dialog">
-        <header><div><span class="panel-kicker">表情</span><h2>选一个表情</h2></div><button class="icon-button" type="button" data-close-dialog="sticker-picker">×</button></header>
-        <div class="sticker-controls">
-          <div id="sticker-sections" class="sticker-sections" role="tablist" aria-label="表情分类">
-            <button type="button" role="tab" data-sticker-section="recent">最近</button>
-            <button type="button" role="tab" data-sticker-section="character" aria-selected="true">当前角色</button>
-            <button type="button" role="tab" data-sticker-section="generic">通用</button>
-            <button type="button" role="tab" data-sticker-section="favorites">收藏</button>
-            <button type="button" role="tab" data-sticker-section="all">全部</button>
-          </div>
-          <label class="sticker-search"><span class="sr-only">搜索表情</span><input id="sticker-search" type="search" placeholder="搜索名称或情绪" autocomplete="off" /></label>
-        </div>
-        <div id="sticker-list" class="sticker-list" role="tabpanel" aria-label="表情列表"></div>
-        <div class="sticker-pagination"><button id="load-more-stickers" class="secondary-button" type="button" hidden>加载更多</button></div>
-        <p id="sticker-empty" class="modal-context" hidden>表情暂时不可用，可以稍后再试。</p>
-      </form>
-    </dialog>
-
-    <dialog id="movement-dialog" class="modal movement-modal">
-      <form id="movement-form">
-        <header><div><span class="panel-kicker">共同移动</span><h2>一起去哪里？</h2></div><button class="icon-button" type="button" data-close-dialog="movement-dialog" aria-label="关闭地点选择">×</button></header>
-        <p class="modal-context">选择一个受控地点并确认预览。只有点击“发送邀请”才会发送，由角色在回复中决定是否先过去等你。</p>
-        <div id="movement-options" class="movement-options" role="radiogroup" aria-label="选择邀请地点"></div>
-        <label class="movement-preview" for="movement-invitation">只读邀请预览<textarea id="movement-invitation" rows="3" maxlength="240" placeholder="先选择一个地点" readonly aria-readonly="true"></textarea></label>
-        <div class="modal-actions"><button type="button" class="secondary-button" data-close-dialog="movement-dialog">取消</button><button id="send-movement-invitation" type="submit" class="primary-button" disabled>发送邀请</button></div>
-      </form>
-    </dialog>
-
-    <dialog id="experience-notice-dialog" class="modal notice-modal">
-      <form method="dialog">
-        <header><div><span class="panel-kicker">开始之前</span><h2>关于这次体验</h2></div></header>
-        <div class="notice-list">
-          <p>API Key 只会短暂经过服务器内存，模型费用由你的 API 账户承担。</p>
-          <p>聊天记录明文保存在当前浏览器，共享设备使用后请及时清理。</p>
-          <p>访问统计由你选择，拒绝不影响聊天。生成请求的结果和耗时另作服务质量统计，不收集聊天内容或密钥。</p>
-          <p>一次操作最多调用模型两次；到场反应和每 12 轮的连续性整理都可能使用其中的调用并计入额度。</p>
-        </div>
-        <label class="notice-choice"><input id="notice-auto-summary" type="checkbox" checked />自动整理连续性</label>
-        <div class="modal-actions"><a class="secondary-button link-button" href="/privacy/">查看完整说明</a><button id="accept-experience-notice" type="button" class="primary-button">知道了，继续</button></div>
-      </form>
-    </dialog>
-
-    <aside id="onboarding-guide" class="onboarding-guide" aria-label="新手引导" hidden>
-      <button id="skip-onboarding" class="onboarding-skip" type="button">跳过</button>
-      <span id="onboarding-step-label" class="panel-kicker">第 1 步，共 3 步</span>
-      <strong id="onboarding-title">先选择想联系的角色</strong>
-      <p id="onboarding-copy">角色列表支持中文、拼音全拼和首字母搜索。</p>
-      <button id="next-onboarding" class="primary-button" type="button">下一步</button>
-    </aside>
-
-    <dialog id="feedback-dialog" class="modal">
-      <form id="feedback-form" method="dialog"><header><div><span class="panel-kicker">反馈</span><h2>告诉我们哪里需要改进</h2></div><button class="icon-button" type="button" data-close-dialog="feedback-dialog">×</button></header><label class="feedback-context-choice"><span><strong>附带相关对话上下文</strong><small>默认开启，可在提交前取消</small></span><input id="feedback-include-context" type="checkbox" checked /></label><p id="feedback-context" class="modal-context">将附带当前一问一答和请求编号；服务端按编号关联内部诊断。</p><details id="feedback-context-preview" class="feedback-context-preview"><summary>预览将附带的内容</summary><pre id="feedback-context-preview-text"></pre></details><label>具体说明<textarea id="feedback-body" rows="5" maxlength="1000" required placeholder="请描述问题、期望表现或复现步骤。"></textarea></label><label>QQ（可选）<input id="feedback-qq" inputmode="numeric" pattern="[0-9]{5,12}" maxlength="12" placeholder="如愿意进一步交流，可留下 QQ" /></label><p class="modal-context">QQ 将加密保存，并随反馈在 30 天后删除。</p><section id="feedback-verification" class="feedback-verification" aria-label="人机验证"><p id="feedback-verification-status">提交时将在这里完成人机验证。</p><div id="feedback-turnstile" class="feedback-turnstile" aria-live="polite"></div><button id="feedback-retry-verification" class="secondary-button" type="button" hidden>重新验证并提交</button></section><p id="feedback-error" class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="secondary-button" data-close-dialog="feedback-dialog">取消</button><button type="submit" class="primary-button">提交反馈</button></div></form>
-    </dialog>
-
-    <dialog id="settings-dialog" class="modal settings-modal">
-      <form method="dialog"><header><div><span class="panel-kicker">小吉终端</span><h2>体验设置</h2></div><button class="icon-button" type="button" data-close-dialog="settings-dialog">×</button></header><nav class="settings-tabs" role="tablist" aria-label="设置分类"><button type="button" class="active" data-settings-tab="models" role="tab" id="settings-tab-models" aria-controls="settings-panel-models" aria-selected="true" tabindex="0">模型</button><button type="button" data-settings-tab="history" role="tab" id="settings-tab-history" aria-controls="settings-panel-history" aria-selected="false" tabindex="-1">记录</button><button type="button" data-settings-tab="privacy" role="tab" id="settings-tab-privacy" aria-controls="settings-panel-privacy" aria-selected="false" tabindex="-1">隐私</button><button type="button" data-settings-tab="about" role="tab" id="settings-tab-about" aria-controls="settings-panel-about" aria-selected="false" tabindex="-1">关于</button></nav>
-        <section class="settings-section" data-settings-panel="models" role="tabpanel" id="settings-panel-models" aria-labelledby="settings-tab-models">
-          <div id="model-current" class="model-current" role="status" aria-live="polite"><strong id="model-current-title">还没有连接模型</strong><span id="model-current-detail">按下面几步连接你自己的模型服务，费用由你的账户承担，凭证默认只留在当前标签页。</span></div>
-          <div class="provider-form" aria-busy="false">
-            <div class="model-step"><span class="model-step-label">接入方式</span><div class="model-connection-modes" role="group" aria-label="模型连接方式"><button id="model-mode-api" class="secondary-button" type="button" aria-pressed="true">官方 API</button><button id="model-mode-relay" class="secondary-button" type="button" aria-pressed="false" hidden>第三方中转站</button><button id="model-mode-subscription" class="secondary-button" type="button" aria-pressed="false">Codex 订阅</button></div></div>
-            <div id="api-model-settings" class="api-model-settings">
-            <div id="provider-step" class="model-step"><span class="model-step-label">模型厂商</span>
-            <label class="provider-select-field"><span>模型厂商</span><select id="provider-select"><option value="">正在读取可用厂商</option></select></label>
-            <div id="provider-options-mobile" class="provider-options-mobile" role="radiogroup" aria-label="模型厂商"></div>
-            <div id="provider-doc-links" class="provider-doc-links" aria-label="所选厂商的官方链接" hidden></div>
-            <p id="provider-empty" class="form-hint" hidden>当前暂未开放可用的模型厂商，请稍后再试。</p></div>
-            <div id="relay-base-field" class="model-step" hidden><span class="model-step-label">中转站地址</span><label>OpenAI 兼容接口地址<input id="relay-base-url" type="url" inputmode="url" maxlength="255" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" /></label><p class="model-relay-note">只接受 https 域名地址，填到 /v1 这一级即可。中转站由第三方运营，能看到你的 Key 和全部聊天内容；本站只检查地址格式，无法担保它的安全、稳定和计费。</p></div>
-            <div class="model-step"><span class="model-step-label">填写密钥</span>
-            <label>API Key<input id="api-key" type="password" autocomplete="off" spellcheck="false" /></label>
-            <p id="credential-status" class="form-hint" hidden></p>
-            <label id="credential-retention-field" hidden><span>凭证保存</span><select id="credential-retention"><option value="tab">仅当前标签页（关闭即清除）</option><option value="2h">在本机保存 2 小时</option><option value="24h">在本机保存 24 小时</option><option value="3d">在本机保存 3 天</option><option value="7d">在本机保存 7 天</option></select><small id="credential-retention-hint" hidden>更改保存方式后，需要重新输入 API Key 再保存。</small></label>
-            <label id="proactive-sync-field" class="setting-toggle" hidden><span><strong>同步开启角色主动来消息</strong><small>时长和上面的凭证保存一致；会产生模型费用，保存后还要再确认一次。</small></span><input id="proactive-sync" type="checkbox" /></label></div>
-            <div class="model-step"><span class="model-step-label">选择模型</span>
-            <div class="settings-actions"><button id="discover-models" class="secondary-button" type="button">获取模型列表</button><select id="discovered-models" hidden aria-label="已发现模型"></select></div>
-            <div class="advanced-model-settings"><button id="toggle-advanced-model" class="secondary-button" type="button" aria-expanded="false">列表里没有？手工填写模型 ID</button><div id="advanced-model-panel" hidden><label>模型 ID<input id="model-id" maxlength="200" placeholder="厂商未提供列表时填写" /></label></div></div></div>
-            </div>
-            <section id="subscription-settings" class="subscription-settings" aria-label="Codex 订阅连接" hidden>
-              <div class="subscription-model"><strong id="subscription-model-name">默认 Luna Max</strong><span id="subscription-model-detail">GPT-5.6-Luna · 极高</span></div>
-              <p>使用你自己的 ChatGPT 订阅额度。对话经网站转交个人连接器，完整历史保存在浏览器。配对后可选择此账号支持的模型与推理强度。</p>
-              <p id="subscription-status" class="subscription-status" role="status" aria-live="polite">尚未连接个人连接器。</p>
-              <div id="subscription-model-controls" class="subscription-model-controls" hidden><label>模型<select id="subscription-model-select" aria-describedby="subscription-selection-hint"><option value="">请选择模型</option></select></label><label>推理强度<select id="subscription-effort-select" aria-describedby="subscription-selection-hint"><option value="">请选择推理强度</option></select></label><p id="subscription-selection-hint" class="subscription-selection-hint" role="status" aria-live="polite"></p></div>
-              <div id="subscription-session-actions"></div>
-              <div id="subscription-pairing" class="subscription-pairing" hidden><span>在本机连接器的提示中输入配对码</span><div><code id="subscription-pairing-code"></code><button id="copy-subscription-code" class="secondary-button" type="button">复制配对码</button></div><small id="subscription-pairing-expiry"></small></div>
-              <div class="settings-actions"><button id="pair-subscription" class="secondary-button" type="button" hidden>生成配对码</button><button id="disconnect-subscription" class="danger-button" type="button" hidden>断开连接</button></div>
-              <details id="subscription-tutorial" class="subscription-tutorial"><summary>首次使用：连接我的 Codex 订阅</summary><pre hidden><code id="subscription-connect-command"></code></pre></details>
-            </section>
-            <section id="model-verification" class="model-verification" aria-label="人机验证" hidden>
-              <p id="model-verification-status" role="status" aria-live="polite"></p>
-              <div id="model-turnstile" class="model-turnstile" aria-busy="false"></div>
-            </section>
-            <p id="setup-error" class="form-error" role="alert"></p>
-            <div id="model-session-actions" class="settings-actions"><button id="save-model" class="primary-button" type="button">保存本次模型会话</button><button id="clear-credential" class="danger-button" type="button">清除模型会话</button></div>
-          </div>
-        </section>
-        <section class="settings-section" data-settings-panel="history" role="tabpanel" id="settings-panel-history" aria-labelledby="settings-tab-history" hidden>
-          <p>完整历史只在当前浏览器保存。共享电脑请及时清理。</p>
-          <label>新的一天怎么聊<select id="day-continuity-preference" aria-describedby="day-continuity-hint"><option value="start_today">从今天开始（默认）</option><option value="continue_previous">接着昨天聊</option></select></label>
-          <p id="day-continuity-hint" class="form-hint">适用于所有角色，下次进入新日期时自动生效，不再弹窗询问。从今天开始会开启新的对话上下文；接着昨天聊会承接摘要和最近几轮。历史记录、关系和世界状态都会保留。</p>
-          <label>自动清理本地历史<select id="history-retention"><option value="0">永不（默认）</option><option value="30">保留 30 天</option><option value="90">保留 90 天</option></select></label>
-          <label class="setting-toggle"><span><strong>自动整理连续性</strong><small id="summary-last-updated">尚未生成摘要</small></span><input id="auto-summary-enabled" type="checkbox" checked /></label>
-          <p id="subscription-summary-hint" class="form-hint" hidden>订阅连接时暂停自动摘要，避免与下一条消息争用连接。你的偏好会保留，切回 API Key 后恢复生效。</p>
-          <p id="storage-usage">正在计算占用空间……</p>
-          <div class="settings-actions"><button id="export-history" class="secondary-button" type="button">导出本地备份</button><button id="import-history" class="secondary-button" type="button">导入并合并备份</button><input id="history-import-file" type="file" accept="application/json,.json" hidden /></div>
-          <p class="form-hint">备份包含聊天和草稿，请妥善保存；不会包含模型凭证。</p>
-          <label>选择角色<select id="history-character"></select></label>
-          <div class="settings-actions"><button id="delete-character-history" class="secondary-button" type="button">删除该角色历史</button><button id="clear-all-history" class="danger-button" type="button">清空全部历史</button></div>
-        </section>
-        <section class="settings-section" data-settings-panel="privacy" role="tabpanel" id="settings-panel-privacy" aria-labelledby="settings-tab-privacy" hidden>
-          <div id="snow-statistics-settings-host"><p id="snow-statistics-disabled">访问统计未启用。</p></div>
-          <p>访问统计由你选择，可随时关闭，不影响聊天。</p>
-          <p><a href="/privacy/">查看完整隐私说明</a></p>
-        </section>
-        <section class="settings-section attribution" data-settings-panel="about" role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about" hidden><label id="motion-preference-setting" hidden>动态效果<select id="motion-preference"><option value="auto">完整（遵循系统减少动态）</option><option value="light">轻量</option><option value="off">关闭</option></select></label><label id="tone-preference-setting" hidden>界面色调<select id="tone-preference"><option value="auto">跟随舞台时段（黄昏暮色、夜晚深色）</option><option value="light">雪白</option><option value="dark">深色</option></select></label><p>体验说明、反馈保留规则与头像来源统一放在“隐私与素材”页面。</p><div class="source-links"><a href="/privacy/">隐私与素材</a><a id="github-link" href="https://github.com/X1aoB/Project_Snow" rel="noreferrer">小吉终端 源码</a><a id="website-github-link" href="https://github.com/X1aoB/MyWebsite" rel="noreferrer">MyWebsite 源码</a><a id="releases-link" href="https://github.com/X1aoB/Project_Snow/releases" rel="noreferrer">版本发布</a></div></section>
-      </form>
-    </dialog>
-
-    <dialog id="history-import-dialog" class="modal" aria-labelledby="history-import-title"><header><h2 id="history-import-title">合并本地备份</h2><button class="icon-button" type="button" data-close-dialog="history-import-dialog" aria-label="取消导入">×</button></header><p id="history-import-preview"></p><p>现有消息和草稿优先保留。模型凭证与世界状态不会导入；未完成的请求需由你明确重试。</p><p id="history-import-error" role="alert"></p><div class="settings-actions"><button id="confirm-history-import" class="primary-button" type="button">确认合并</button></div></dialog>
+      <nav class="tabs" aria-label="主要页面">
+        <button type="button" data-tab="home"><svg class="i" aria-hidden="true"><use href="#i-home" /></svg><span>首页</span></button>
+        <button type="button" data-tab="list"><svg class="i" aria-hidden="true"><use href="#i-msg" /></svg><span>消息</span><i class="tab-dot" hidden></i></button>
+        <button type="button" data-tab="me"><svg class="i" aria-hidden="true"><use href="#i-user" /></svg><span>我的</span></button>
+      </nav>
+    </div>
+    <div id="snow-statistics-settings-host" hidden></div>
     <div id="toast" class="toast" role="status" hidden></div>
-    <script type="module" src="/app.js?v=1.2.0"></script>
+    <script type="module" src="/app.js"></script>
     <script type="module" src="/statistics/start.mjs"></script>
   </body>
 </html>

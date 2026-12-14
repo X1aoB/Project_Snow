@@ -34,6 +34,7 @@ function createHttpClient(root, fetcher = fetch) {
           const failure = new Error(typeof detail?.code === "string" ? detail.code : "request_failed");
           failure.requestId = typeof detail?.request_id === "string" ? detail.request_id : "";
           failure.errorStage = typeof detail?.stage === "string" ? detail.stage : "";
+          if (detail?.usage && typeof detail.usage === "object") failure.usage = detail.usage;
           failure.retryable = typeof detail?.retryable === "boolean" ? detail.retryable : null;
           const retryAfter = Number(detail?.retry_after_seconds);
           failure.retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(300, Math.floor(retryAfter)) : 0;
@@ -264,6 +265,27 @@ function historyWindow(messages, endId = "", limit = MAX_VISIBLE_MESSAGES) {
 }
 var renderedNodes = /* @__PURE__ */ new WeakMap();
 var renderedMarkup = /* @__PURE__ */ new WeakMap();
+function settle(live, prior, next, add) {
+  const before = prior.map((item) => item.outerHTML);
+  next.forEach((item, index) => {
+    const current = live[index];
+    if (current && before[index] === item.outerHTML) return;
+    if (!current) return add(item);
+    const focused = current.contains(current.ownerDocument.activeElement);
+    current.replaceWith(item);
+    if (focused) item.focus({ preventScroll: true });
+  });
+  for (const extra of live.slice(next.length)) extra.remove();
+}
+function settleAround(live, prior, next) {
+  const sides = (middle) => {
+    const all = Array.from(middle.parentElement.children), at = all.indexOf(middle);
+    return [all.slice(0, at), all.slice(at + 1)];
+  };
+  const now = sides(live), had = sides(prior), wanted = sides(next);
+  settle(now[0], had[0], wanted[0], (item) => live.before(item));
+  settle(now[1], had[1], wanted[1], (item) => live.parentElement.append(item));
+}
 function reconcileMarkup(root, markup) {
   const previousMarkup = renderedMarkup.get(root);
   if (previousMarkup?.markup === markup && previousMarkup.children.length === root.childNodes.length && previousMarkup.children.every((node, index) => root.childNodes[index] === node)) return;
@@ -280,24 +302,13 @@ function reconcileMarkup(root, markup) {
     if (cached && node === candidate && cached.node.parentNode === root && candidate.hasAttribute("data-message-id")) {
       const previousTemplate = root.ownerDocument.createElement("template");
       previousTemplate.innerHTML = cached.markup;
-      const prior = previousTemplate.content.querySelector(".message-content-stack");
-      const live = cached.node.querySelector(".message-content-stack");
-      const incoming = candidate.querySelector(".message-content-stack");
-      if (prior && live && incoming && cached.node.querySelector(".message-body")?.childElementCount === candidate.querySelector(".message-body")?.childElementCount) {
-        const oldMarkup = Array.from(prior.children).map((item) => item.outerHTML);
-        const existing = Array.from(live.children);
-        const incomingChildren = Array.from(incoming.children);
-        incomingChildren.forEach((item, index) => {
-          if (existing[index] && oldMarkup[index] === item.outerHTML) return;
-          if (existing[index]) existing[index].replaceWith(item);
-          else live.append(item);
-        });
-        for (let index = incomingChildren.length; index < existing.length; index += 1) existing[index]?.remove();
+      const row = previousTemplate.content.firstElementChild;
+      const [live, prior, incoming] = [cached.node, row, candidate].map((item) => item.querySelector(".message-body > .message-content-stack"));
+      if (live && prior && incoming) {
+        settle(Array.from(live.children), Array.from(prior.children), Array.from(incoming.children), (item) => live.append(item));
+        settleAround(live, prior, incoming);
+        settleAround(live.parentElement, prior.parentElement, incoming.parentElement);
         cached.node.setAttribute("class", candidate.getAttribute("class") || "");
-        for (const selector of [".meta", ".message-tools", ".rendezvous-card"]) {
-          const nextPart = candidate.querySelector(selector), previousPart = cached.node.querySelector(selector);
-          if (nextPart && previousPart && nextPart.outerHTML !== previousPart.outerHTML) previousPart.replaceWith(nextPart);
-        }
         node = cached.node;
       }
     }
@@ -510,7 +521,7 @@ function portableCopy(value) {
   if (!value || typeof value !== "object") return value;
   const out = {};
   for (const [key, item] of Object.entries(value)) {
-    if (/^(credential|api_?key|authorization|cookie|state_?package|legacyStatePackage)$/i.test(key)) continue;
+    if (/^(credential|api_?key|authorization|cookie|password|consent_?token|pairing_?code|state_?package|legacyStatePackage)$/i.test(key)) continue;
     if (["__proto__", "constructor", "prototype"].includes(key)) continue;
     out[key] = portableCopy(item);
   }

@@ -1,0 +1,112 @@
+"""Public home entries and the production line boundary, with a synthetic site."""
+import pytest
+
+from tests.browser.site import FENNI
+
+
+def public_activities(me):
+    def config(route):
+        response = route.fetch()
+        payload = response.json()
+        payload["group_chat"]["features"]["activities"] = True
+        # A stale preview flag on the nested group section must never sign in.
+        payload["group_chat"]["local_preview"] = True
+        route.fulfill(response=response, json=payload)
+    me.page.route("**/public/v1/config", config)
+    me.until("""return window.__projectSnowTest.firstScreenSettled() && !host.busy()
+        && !host.state.sceneActionByCharacter.size
+        && ![...host.state.dialogueByCharacter.values()].some(d => d?.sceneActionSnapshot)""")
+    me.page.reload()
+    me.until("return host?.state.writerOwned && !!host.state.characters.length && host.hasActivities()")
+    assert me.run("return !host.configured() && !host.state.config.group_chat.local_preview")
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
+    me = visitor(phone=phone)
+    p = me.page
+    sent = []
+    p.on("request", lambda r: sent.append(r.method) if r.method == "POST" and
+         any(part in r.url for part in ("/activities/", "/group/chat/", "/chat/stream")) else None)
+    public_activities(me)
+    p.locator(".spotlight").get_by_role("button", name="接通线路").click()
+    p.locator(".line-needed").get_by_role("button", name="请登录").wait_for()
+    assert "请配置 API 或登录" in p.locator(".line-needed").inner_text()
+    p.keyboard.press("Escape")
+    p.locator(".play-now").click()
+    sheet = p.locator("dialog.activity-sheet[open]")
+    sheet.locator("[data-kind=truth]").click()
+    sheet.get_by_text("接通线路再开始", exact=True).wait_for()
+    assert "本地模拟" not in sheet.inner_text()
+    sheet.get_by_role("button", name="配置 API").click()
+    p.locator(".line-needed").wait_for()
+    p.keyboard.press("Escape")
+    me.run("await host.openCharacter(value)", FENNI)
+    field = p.locator("#message-input")
+    assert "配置 API" in field.get_attribute("placeholder")
+    field.fill("保留草稿")
+    p.locator("#send-message").click()
+    p.locator(".line-needed").wait_for()
+    assert field.input_value() == "保留草稿"
+    assert not sent and not site.spent
+
+
+@pytest.mark.parametrize("width", [1280, 390, 320])
+def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width):
+    me = visitor(phone=width < 800)
+    p = me.page
+    p.set_viewport_size({"width": width, "height": 780})
+    p.locator(".birthday-note").wait_for()
+    assert me.run("""const list=host.state.birthdayCalendar;
+        return list.length===22 && list.every((x,i)=>!i||list[i-1].days<=x.days)""")
+    assert me.run("""const {daysUntil}=await import('/ui/feed.js');
+        const next={month:1,day:1}, leap={month:2,day:29};
+        return [daysUntil(next,Date.parse('2026-12-31T15:59:59Z')),daysUntil(next,Date.parse('2026-12-31T16:00:00Z')),
+           daysUntil(leap,Date.parse('2028-02-28T15:00:00Z'))]""") == [1, 0, 1]
+    assert p.locator(".home-tiles .map-key").evaluate("node=>getComputedStyle(node).backgroundImage!=='none'")
+    assert me.run("""return [...document.querySelectorAll('.home-tiles small')].every(
+        e=>!e.clientWidth||e.scrollWidth<=e.clientWidth+1)""")
+    for i in range(2):
+        if width < 800:
+            p.locator(".birthday-note").tap()
+        else:
+            p.locator(".birthday-note").press("Enter")
+        roster = p.locator("dialog.roster-sheet[open]")
+        assert roster.locator(".access-point").count() == 22
+        roster.get_by_text("芬妮", exact=True).click()
+        field = p.locator("#message-input")
+        me.until("return document.querySelector('#message-input').value.length>0")
+        if i == 0:
+            assert field.input_value() == "生日快乐，芬妮！"
+            p.locator(".greet .pola .cap").wait_for()
+            assert me.run("""document.documentElement.style.setProperty('--fs','1.4');
+                const e=document.querySelector('.greet .pola .cap');
+                e.textContent='在训练区 · 在反复练习今天刚学会的动作';
+                return e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1 &&
+                  e.getBoundingClientRect().bottom<=e.parentElement.getBoundingClientRect().bottom+1""")
+            field.fill("先保留这一条")
+            me.run("await host.saveDraftNow();host.go('home')")
+        else:
+            assert field.input_value() == "先保留这一条"
+    assert not site.spent
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_account_and_feedback_have_the_same_press_feedback(visitor, phone):
+    me = visitor(phone=phone)
+    p = me.page
+    p.emulate_media(reduced_motion="no-preference")
+    me.run("""document.documentElement.dataset.motionLevel="auto";
+        window.pressSeen=[];document.addEventListener('pointerdown',e=>{
+          const el=e.target.closest('button.access-point');
+          if(el) window.pressSeen.push(el.classList.contains('pressed-light'));
+        },true)""")
+    for title in ("写反馈", "登录或注册"):
+        entry = p.locator(".terminal-links").get_by_text(title, exact=True)
+        entry.tap() if phone else entry.click()
+        if title == "写反馈":
+            p.locator("dialog[open] #feedback-form").wait_for()
+            p.keyboard.press("Escape")
+        else:
+            me.until("return location.hash.includes('account')")
+    assert me.run("return window.pressSeen") == [True, True]

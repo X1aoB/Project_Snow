@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小吉终端 · K-S3 手机测试准备页</title><link rel="stylesheet" href="phone-check.css"></head>
+<body><main><h1>K-S3 手机测试</h1><p>仅本机 USB 审阅。以 2.0.0 候选的 22 位真实角色测量帧率、显存估算和第四位上台时间。</p>
+<ol><li>选单人，开始后前台停留 30 秒。</li><li>切到手机桌面约 10 秒，再回到浏览器等 15 秒。</li><li>停止；选择三人再开始，依次点换人，每次等换位完成。导出记录含普通任务最长等待和高优先级心跳最大间隔。</li><li>完成后停止，导出一个 JSON，交回本对话。</li></ol>
+<div class="controls"><label>场景 <select id="mode"><option value="single">单人 / 1024 / 30 FPS</option><option value="gathering">三人 / 1024 / 30 FPS</option></select></label>
+<label>起始角色 <select id="character"></select></label><label><input type="checkbox" id="physical">我正在真实手机上操作</label></div>
+<div class="controls"><button id="start" disabled>开始记录</button><button id="swap" disabled>换下一位</button><button id="stop" disabled>停止本轮</button><button id="export" disabled>导出全部 JSON</button></div>
+<p id="status" role="status" aria-live="polite">正在核对本机预览包…</p><div id="host" aria-label="测试舞台"></div>
+<p>系统开启“减少动态效果”时会保持静态，本页照实记录。测量期间不打开屏幕镜像或性能录制。帧率来自本机原生帧回调，内存是估算。</p>
+<details><summary>当前记录与完成情况</summary><pre id="results">尚无记录</pre></details></main><script type="module" src="phone-check.mjs"></script></body></html>

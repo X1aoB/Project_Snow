@@ -1,0 +1,37 @@
+.cast-nav,.voice-archive { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.cast-nav .btn { min-height:40px; }
+.voice-archive { background:var(--sky-soft); color:var(--sky-ink); padding:14px; border-radius:14px; font-size:14px; margin:10px 0; }
+.voice-archive p { width:100%; margin:0; }
+.cast-pending,.voice-work,.grp:has(.cast-board) { scroll-margin-top:12px; }
+.cast-pending button { min-height:38px; }
+.cast-board { display:grid; gap:14px; padding:14px; min-width:0; }
+.cast-board .fine { margin:0; }
+.cast-grid { display:grid; gap:7px; grid-template-columns:repeat(auto-fit,minmax(min(133px,100%),1fr)); }
+.cast-grid button { display:flex; align-items:center; gap:8px; text-align:left; padding:9px; border-radius:15px; border:1px solid var(--line); background:var(--surface-2); min-width:0; color:var(--ink); }
+.cast-grid .portrait { flex:none; width:36px; height:36px; }
+.cast-grid button>span:nth-child(2) { display:grid; gap:3px; font-size:13px; }
+.cast-grid [aria-pressed=true] { background:var(--sky-soft); border-color:var(--sky-line); }
+.cast-grid button>svg { width:14px; height:14px; margin-left:auto; color:var(--sky-ink); visibility:hidden; flex:none; }
+.cast-grid [aria-pressed=true]>svg { visibility:visible; }
+.cast-grid small { font-size:11px; color:var(--muted); }
+.cast-grid [data-status=已启用] { color:var(--ok); }
+.cast-grid :is([data-status=待选择],[data-status=待核对],[data-status=审核中]) { color:var(--rdv-ink); }
+.cast-actions,.voice-progress div,.cast-pending { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.cast-actions { justify-content:flex-end; }
+.cast-actions .link { margin-right:auto; }
+.voice-progress { display:grid; gap:7px; padding:14px; border-radius:15px; background:var(--sky-soft); color:var(--sky-ink); font-size:13px; }
+.voice-progress progress { accent-color:var(--sky-ink); width:100%; height:6px; }
+.voice-progress div button { margin-left:auto; }
+.voice-progress p { font-size:12px; margin:0; }
+.cast-pending { padding:9px 14px; font-size:12px; color:var(--rdv-ink); }
+.cast-pending button { padding:7px 10px; font-weight:550; border-radius:999px; background:var(--rdv-bg); color:inherit; }
+@media(max-width:390px) {
+  .cast-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .cast-grid button { gap:5px; padding:7px; position:relative; }
+  .cast-grid .portrait { width:30px; height:30px; }
+  .cast-grid button>svg { position:absolute; right:4px; bottom:6px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .cast-grid button { transition:transform .16s, border-color .16s, background .16s; }
+  .cast-grid button:active { transform:scale(.96); }
+}

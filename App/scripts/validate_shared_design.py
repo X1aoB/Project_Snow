@@ -1,9 +1,7 @@
-"""Validate the single visual contract shared by local and public clients.
+"""Validate the design layer of the private workspace and the one copy of the drawn scenes.
 
-The immersive UI has two different controllers (the private workspace and the
-registration-free public client), but their layout and scene assets must come
-from one design layer.  This small, dependency-free check is deliberately
-safe to run before the application environment is installed.
+Since 2.0.0 the public client has its own design (public_frontend/sky.css). The scenes are still served to both from one
+directory.  This small, dependency-free check is deliberately safe to run before the application environment is installed.
 """
 
 from __future__ import annotations
@@ -71,9 +69,8 @@ def validate(app_root: Path) -> dict[str, Any]:
         errors.append("shared_stylesheet_missing")
 
     local_html_path = app_root / "frontend" / "index.html"
-    public_html_path = app_root / "public_frontend" / "index.html"
     html_checks: dict[str, bool] = {}
-    for label, path in (("local", local_html_path), ("public", public_html_path)):
+    for label, path in (("local", local_html_path),):
         try:
             html = path.read_text(encoding="utf-8")
         except (FileNotFoundError, OSError):

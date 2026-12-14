@@ -1,21 +1,23 @@
 import { createProactiveClient } from "/modules/snow-proactive-client.js";
 
-// Browser lifecycle only. Pagination layout and settings/reminder UI are registered by Kiro.
+// Browser lifecycle only: when the reader pauses, when reminders are checked, when a due one may be sent.
 export async function installFeatureRuntime(logic, adapter) {
   const cleanups = [], listen = (target, type, listener) => {
     target.addEventListener(type, listener); cleanups.push(() => target.removeEventListener(type, listener));
   };
   const on = (type, listener) => cleanups.push(adapter.on(type, listener));
   const safely = action => { void Promise.resolve().then(action).catch(() => {}); };
-  const visible = () => !document.hidden && document.documentElement.dataset.ui === "snow-adv";
+  const visible = () => !document.hidden;
   const proactive = createProactiveClient({ ...adapter, visible, activeReminders: () => logic.reminders.active() });
   logic.proactive = proactive;
   let typing = false, typingTimer, environmentKey = "";
   function environment() {
-    const state = adapter.snapshot();
+    const state = adapter.snapshot(), shell = document.getElementById("chat-app");
+    // The visible gathering can have a private text thread in the background.
+    const channel = shell?.dataset?.channel || state.channel;
     const next = { hidden: document.hidden, modalOpen: Boolean(document.querySelector("dialog[open]")),
-      uiHidden: document.getElementById("in-person-surface")?.classList.contains("ui-hidden") || false,
-      typing, paused: !visible() || state.channel !== "in_person" || state.writerOwned === false };
+      uiHidden: shell?.classList.contains("ui-hidden") || false,
+      typing, paused: !visible() || channel !== "in_person" || state.writerOwned === false };
     const key = JSON.stringify(next);
     if (key !== environmentKey) { environmentKey = key; logic.reading.environment(next); }
   }
@@ -29,8 +31,8 @@ export async function installFeatureRuntime(logic, adapter) {
   });
   listen(document, "focusout", () => { typing = false; clearTimeout(typingTimer); environment(); });
   const observer = new MutationObserver(environment);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui"] });
   observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "class"] });
+  on("surface-changed", environment);
   on("selected-changed", () => { logic.reading.cancel(); check(); });
   on("channel-changed", () => { logic.reading.cancel(); check(); });
   on("history-changed", () => { proactive.invalidate(); check(); });
