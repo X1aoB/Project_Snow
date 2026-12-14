@@ -3822,8 +3822,12 @@ seal_configuration_snapshot "$seal_root"
     def test_native_media_ci_declares_direct_image_dependencies(self) -> None:
         import yaml
 
-        requirements = self.read("requirements.txt").splitlines()
-        for dependency in ("numpy", "pillow", "playwright"):
+        local = self.read("requirements.txt").splitlines()
+        self.assertIn("-r requirements-ci.txt", local)
+        self.assertTrue(any(line.startswith("sentence-transformers>=") for line in local))
+        requirements = self.read("requirements-ci.txt").splitlines()
+        self.assertFalse(any(line.startswith(("torch", "sentence-transformers")) for line in requirements))
+        for dependency in ("numpy", "pillow", "playwright", "jsonschema"):
             self.assertTrue(any(line.lower().startswith(dependency + ">=") for line in requirements), dependency)
         workflow = yaml.safe_load((self.app_root.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         installs = " ".join(step.get("run", "") for step in workflow["jobs"]["ui"]["steps"]

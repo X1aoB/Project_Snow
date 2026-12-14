@@ -12,7 +12,8 @@ from tests.test_postgres_integration import database
 from backend.snow_app.voice_v1.store import VoiceStore,budgets,operations
 from backend.snow_app.voice_v1.security import VoiceError
 pytestmark=pytest.mark.skipif(not os.getenv('TEST_POSTGRES_URL'),reason='real PostgreSQL required')
-BASE='44be9765a8dd747ce2714bb3da6c182162c6824d'
+# Public 1.4.1 is the actual rollback reader available in clean clones.
+BASE='a75b14340637808919795238b31ea90030521929'
 def migrate(engine,revision):
     cfg=Config();cfg.set_main_option('script_location',str(Path(__file__).resolve().parents[1]/'migrations'))
     with engine.begin() as c:cfg.attributes['connection']=c;command.upgrade(cfg,revision)

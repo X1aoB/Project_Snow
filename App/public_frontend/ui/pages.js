@@ -153,7 +153,9 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
   }
   if (mine !== run || root.hidden) return;
   const scroll = same ? body.scrollTop : 0, typing = same && body.contains(document.activeElement) && document.activeElement.matches("input, textarea");
-  if (typing) return; // Somebody is filling something in; the next change draws it.
+  // A late boot redraw must not replace a switch with an older snapshot
+  // while its server preference and local storage write are still pending.
+  if (typing || (same && name === 'chat' && body.querySelector('[role=switch][aria-busy]'))) return;
   body.replaceChildren(...[name === "me" || !phone ? null : h("button.ib.plain.page-back", { "aria-label": "回到我的", onclick: () => host.go("page", "me") }, icon("back")), ...content].filter(Boolean));
   host.bindAvatarImages(body);
   body.scrollTop = scroll;

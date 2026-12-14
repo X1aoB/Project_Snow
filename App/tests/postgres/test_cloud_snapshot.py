@@ -17,7 +17,7 @@ def test_real_postgres_cloud_restore(tmp_path, capsys):
     with drill.scratch_database(binaries) as (engine, env):
         migrate(engine)
         sample(engine, root)
-        snapshot(tmp_path, lambda path: drill.run_pg(binaries, "pg_dump", "--format=custom", "--file", path, env=env))
+        dump = snapshot(tmp_path, lambda path: drill.run_pg(binaries, "pg_dump", "--format=custom", "--file", path, env=env))
     args = [str(tmp_path), "--pg-bin", str(binaries)]
     assert drill.main(args) == 0
     report = json.loads(capsys.readouterr().out)
@@ -28,3 +28,8 @@ def test_real_postgres_cloud_restore(tmp_path, capsys):
     key_file.write_text(key_file.read_text(encoding="ascii").split(",")[0], encoding="ascii")
     assert drill.main(args) == 1
     assert not json.loads(capsys.readouterr().out)["ok"]
+    # Reject a damaged dump before restoring or attempting any decryption.
+    with dump.open("ab") as output:
+        output.write(b"x")
+    assert drill.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "dump_digest"

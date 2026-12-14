@@ -4,6 +4,7 @@ import { h, icon } from "/ui/dom.js";
 /** An on/off switch. `change(next)` may return false or throw to leave it as it was. */
 export function toggle(label, on, change, { disabled = false } = {}) {
   const button = h("button.tg", { role: "switch", "aria-checked": String(on), "aria-label": label, disabled, onclick: async () => {
+    if (button.hasAttribute("aria-busy")) return;
     const next = button.getAttribute("aria-checked") !== "true";
     button.setAttribute("aria-checked", String(next));
     button.setAttribute("aria-busy", "true");

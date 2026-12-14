@@ -61,6 +61,7 @@ API_PATTERNS = (
     "App/alembic.ini",
     "App/requirements-public.txt",
     "App/requirements.txt",
+    "App/requirements-ci.txt",
     "App/tests/test_public_*.py",
     "App/tests/test_application_layer.py",
     "App/tests/test_feedback_regressions.py",
@@ -215,6 +216,7 @@ def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP)
                 if tier:
                     result[tier] = True
         if path.startswith(".github/workflows/") or path in {
+            "App/requirements-ci.txt", "App/requirements.txt",
             "App/scripts/ci_suites.py", "App/scripts/ci_reuse.py", "App/scripts/classify_changes.py",
             "App/scripts/ci_test_layout.py", "App/scripts/run_local_checks.py", "App/tests/conftest.py", "App/pyproject.toml",
         }:

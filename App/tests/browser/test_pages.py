@@ -69,10 +69,29 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
     assert site.count("letter") == 3 and me.run(arrived) == 3
 
     other = visitor(letters=True)
+    # Reproduce a user turning letters off before deferred features finish loading.
+    module = "**/modules/snow-feature-runtime.js"
+    other.page.route(module, lambda route: route.fulfill(content_type="text/javascript", body="""
+        export {installFeatureRuntime} from '/modules/snow-feature-runtime.js?implementation';
+        await new Promise(resolve => { window.resumeFeatures=resolve; });
+    """))
+    other.page.reload(wait_until="domcontentloaded")
+    other.until("return typeof window.resumeFeatures==='function'")
     other.run("host.go('page', 'chat')")
     switch = other.page.get_by_role("switch", name="她们主动发消息")
     switch.click()
+    try:
+        other.run("""const {showPage}=await import('/ui/pages.js');
+            await showPage(host,document.getElementById('page-surface'),'chat');""")
+        assert switch.get_attribute("aria-busy") == "true"
+        assert switch.get_attribute("aria-checked") == "false"
+    finally:
+        other.run("window.resumeFeatures()")
+        other.page.unroute(module)
     other.page.locator("[role=switch][aria-label='她们主动发消息'][aria-checked=false]:not([aria-busy])").wait_for()
+    other.page.reload()
+    other.started()
+    other.page.locator("[role=switch][aria-label='她们主动发消息'][aria-checked=false]").wait_for()
     other.connect()
     other.page.wait_for_timeout(3000)
     assert site.count("letter") == 3 and other.run(arrived) == 0

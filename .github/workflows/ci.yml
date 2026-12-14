@@ -197,8 +197,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: App/requirements.txt
-      - run: pip install -r requirements.txt
+          cache-dependency-path: App/requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+      - name: Install local inference only for an attached runtime
+        if: hashFiles('App/runtime/manifest.json') != ''
+        run: pip install -r requirements.txt
       - name: Prepare corpus-free data contract fixture
         run: python scripts/prepare_ci_runtime.py --views
       - name: Prepare the frozen 1.4.0 reader for synthetic rollback tests
@@ -481,8 +484,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: App/requirements.txt
-      - run: pip install -r requirements.txt
+          cache-dependency-path: App/requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+      - name: Install local inference only for an attached runtime
+        if: hashFiles('App/runtime/manifest.json') != ''
+        run: pip install -r requirements.txt
       - name: Prepare generated contract fixtures
         run: python scripts/prepare_ci_runtime.py
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -549,6 +555,20 @@ jobs:
             App/requirements-public.txt
             App/requirements-test.txt
       - run: pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
+      - name: Require the isolated cloud restore drill alongside migration checks
+        shell: bash
+        run: |
+          # Use a disposable pair of clusters separate from the migration service.
+          # Keep initdb, pg_ctl, pg_dump and pg_restore on the same major version.
+          for bin in /usr/lib/postgresql/[0-9]*/bin; do
+            if [[ -x "$bin/initdb" && -x "$bin/pg_ctl" && -x "$bin/pg_dump" && -x "$bin/pg_restore" ]]; then
+              echo "SNOW_DRILL_PG_BIN=$bin" >> "$GITHUB_ENV"
+              "$bin/pg_restore" --version
+              exit 0
+            fi
+          done
+          echo "::error::PostgreSQL server and restore tools are required on the runner"
+          exit 1
       - run: python scripts/ci_suites.py postgres --junit postgres.xml
 
   release-validation:

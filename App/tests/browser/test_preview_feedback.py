@@ -582,7 +582,8 @@ def test_gathering_auto_pages_on_short_screen_over_a_private_text_chat(visitor, 
     p.emulate_media(reduced_motion="reduce")
     me.run("""host.state.featurePreferences.viewPreferences={textSize:"larger"}; host.syncReadingSize();
         await (await host.logic()).reading.setPreferences({textSpeed:"instant",autoDelay:"short"});""")
-    words = "你看，今天那架纸飞机飞得真高。" * 4 + "到了，正好我们一起去接她。"
+    # Force a page break even with narrower fallback glyphs on headless Linux.
+    words = "你看，今天那架纸飞机飞得真高。" * 7 + "到了，正好我们一起去接她。"
     monkeypatch.setattr(site, "group_line", lambda who: words if site.count("group") == 1 else "一起去吧。")
     p.locator(".home-tiles").get_by_text("发起小聚").tap()
     panel = p.locator("dialog[open]")
@@ -594,7 +595,9 @@ def test_gathering_auto_pages_on_short_screen_over_a_private_text_chat(visitor, 
     pages = me.until("""const name=document.querySelector('#stage-speaker').innerText;
         const page=document.querySelector('#stage-speech .snow-page');
         window.autoPages ||= [];
-        if (page && name==='芬妮' && page.innerText && window.autoPages.at(-1)!==page.innerText) {
+        const number=Number.parseInt(document.querySelector('.snow-page-count')?.innerText,10)||1;
+        if (page && name==='芬妮' && page.innerText && number>window.autoPages.length) {
+          if (number!==window.autoPages.length+1) throw Error("skipped page");
           if (page.scrollHeight>page.clientHeight+1) throw Error("clipped page");
           window.autoPages.push(page.innerText);
         }

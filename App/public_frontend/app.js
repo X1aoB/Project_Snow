@@ -212,6 +212,12 @@ async function createMemoryLogic() {
   snowFeatureLogic = logic;
   return logic;
 }
+// An early visit to settings can precede the deferred first-screen install.
+// Both paths must share the same client, listeners and reminder timer.
+let featuresReady;
+function ensureFeatures() {
+  return featuresReady ||= installFeatures();
+}
 async function installFeatures() {
   const logic = await ensureMemoryLogic();
   const { installFeatureRuntime } = await import("/modules/snow-feature-runtime.js");
@@ -229,6 +235,7 @@ async function installFeatures() {
         provider: state.provider, model: state.model, ...subscriptionReasoningPayload(), credential: state.credential,
         character_id: characterId, segment_id: thread.conversationSegmentId, state_package: state.worldPackage,
         session_context_package: dialoguePackage(thread) }; }, commit: saveProactiveMessage });
+  return logic;
 }
 async function saveFeatureState(key, record) {
   const epoch = state.historyEpoch, db = await openDB();
@@ -7482,7 +7489,7 @@ const host = {
   characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, presenceText, worldPresence, sceneVisualKey,
   currentThread, currentCharacter, latestInPersonMessage, renderBlocksText, wireBlocks, normalizeBlocks, normalizeMessage, favoriteRef,
   busy: globalRequestBusy, editingComposer, banner: showBanner, newId: id, configuredProviders: () => (state.config?.providers || []).filter((provider) => providerMode(provider.provider_id) === "api"),
-  logic: ensureMemoryLogic, snapshot: featureSnapshot, groups: () => groupsRuntime, storeAll, storeGet, storePut, saveFeatureState, dbGetThread, dbPutThread,
+  logic: ensureMemoryLogic, features: ensureFeatures, snapshot: featureSnapshot, groups: () => groupsRuntime, storeAll, storeGet, storePut, saveFeatureState, dbGetThread, dbPutThread,
   saveUiPreferences, saveConversationPreferences, syncReadingSize, syncInterfaceTone, applyMotionPreference, tonePreference, TONE_KEY, currentPeriod, periodNames: PERIOD_NAMES,
   currentMotionLevel, stageMotionTier, setMouth, finishReceivedPresentation, renderStage, renderTimeline, renderCharacters, movementCatalog, movementInvitationFor, submitUserBlocks, signedPendingRendezvous,
   stickers: { load: loadStickers, catalogue: localStickerSectionValues, matches: stickerMatchesLoadedFilter }, updateComposerAvailability, updateInputCount,
@@ -7551,7 +7558,7 @@ async function boot() {
     if ((config.offline_preview || config.local_connected) && location.hash.startsWith("#home/preview/")) {
       void openLazily("/ui/preview.js", module => module.openPreview(host, null, { gallery: true }));
     }
-    void installFeatures().then(() => import("/ui/news.js")).then(module => module.startNews(host)).catch(() => {});
+    void ensureFeatures().then(() => import("/ui/news.js")).then(module => module.startNews(host)).catch(() => {});
   });
   void checkBuildUpdate();
   window.setInterval(() => { void checkBuildUpdate(); }, 300000);

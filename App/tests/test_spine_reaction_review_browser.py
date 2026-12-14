@@ -73,7 +73,7 @@ def test_three_clocks_freeze_while_preparing_and_decisions_survive_reload():
 
     index, digest, _, route_request = review_fixture()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(channel=os.getenv("PROJECT_SNOW_PLAYWRIGHT_CHANNEL") or None)
         try:
             page = browser.new_page()
             page.route("**/*", route_request)
@@ -121,7 +121,7 @@ def test_reactions_play_in_a_row_at_full_speed_and_the_rest_can_be_approved_toge
 
     _, _, motions, route_request = review_fixture()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(channel=os.getenv("PROJECT_SNOW_PLAYWRIGHT_CHANNEL") or None)
         try:
             page = browser.new_page()
             page.route("**/*", route_request)

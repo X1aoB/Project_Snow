@@ -9,6 +9,12 @@ from scripts.classify_changes import changed_files, classify
 
 
 class ChangeClassifierTests(TestCase):
+    def test_changes_to_shared_dependencies_run_full_validation(self):
+        for path in ("App/requirements.txt", "App/requirements-ci.txt"):
+            tiers = classify([path])
+            self.assertTrue(tiers["api"] and tiers["full"])
+            self.assertFalse(tiers.get("tests_only"))
+
     def test_desktop_and_novel_test_only_changes_are_not_inferred_from_full_push_coverage(self):
         self.assertFalse(classify(["README.md"], force_full=True)["desktop"])
         self.assertTrue(classify(["App/client/main.js"])["desktop"])

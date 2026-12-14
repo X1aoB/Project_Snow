@@ -10,7 +10,7 @@ export const writingOn = host => host.state.featurePreferences?.proactivePrefere
 const tell = (host, channel, enabled) => host.v2("/proactive/preference", { method: "POST", body: JSON.stringify({ channel, enabled }) });
 /** 「她们主动发消息」covers the messages at opening and the one before a rendezvous. The server is told first: it is the one that would ask the model. */
 export async function setWriting(host, on) {
-  const { proactive } = await host.logic();
+  const { proactive } = await host.features();
   await tell(host, "letter", on);
   await tell(host, "single", on);
   if (!on) return void await proactive.disable();
