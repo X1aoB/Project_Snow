@@ -22,7 +22,8 @@ export async function verifiedBytes(root, file, signal, { fetcher = fetch, timeo
   const timer = setTimeout(abort, timeout);
   let reader;
   try {
-    const response = await fetcher(url, { signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'force-cache' });
+    // The private catalog and its hashed files share the site's HttpOnly gate.
+    const response = await fetcher(url, { signal: controller.signal, credentials: 'same-origin', redirect: 'error', cache: 'force-cache' });
     if (!response.ok || !response.body || Number(response.headers.get('content-length')) > file.bytes) throw Error('stage_asset_unavailable');
     reader = response.body.getReader();
     const output = new Uint8Array(file.bytes); let offset = 0;

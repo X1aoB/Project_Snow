@@ -22,7 +22,7 @@ export function createApprovedSource(root = new URL('/spine-stage/', location.or
     return work.run('json_parse',()=>JSON.parse(new TextDecoder().decode(source)));
   }
   async function loadIndex() {
-    const response=await fetch(assetURL(root,'index.json'),{signal:lifetime.signal,credentials:'omit',redirect:'error'});
+    const response=await fetch(assetURL(root,'index.json'),{signal:lifetime.signal,credentials:'same-origin',redirect:'error'});
     if(!response.ok)throw Error('stage_index_missing');
     const value=await response.json();
     if(value.schema!=='snow.spine.product/1'||value.approvals!==seal||Object.keys(value.characters).length!==22)throw Error('stage_approval_set');

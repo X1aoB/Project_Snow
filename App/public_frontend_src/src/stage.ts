@@ -37,7 +37,7 @@ async function verifiedBytes(url: string, expectedHash: string, maximum: number)
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const response = await fetch(url, { signal: controller.signal, credentials: "omit", redirect: "error", cache: "force-cache" });
+    const response = await fetch(url, { signal: controller.signal, credentials: "same-origin", redirect: "error", cache: "force-cache" });
     if (!response.ok || Number(response.headers.get("content-length")) > maximum || !response.body) throw new Error("stage_asset_unavailable");
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];

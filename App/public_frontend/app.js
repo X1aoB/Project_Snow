@@ -3593,7 +3593,7 @@ async function verifiedExpressionBytes(url, expectedHashes, maximum, signal) {
   const timer = setTimeout(() => { timedOut = true; abort(); }, EXPRESSION_FETCH_TIMEOUT_MS);
   try {
     const response = await fetch(target.href, {
-      signal: controller.signal, credentials: "omit", redirect: "error", cache: "force-cache",
+      signal: controller.signal, credentials: "same-origin", redirect: "error", cache: "force-cache",
     });
     if (!response.ok || Number(response.headers.get("content-length")) > maximum || !response.body) throw new Error("expression_asset_unavailable");
     const reader = response.body.getReader();
