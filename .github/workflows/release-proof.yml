@@ -13,12 +13,42 @@ permissions:
   attestations: write
 
 jobs:
-  attest:
+  plan:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.sha == github.event.workflow_run.head_sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      publish: ${{ steps.jobs.outputs.publish }}
+    steps:
+      - id: jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" > jobs.json
+          python - <<'PY'
+          import json, os
+          with open("jobs.json") as stream:
+              results = json.load(stream)
+          if len(results["jobs"]) != results["total_count"]:
+              raise SystemExit("Incomplete job list")
+          jobs = {j["name"]: j for j in results["jobs"]}
+          docs = any(s["name"] == "Documentation only, no candidate" and s["conclusion"] == "success"
+                     for s in jobs["gate"]["steps"])
+          if jobs["gate"]["conclusion"] != "success" or jobs["release-validation"]["conclusion"] != ("skipped" if docs else "success"):
+              raise SystemExit("No matching publication decision")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              print("publish=" + ("false" if docs else "true"), file=stream)
+          PY
+  attest:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

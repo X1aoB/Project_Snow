@@ -9,6 +9,16 @@ from scripts.classify_changes import changed_files, classify
 
 
 class ChangeClassifierTests(TestCase):
+    def test_desktop_and_novel_test_only_changes_are_not_inferred_from_full_push_coverage(self):
+        self.assertFalse(classify(["README.md"], force_full=True)["desktop"])
+        self.assertTrue(classify(["App/client/main.js"])["desktop"])
+        for path in ("App/tests/postgres/test_voice_balance.py", "App/tests/test_public_api.py"):
+            tiers = classify([path])
+            self.assertTrue(tiers["api"])
+            self.assertFalse(tiers["full"])
+            self.assertFalse(tiers["ui"])
+            self.assertFalse(tiers["app_image"])
+
     def test_embedding_context_and_workflow_changes_validate_the_actual_image(self):
         for path in ('App/.dockerignore', 'App/scripts/prepare_embedding_context.py',
                      'App/tests/test_prepare_embedding_context.py',
@@ -22,6 +32,7 @@ class ChangeClassifierTests(TestCase):
         for path in (
             "App/config/public_frontend_release.json",
             "App/scripts/prepare_public_frontend.py",
+            "App/scripts/build_output.py",
             "App/scripts/fingerprint_public_frontend.py",
             "App/compat/public-0.9.6-r1.patch",
             "App/compat/public-0.9.6-r1.manifest.json",
@@ -36,8 +47,7 @@ class ChangeClassifierTests(TestCase):
         self.assertTrue(classify(["App/public_frontend_src/src/runtime.ts"])["app_image"])
 
     def test_browser_reliability_only_change_runs_browser_tier(self):
-        for path in ("App/tests/test_public_frontend_reliability.py", "App/tests/test_stage_presentation_timing.py",
-                     "App/tests/test_snow_adv_announcement_contrast.py", "App/tests/test_snow_adv_input_network.py"):
+        for path in ("App/tests/browser/test_conversation.py", "App/tests/browser/site.py", "App/tests/test_snow_feature_logic.py"):
             with self.subTest(path=path):
                 self.assertTrue(classify([path])["ui"])
 
@@ -79,14 +89,14 @@ class ChangeClassifierTests(TestCase):
             git("add", ".")
             git("commit", "-m", "initial")
             base = git("rev-parse", "HEAD")
-            new = root / "App/public_frontend/renamed file.js"
+            new = root / "App/public_frontend/改名 file.js"
             new.parent.mkdir(parents=True)
             old.rename(new)
             git("add", "-A")
             git("commit", "-m", "rename")
             paths = changed_files(base, "HEAD", root)
             self.assertIn("App/infra/embedding_service.py", paths)
-            self.assertIn("App/public_frontend/renamed file.js", paths)
+            self.assertIn("App/public_frontend/改名 file.js", paths)
             tiers = classify(paths)
             self.assertTrue(tiers["embedding"])
             self.assertTrue(tiers["ui"])
@@ -174,7 +184,7 @@ class ChangeClassifierTests(TestCase):
         self.assertTrue(result["app_image"])
 
     def test_main_full_gate_does_not_force_embedding_rebuild(self) -> None:
-        result = classify(["App/public_frontend/app.css"], force_full=True)
+        result = classify(["App/public_frontend/sky.css"], force_full=True)
         self.assertTrue(result["full"])
         self.assertTrue(result["api"])
         self.assertTrue(result["data"])

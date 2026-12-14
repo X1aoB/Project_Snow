@@ -14,11 +14,17 @@ from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
 
+if __package__:
+    from .ci_test_layout import APP, suite_for
+else:
+    from ci_test_layout import APP, suite_for
+
 CATEGORIES = ("ui", "api", "data", "embedding", "deploy", "egress")
 
 FRONTEND_RELEASE_PATTERNS = (
     "App/config/public_frontend_release.json",
     "App/scripts/prepare_public_frontend.py",
+    "App/scripts/build_output.py",
     "App/scripts/fingerprint_public_frontend.py",
     "App/compat/**",
     "App/tests/test_public_frontend_bundle*.py",
@@ -41,10 +47,10 @@ UI_PATTERNS = (
     "App/package*.json",
     "App/tsconfig*.json",
     "App/tests/test_ui_*.py",
-    "App/tests/test_snow_adv*.py",
+    "App/tests/browser/**",
     "App/tests/test_public_frontend*.py",
-    "App/tests/test_stage_presentation_timing.py",
-    "App/tests/test_public_subscription_frontend_e2e.py",
+    "App/scripts/build_asset_manifest.py",
+    "App/scripts/measure_first_screen.py",
     "App/tests/subscription_connector.test.mjs",
 )
 
@@ -63,6 +69,12 @@ API_PATTERNS = (
 
 DATA_PATTERNS = (
     "Data/**",
+    "App/backend/snow_app/*media*.py",
+    "App/scripts/*media*.py",
+    "App/scripts/*avatar*.py",
+    "App/scripts/*webp*.py",
+    "App/config/*media*",
+    "App/tests/test_verified_media_*.py",
     "App/pipelines/**",
     "App/config/public_knowledge/data_release.json",
     "App/config/public_knowledge/character_relationships.v1.json",
@@ -97,6 +109,11 @@ DEPLOY_PATTERNS = (
     "App/config/public_release_artifacts.json",
     "App/compose*.yml",
     "App/infra/Caddyfile",
+    "App/infra/owner-access.caddy",
+    "App/infra/owner-waiting.html",
+    "App/scripts/open_owner_console.py",
+    "App/tests/test_caddy_routing_integration.py",
+    "App/tests/test_owner_deployment.py",
     "App/infra/OriginEdge.Caddyfile",
     "App/infra/egress-squid.conf",
     "App/infra/neo4j-entrypoint.sh",
@@ -151,11 +168,12 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch(path, pattern) for pattern in patterns)
 
 
-def classify(paths: Iterable[str], *, force_full: bool = False) -> dict[str, bool]:
+def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP) -> dict[str, bool]:
     # Strip only an actual relative prefix, not the leading dot in .github.
     normalized = sorted({str(path).replace("\\", "/").removeprefix("./") for path in paths if path})
     result = {category: False for category in CATEGORIES}
-    result.update({"docs_only": False, "app_image": False, "full": force_full})
+    result.update({"docs_only": False, "app_image": False, "full": force_full,
+                   "desktop": any(path.startswith("App/client/") for path in normalized)})
     if not normalized:
         if force_full:
             result.update({category: True for category in CATEGORIES})
@@ -163,6 +181,8 @@ def classify(paths: Iterable[str], *, force_full: bool = False) -> dict[str, boo
         return result
 
     result["docs_only"] = all(_matches(path, DOC_PATTERNS) for path in normalized)
+    test_suites = set()
+    only_tests = True
     for path in normalized:
         result["ui"] |= _matches(path, UI_PATTERNS)
         result["api"] |= _matches(path, API_PATTERNS)
@@ -176,7 +196,30 @@ def classify(paths: Iterable[str], *, force_full: bool = False) -> dict[str, boo
             # no canonical frontend file changed.
             result.update(ui=True, app_image=True, deploy=True)
 
-        known = result["docs_only"] or any(
+        test_path = Path(path)
+        is_test = path.startswith(("App/tests/", "App/scripts/")) and (
+            test_path.match("test_*.py") or test_path.match("*_test.py")
+        )
+        if not is_test and not _matches(path, DOC_PATTERNS):
+            only_tests = False
+        if is_test:
+            try:
+                suite = suite_for(app / Path(*test_path.parts[1:]), app)
+            except FileNotFoundError:
+                # The preimage of a deleted legacy test may not be available.
+                result["full"] = True
+            else:
+                test_suites.add(suite)
+                tier = {"postgres": "api", "portable": "api", "browser": "ui", "data": "data",
+                        "egress": "egress"}.get(suite)
+                if tier:
+                    result[tier] = True
+        if path.startswith(".github/workflows/") or path in {
+            "App/scripts/ci_suites.py", "App/scripts/ci_reuse.py", "App/scripts/classify_changes.py",
+            "App/scripts/ci_test_layout.py", "App/scripts/run_local_checks.py", "App/tests/conftest.py", "App/pyproject.toml",
+        }:
+            result["full"] = True
+        known = is_test or _matches(path, DOC_PATTERNS) or any(
             _matches(path, patterns)
             for patterns in (
                 UI_PATTERNS,
@@ -195,10 +238,37 @@ def classify(paths: Iterable[str], *, force_full: bool = False) -> dict[str, boo
             result["app_image"] = True
             result["full"] = True
 
+    # For test-only PRs the actual pytest directory is more precise than
+    # the subsystem. Keep image, deploy, unknown and deleted paths conservative.
+    if (only_tests and test_suites and not force_full and not result["full"]
+            and not any(result[k] for k in ("deploy", "embedding", "app_image"))):
+        result["tests_only"] = True
+        for suite in test_suites:
+            result["test_" + suite] = True
     if force_full:
         result.update({category: True for category in CATEGORIES if category != "embedding"})
         result["app_image"] = True
     return result
+
+
+def suites_for(tiers: dict, full: bool = False) -> list[str]:
+    if tiers.get("tests_only") and not (full or tiers["full"]):
+        return [name for name in ("contracts", "portable", "postgres", "data", "browser", "egress")
+                if tiers.get("test_" + name)]
+    selected = []
+    if not tiers["docs_only"] or tiers["full"] or full:
+        selected.append("contracts")
+    if tiers["api"] or tiers["deploy"] or tiers["data"] or tiers["embedding"] or tiers["full"]:
+        selected.extend(["portable", "postgres"])
+    if tiers["data"] or tiers["full"]:
+        selected.append("data")
+    if tiers["ui"] or tiers["full"]:
+        selected.extend(["browser", "first-screen", "frontend"])
+    if tiers["egress"] or tiers["full"]:
+        selected.append("egress")
+    if tiers["desktop"] or full:
+        selected.append("desktop")
+    return selected
 
 
 def changed_files(base: str, head: str, repository: Path) -> list[str]:
@@ -210,6 +280,7 @@ def changed_files(base: str, head: str, repository: Path) -> list[str]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     return [path for path in completed.stdout.split("\0") if path]
 
@@ -236,10 +307,17 @@ def main() -> int:
             parser.error("--base is required when --files is not provided")
         paths = changed_files(args.base, args.head, args.repository)
 
-    force_full = args.event in {"push", "schedule", "workflow_dispatch"}
-    values = classify(paths, force_full=force_full)
+    # Never truncate mixed changes to GitHub's path filter limit. Only an
+    # exact Git diff containing documentation alone skips release publication.
+    docs_push = args.event == "push" and paths and all(_matches(p, DOC_PATTERNS) for p in paths)
+    force_full = args.event in {"push", "schedule", "workflow_dispatch"} and not docs_push
+    values = classify(paths, force_full=force_full, app=args.repository.resolve() / "App")
+    if docs_push:
+        values = dict.fromkeys(values, False) | {"docs_only": True}
     if args.event in {"schedule", "workflow_dispatch"}:
-        values["embedding"] = True
+        values.update(embedding=True, desktop=True)
+    for suite in suites_for(values):
+        values[f"run_{suite.replace('-', '_')}"] = True
     if args.github_output:
         _write_github_output(values, args.github_output)
     print(json.dumps({"files": paths, **values}, ensure_ascii=False, sort_keys=True))

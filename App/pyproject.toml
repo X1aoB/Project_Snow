@@ -14,5 +14,6 @@ select = ["E", "F", "I", "UP"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+  "nightly: frozen legacy visual snapshots",
   "runtime_data: requires the private/generated full runtime data release",
 ]
