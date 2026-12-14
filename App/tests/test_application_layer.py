@@ -17,7 +17,7 @@ import backend.snow_app.repository as snow_repository
 from backend.snow_app.chat_store import ConversationStore
 from backend.snow_app.config import Settings
 from backend.snow_app.contracts import MVPChatRequest
-from backend.snow_app.main import app, get_repository, repository
+from tests.isolated_main import root as private_root, snow_main
 from backend.snow_app.mvp_policy import MVP_CHARACTERS, question_bank
 from backend.snow_app.mvp_service import (
     MVPProviderError,
@@ -47,6 +47,16 @@ from pipelines.extract_relation_candidates import (
     validate_relation_candidate,
 )
 from pipelines.review_relation_candidates import validate_review_response
+
+app, get_repository, repository = snow_main.app, snow_main.get_repository, snow_main.repository
+
+
+def test_local_app_import_uses_only_disposable_databases():
+    assert snow_main.settings.runtime_root == private_root.resolve()
+    assert snow_main.settings.data_root == (private_root / "Data").resolve()
+    service = snow_main.mvp_service
+    for store in (service.conversation_store, service.user_fact_store, snow_main.agent_store):
+        assert store.database_path.parent == (private_root / "chat").resolve()
 
 
 class ApplicationLayerTests(unittest.TestCase):
