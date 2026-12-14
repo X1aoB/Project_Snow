@@ -43,7 +43,7 @@ def preview(me, *, demo=False):
         if config.get("proactive_messages"):
             config["proactive_messages"]["default_enabled"] = False
         route.fulfill(response=reply, json=config)
-    me.until("return window.__projectSnowTest.firstScreenSettled() && !host.busy()")
+    me.scene_settled()
     me.page.route("**/public/v1/config*", configure)
     me.page.reload()
     me.until("return host?.state.config?.local_connected && host.state.characters.length && !host.busy()")

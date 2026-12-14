@@ -349,9 +349,10 @@ def test_public_preview_cannot_borrow_another_origin_or_load_an_unverified_outfi
 
 
 def test_animated_menu_fits_the_viewport_even_above_a_low_anchor(visitor):
-    me = visitor(phone=True)
-    me.page.set_viewport_size({"width": 320, "height": 390})
-    me.page.emulate_media(reduced_motion="no-preference")
+    # A resize deliberately dismisses menus. Start at the test size so a
+    # pending resize event cannot close this one while it animates.
+    me = visitor(phone=True, viewport={"width": 320, "height": 390}, reduced_motion="no-preference")
+    me.scene_settled()
     me.run("""host.applyMotionPreference();
         const {h,menu}=await import('/ui/dom.js');
         const anchor=h("button",{style:{position:"fixed",bottom:"2px",right:"0px"}},"菜单");

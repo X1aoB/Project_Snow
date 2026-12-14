@@ -188,10 +188,11 @@ class Site:
 class Visitor:
     """One browser profile. `errors` collects what a visitor should never cause: script errors, forbidden loads and unexpected answers."""
 
-    def __init__(self, site, browser, *, phone=False, letters=False, **options):
+    def __init__(self, site, browser, *, phone=False, letters=False, viewport=None, reduced_motion="reduce", **options):
         self.site, self.errors = site, []
-        self.context = browser.new_context(viewport={"width": 390, "height": 844} if phone else {"width": 1280, "height": 800}, is_mobile=phone, has_touch=phone, locale="zh-CN",
-                                           reduced_motion="reduce", **options)
+        viewport = viewport or ({"width": 390, "height": 844} if phone else {"width": 1280, "height": 800})
+        self.context = browser.new_context(viewport=viewport, is_mobile=phone, has_touch=phone, locale="zh-CN",
+                                           reduced_motion=reduced_motion, **options)
         self.context.set_default_timeout(12000)
         self.context.route("**/*", lambda route: route.continue_() if urlsplit(route.request.url).hostname == "127.0.0.1" else route.abort())
         self.context.add_init_script("localStorage.setItem('project-snow-public:welcome:2', 'seen');")
@@ -224,6 +225,15 @@ class Visitor:
 
     def started(self, page=None):
         self.until("return host?.state.characters.length > 0", page=page)
+
+    def scene_settled(self, page=None):
+        """Wait for the initial scene read to commit when testing an unrelated reload.
+
+        Early navigation and recovery tests keep using started() to exercise the race.
+        """
+        self.until("""return host?.state.writerOwned && window.__projectSnowTest.firstScreenSettled()
+            && !host.state.selectionController && !host.busy() && !host.state.sceneActionByCharacter.size
+            && ![...host.state.dialogueByCharacter.values()].some(d => d?.sceneActionSnapshot)""", page=page)
 
     def connect(self, page=None):
         page = page or self.page

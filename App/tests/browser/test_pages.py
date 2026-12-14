@@ -69,6 +69,7 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
     assert site.count("letter") == 3 and me.run(arrived) == 3
 
     other = visitor(letters=True)
+    other.scene_settled()
     # Reproduce a user turning letters off before deferred features finish loading.
     module = "**/modules/snow-feature-runtime.js"
     other.page.route(module, lambda route: route.fulfill(content_type="text/javascript", body="""
@@ -89,6 +90,7 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
         other.run("window.resumeFeatures()")
         other.page.unroute(module)
     other.page.locator("[role=switch][aria-label='她们主动发消息'][aria-checked=false]:not([aria-busy])").wait_for()
+    other.scene_settled()
     other.page.reload()
     other.started()
     other.page.locator("[role=switch][aria-label='她们主动发消息'][aria-checked=false]").wait_for()

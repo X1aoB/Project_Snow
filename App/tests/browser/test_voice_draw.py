@@ -234,9 +234,7 @@ def test_uncertain_synthesis_cannot_be_repeated_automatically_after_a_reload(vis
     # A reload during the unrelated scene read correctly enters 409 recovery.
     # Start the synthesis only once that first visit has committed. Keep all
     # response errors visible and reload immediately after the uncertain call.
-    me.until("""return window.__projectSnowTest.firstScreenSettled() && !host.busy()
-        && !host.state.sceneActionByCharacter.size
-        && ![...host.state.dialogueByCharacter.values()].some(d => d?.sceneActionSnapshot)""")
+    me.scene_settled()
     me.run(setup, fixture)
     assert me.run("return Promise.all([tryVoice(true),tryVoice(true)])") == ["voice_receipt_unknown"] * 2
     assert me.run("return window.attempts") == 1

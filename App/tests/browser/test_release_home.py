@@ -13,9 +13,7 @@ def public_activities(me):
         payload["group_chat"]["local_preview"] = True
         route.fulfill(response=response, json=payload)
     me.page.route("**/public/v1/config", config)
-    me.until("""return window.__projectSnowTest.firstScreenSettled() && !host.busy()
-        && !host.state.sceneActionByCharacter.size
-        && ![...host.state.dialogueByCharacter.values()].some(d => d?.sceneActionSnapshot)""")
+    me.scene_settled()
     me.page.reload()
     me.until("return host?.state.writerOwned && !!host.state.characters.length && host.hasActivities()")
     assert me.run("return !host.configured() && !host.state.config.group_chat.local_preview")
