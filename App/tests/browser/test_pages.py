@@ -54,10 +54,25 @@ def test_a_dialog_gives_the_focus_back(visitor):
 
 def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_off(visitor, site):
     me = visitor(letters=True, expected=("429 /public/v2/letters",))
+    # Refreshing as soon as an unread badge appears must not lose that badge.
+    # Observe the real IndexedDB transactions, without delaying any writes.
+    me.run("""const put = IDBObjectStore.prototype.put, saved = new WeakMap();
+        window.letterCommits = [];
+        IDBObjectStore.prototype.put = function(value, ...args) {
+            const tx = this.transaction;
+            if (this.name === 'app_state' && value.key === 'ui_preferences')
+                saved.set(tx, value.unread);
+            if (this.name === 'messages' && value.source === 'letter') {
+                const id = value.characterId;
+                tx.addEventListener('complete', () => window.letterCommits.push(saved.get(tx)?.[id] || 0));
+            }
+            return put.call(this, value, ...args);
+        };""")
     me.connect()
     arrived = "return host.state.characters.filter(item => host.unread(item.character_id)).length"
     assert me.until(f"const count = await (async () => {{ {arrived} }})(); return count === 3 && count;", seconds=25) == 3
     assert site.count("letter") == 3
+    assert me.run("return window.letterCommits") == [1, 1, 1]
     me.run("host.go('home')")
     # The home lists all three, without showing their messages one after another: the first in 「此刻」, the others as faces.
     me.until("return [...document.querySelectorAll('#home-surface button')].filter(button => button.offsetParent && "

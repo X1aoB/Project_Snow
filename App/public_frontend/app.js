@@ -270,20 +270,39 @@ async function saveProactiveMessage(result, record) {
   const thread = await dbGetThread(result.character_id);
   if (record.letter) await ensureContinuityDecision(thread);
   const segment = record.letter ? thread.conversationSegmentId : record.envelope.segment_id;
-  if (!matches() || thread.historyEpoch !== epoch
-      || thread.conversationSegmentId !== segment) throw new Error("history_busy");
-  if (!thread.messages.some(message => message.requestId === result.request_id && message.role === "assistant")) {
-    thread.messages.push(normalizeMessage({ id: result.message_id, characterId: result.character_id, role: "assistant",
-      requestId: result.request_id, source: record.letter ? "letter" : "proactive_reminder", status: "sent", contentBlocks: result.content_blocks, voiceProof: result.voice_proof,
-      communicationChannel: "text", conversationSegmentId: segment, createdAt: record.letter ? Date.now() : record.createdAt,
-      usage: { ...result.usage, model: record.envelope.model } }));
-    thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
-  }
-  await dbPutThread(thread, { appState: [record, record.usageReceipt] });
-  if (!state.storageAvailable) throw new Error("history_storage_required");
-  if (epoch !== state.historyEpoch) return;
+  const generation = featurePreferenceEpoch, id = thread.characterId;
+  const looking = () => chatVisible() && !groupsRuntime?.visible && state.selected === id;
+  // Commit the badge with the message and receipt. A reload must never observe
+  // a completed delivery without its unread count, or count a replay twice.
+  await queuePreferenceWrite(async () => {
+    const prefs = await storeGet("app_state", "ui_preferences");
+    if (!matches() || generation !== featurePreferenceEpoch || thread.historyEpoch !== epoch
+        || thread.conversationSegmentId !== segment) throw new Error("history_busy");
+    const appState = [record, record.usageReceipt];
+    let count = 0;
+    if (!thread.messages.some(message => message.requestId === result.request_id && message.role === "assistant")) {
+      thread.messages.push(normalizeMessage({ id: result.message_id, characterId: result.character_id, role: "assistant",
+        requestId: result.request_id, source: record.letter ? "letter" : "proactive_reminder", status: "sent", contentBlocks: result.content_blocks, voiceProof: result.voice_proof,
+        communicationChannel: "text", conversationSegmentId: segment, createdAt: record.letter ? Date.now() : record.createdAt,
+        usage: { ...result.usage, model: record.envelope.model } }));
+      thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
+      if (!looking()) {
+        count = Number(prefs?.unread?.[id] || 0) + 1;
+        appState.push({ ...prefs, key: "ui_preferences", unread: { ...prefs?.unread, [id]: count } });
+      }
+    }
+    await dbPutThread(thread, { appState });
+    if (!state.storageAvailable) throw new Error("history_storage_required");
+    if (count && matches() && generation === featurePreferenceEpoch) {
+      const current = state.featurePreferences;
+      state.featurePreferences = { ...current, unread: { ...current?.unread, [id]: count } };
+      if (looking()) saveUnread(id, 0);
+      renderHomeSoon();
+      featureEmit("preferences-changed", {});
+    }
+  });
+  if (!matches() || generation !== featurePreferenceEpoch) return;
   if (state.selected === thread.characterId) renderAll();
-  markUnread(thread.characterId);
   renderCharacters();
   featureEmit("message-arrived", { characterId: thread.characterId });
 }
@@ -878,9 +897,13 @@ PHONE.addEventListener("change", showRoute);
 // 她主动发来、还没点开的消息数。存在本机偏好里，跟着记录一起走。
 function unreadCount(characterId) { return Number(state.featurePreferences?.unread?.[characterId] || 0); }
 function saveUnread(characterId, count) {
-  const unread = { ...state.featurePreferences?.unread };
-  if (count > 0) unread[characterId] = count; else delete unread[characterId];
-  void saveUiPreferences({ unread }).catch(() => {});
+  // A concurrent arrival for a different character may be ahead of this
+  // action in the write queue. Apply only this character's change.
+  void saveUiPreferences(prefs => {
+    const unread = { ...prefs?.unread };
+    if (count > 0) unread[characterId] = count; else delete unread[characterId];
+    return { unread };
+  }).catch(() => {});
   renderCharacters();
   renderHomeSoon();
 }
@@ -2058,9 +2081,14 @@ async function saveConversationPreferences() {
   });
   featureEmit("preferences-changed", {});
 }
+function queuePreferenceWrite(task) {
+  featurePreferenceWrite = featurePreferenceWrite.catch(() => {}).then(task);
+  return featurePreferenceWrite;
+}
 async function saveUiPreferences(patch = {}, durable = false) {
   const epoch = state.historyEpoch, generation = featurePreferenceEpoch;
-  const previous = state.featurePreferences, changes = structuredClone(patch);
+  const previous = state.featurePreferences;
+  const changes = typeof patch === "function" ? patch : structuredClone(patch);
   const ordinary = {
     key: "ui_preferences",
     pinnedCharacters: [...state.pinnedCharacters],
@@ -2070,19 +2098,19 @@ async function saveUiPreferences(patch = {}, durable = false) {
     rendezvousDismissals: [...state.rendezvousDismissals].slice(-120),
     historyRetentionDays: state.historyRetentionDays,
   };
-  const record = { ...previous, ...changes, ...ordinary };
+  const merge = prefs => ({ ...prefs, ...(typeof changes === "function" ? changes(prefs) : changes), ...ordinary });
+  const record = merge(previous);
   state.featurePreferences = record;
-  const write = featurePreferenceWrite.catch(() => {}).then(async () => {
+  const write = queuePreferenceWrite(async () => {
     const stored = await storeGet("app_state", "ui_preferences");
     if (epoch !== state.historyEpoch || generation !== featurePreferenceEpoch || !state.writerOwned) {
       if (durable) throw new Error("history_busy");
       return;
     }
-    const value = { ...stored, ...changes, ...ordinary };
+    const value = merge(stored);
     await (durable ? saveFeatureState("ui_preferences", value) : storePut("app_state", value));
     if (state.featurePreferences === record && epoch === state.historyEpoch) state.featurePreferences = value;
   });
-  featurePreferenceWrite = write;
   try { await write; featureEmit("preferences-changed", {}); }
   catch (error) {
     if (state.featurePreferences === record && epoch === state.historyEpoch && generation === featurePreferenceEpoch) state.featurePreferences = previous;
