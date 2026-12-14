@@ -5,6 +5,10 @@ IndexedDB and Electron application identifiers remain Project Snow identifiers.
 
 ## Delivery
 
+- Release freeze at 2.0.0. Do not start a new version, reopen public access,
+  or remove the forward-release hold without an explicit instruction from the
+  owner. Recovery to the last accepted version remains available.
+
 - Work in an isolated worktree and make reviewable, tested commits. Coordinate
   file ownership before parallel edits; never reset another task's work.
 - Preserve baseline commit 502ec99412bef843c37e4b31a53df8fa9faeb33c (0.9.6).

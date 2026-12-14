@@ -46,6 +46,51 @@ def edge(state, monkeypatch):
     return state, environment, configuration, root, containers, calls, execute
 
 
+def test_protected_gateway_persists_on_a_verified_rollback(edge, monkeypatch):
+    import owner_access
+    from hashlib import sha256
+    state, environment, configuration, root, containers, calls, execute = edge
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(b"png").hexdigest())
+    generated = owner_access.render(Path(__file__).parents[1] / "infra", b"png", "a" * 64)
+    write(configuration / "infra" / "Caddyfile", generated["Caddyfile"].decode())
+    with pytest.raises(maintenance.MaintenanceError, match="mandatory"):
+        routing.prepare(state, environment, configuration, "green", ["caddy"], execute)
+    monkeypatch.setattr(routing, "require_regular", lambda *args, **kwargs: None)
+    directory = root / "owner"
+    for path, payload in generated.items():
+        write(directory / path, payload.decode())
+    for folder in (directory, directory / "page"):
+        folder.chmod(0o700)
+    # Simulate root ownership of the disposable fixture only.
+    original = Path.lstat
+    def metadata(path):
+        if path in (directory, directory / "page"):
+            return SimpleNamespace(st_mode=0o40700, st_uid=0, st_gid=0)
+        return original(path)
+    monkeypatch.setattr(Path, "lstat", metadata)
+    result = routing.prepare(state, environment, configuration, "green", ["caddy"], execute)
+    assert result["owner_only"] and str(directory / "overlay.json") in calls[0]
+    with pytest.raises(maintenance.MaintenanceError, match="sealed private"):
+        routing.record(state, environment, configuration, "green", ["caddy"], execute)
+    containers["caddy"]["Mounts"].append({"Source": str(directory / "Caddyfile"),
+                                           "Destination": "/etc/caddy/Caddyfile", "RW": False})
+    routing.record(state, environment, configuration, "green", ["caddy"], execute)
+    previous = routing.IMPORT + "\n"
+    write(configuration / "infra" / "Caddyfile", previous)
+    with pytest.raises(maintenance.MaintenanceError, match="Unrecognized"):
+        routing.prepare(state, environment, configuration, "blue", ["caddy"], execute)
+    monkeypatch.setattr(routing, "PREVIOUS_GATEWAY", sha256(previous.encode()).hexdigest())
+    result = routing.prepare(state, environment, configuration, "blue", ["caddy"], execute)
+    assert result["owner_only"] and result["retained"] == ["caddy"]
+    write(directory / "access.caddy", "changed")
+    with pytest.raises(maintenance.MaintenanceError, match="seal"):
+        routing.prepare(state, environment, configuration, "green", ["caddy"], execute)
+    assert (root / "upstream.caddy").read_bytes() == routing.route_payload("blue")
+    write(configuration / "infra" / "Caddyfile", "legacy")
+    with pytest.raises(maintenance.MaintenanceError, match="legacy gateway"):
+        routing.select_legacy(state, configuration, "blue")
+
+
 def test_first_routing_mount_requires_recreation_then_unchanged_services_are_retained(edge):
     state, environment, configuration, root, containers, calls, execute = edge
     services = ["caddy", "cloudflared", "egress-proxy"]

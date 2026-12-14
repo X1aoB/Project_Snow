@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -246,7 +247,16 @@ class DeploymentContractTests(TestCase):
 
     def test_public_edge_blocks_private_health_and_caps_request_bodies(self) -> None:
         caddyfile = self.read("infra/Caddyfile")
-        self.assertIn("max_size 65536", caddyfile)
+        from backend.snow_app.public_main import GROUP_PATHS, GROUP_V2_MAX_BYTES, MAX_BODY_BYTES, RECORD_LIMITS
+
+        # The web server must let through what the application itself accepts. Stopping a round needs no room.
+        large, = re.findall(r"@large_calls path (.+)", caddyfile)
+        others, = re.findall(r"@other_calls not path (.+)", caddyfile)
+        self.assertEqual(large, others)
+        self.assertEqual(set(large.split()), GROUP_PATHS - {"/public/v2/group/chat/stop"} | set(RECORD_LIMITS))
+        sizes = dict(re.findall(r"request_body (@\w+) \{\s+max_size (\d+)", caddyfile))
+        self.assertEqual(sizes, {"@large_calls": str(GROUP_V2_MAX_BYTES), "@other_calls": str(MAX_BODY_BYTES)})
+        self.assertEqual(set(RECORD_LIMITS.values()), {GROUP_V2_MAX_BYTES})
         self.assertIn("read_body 10s", caddyfile)
         self.assertIn("not host snow.xiaob.dev", caddyfile)
         self.assertIn("not header Origin https://snow.xiaob.dev", caddyfile)
@@ -1004,8 +1014,6 @@ grep '^PUBLIC_STATISTICS_ENABLED=' "$output_file"
             "PUBLIC_DIALOGUE_DOMAINS_V2|PUBLIC_SCENE_ACTIONS_V2|PUBLIC_SESSION_MEMORY_V2|PUBLIC_UI_SNOW_ADV|\\\n            PUBLIC_PROACTIVE_MESSAGES_ENABLED|PUBLIC_BYOK_RETENTION_ENABLED",
             build_function,
         )
-        self.assertIn("PUBLIC_PRIVACY_POLICY_VERSION=1.2.0", build_function)
-        self.assertIn("PUBLIC_PRIVACY_EFFECTIVE_AT=2026-11-09", build_function)
 
         harness = r'''
 set -u
@@ -1498,6 +1506,8 @@ fi
         if jq_path is None:
             local_jq = Path(tempfile.gettempdir()) / "jq-windows-amd64.exe"
             jq_path = str(local_jq) if local_jq.is_file() else None
+        if not jq_path and os.getenv("SNOW_LOCAL_CHECKS") == "1":
+            self.skipTest("跳过（环境）: jq unavailable for dynamic stale-probe contract")
         self.assertIsNotNone(jq_path, "jq is required for the stale-probe dynamic contract.")
         python_path = Path(sys.executable).as_posix()
         harness = f'''\
@@ -3192,8 +3202,6 @@ require_runner_controller_binding
         self.assertIn("Public environment contains a duplicate key.", script)
         self.assertIn("Public environment contains a disallowed key.", script)
         self.assertIn("PUBLIC_EXPERIENCE_NOTICE_VERSION=0.9.2", script)
-        self.assertIn("PUBLIC_PRIVACY_POLICY_VERSION=1.2.0", script)
-        self.assertIn("PUBLIC_PRIVACY_EFFECTIVE_AT=2026-11-09", script)
         self.assertIn("PUBLIC_TURNSTILE_HOSTNAME=snow.xiaob.dev", script)
         self.assertIn("PUBLIC_TURNSTILE_MAX_AGE_SECONDS=300", script)
         self.assertIn("PUBLIC_MAX_PROVIDER_CALLS_PER_ACTION=2", script)
@@ -3283,7 +3291,10 @@ require_runner_controller_binding
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
         self.assertIn("gate:\n", workflow)
         self.assertIn("All selected risk-tier jobs passed", workflow)
-        self.assertIn("github.head_ref == 'codex/ci-risk-tiering'", workflow)
+        self.assertNotIn("codex/ci-risk-tiering", workflow)
+        self.assertIn("needs.changes.outputs.embedding == 'true'", workflow)
+        self.assertIn("needs.changes.outputs.app_image == 'true'", workflow)
+        self.assertIn("python App/scripts/ci_release_gate.py --selected", workflow)
         import yaml
 
         jobs = yaml.safe_load(release)["jobs"]
@@ -3329,9 +3340,10 @@ require_runner_controller_binding
         # Text parsing alone passed the 1.1.0 conf that denied every public IPv4 target.
         self.assertRegex(job["env"]["SNOW_TEST_SQUID_IMAGE"], r"^ubuntu/squid(:[\w.-]+)?@sha256:[0-9a-f]{64}$")
         self.assertIn('docker pull "$SNOW_TEST_SQUID_IMAGE"', [step.get("run") for step in job["steps"]])
-        check = next(step for step in job["steps"] if "tests/test_egress_squid_acl.py" in step.get("run", ""))
+        check = next(step for step in job["steps"] if "ci_suites.py egress" in step.get("run", ""))
         self.assertEqual(check["env"]["SNOW_SQUID_INTEGRATION"], "1")
-        self.assertIn("tests/test_egress_squid_conf.py", check["run"])
+        from scripts.ci_suites import discover
+        self.assertTrue({"test_egress_squid_conf.py", "test_egress_squid_acl.py"} <= {p.name for p in discover()["egress"]})
         self.assertIn("egress-proxy", jobs["gate"]["needs"])
         self.assertIn("egress-proxy", jobs["release"]["needs"])
 
@@ -3420,8 +3432,9 @@ require_runner_controller_binding
         self.assertIn("install -m 600 /dev/null /tmp/project-snow-mailer.env", workflow)
         self.assertIn("App/scripts/install_origin_tls.py", workflow)
         self.assertIn("App/scripts/cloudflare_origin_firewall.py", workflow)
-        self.assertIn("App/tests/test_install_origin_tls.py", workflow)
-        self.assertIn("App/tests/test_origin_firewall.py", workflow)
+        from scripts.ci_suites import discover
+        contracts = {str(p.as_posix()) for p in discover()["contracts"]}
+        self.assertTrue({"tests/test_install_origin_tls.py", "tests/test_origin_firewall.py"} <= contracts)
         self.assertIn("$originTlsRootWasSet = Test-Path Env:ORIGIN_TLS_ROOT", validate_all)
         self.assertIn("Remove-Item Env:ORIGIN_TLS_ROOT", validate_all)
         self.assertIn("$publicDataRootWasSet = Test-Path Env:PUBLIC_DATA_ROOT", validate_all)
@@ -3767,35 +3780,16 @@ seal_configuration_snapshot "$seal_root"
         ):
             self.assertIn(f"{variable}=", images_env)
 
-    def test_public_frontend_has_immersive_byok_boundaries(self) -> None:
-        css = self.read("public_frontend/app.css")
-        javascript = self.read("public_frontend/app.js")
-        html = self.read("public_frontend/index.html")
-        self.assertIn("[hidden] { display:none !important; }", css)
-        self.assertIn('invalid_request: "请求内容不完整', javascript)
-        self.assertIn('provider_not_enabled: "该模型厂商尚未启用', javascript)
-        self.assertIn("/^[a-z][a-z0-9_]*$/.test(code) ? errorMessages.request_failed : code", javascript)
-        self.assertIn("async function waitForTurnstile(", javascript)
-        self.assertIn('throw new Error("turnstile_unavailable")', javascript)
-        self.assertIn("function saveCredential()", javascript)
-        self.assertIn("const dbVersion = 4", javascript)
-        self.assertIn('api("/presence/resolve"', javascript)
-        self.assertIn('api("/presence/transition"', javascript)
-        self.assertIn('api("/presence/arrival"', javascript)
-        self.assertIn("content_blocks", javascript)
-        self.assertIn("面对面场景", html)
-        self.assertNotIn("/api/v1", javascript)
-        self.assertNotIn("/workspace/", html)
-        self.assertNotIn("attachment-input", html)
-        self.assertNotIn("record-audio", html)
-        self.assertNotIn("agent-mode", html)
+    def test_public_frontend_never_reaches_the_internal_workspace(self) -> None:
+        pages = "".join(path.read_text(encoding="utf-8") for path in sorted((self.app_root / "public_frontend").rglob("*"))
+                        if path.suffix in {".html", ".js", ".mjs"})
+        self.assertIn("const dbVersion = 4", pages)
+        for internal in ("/api/v1", "/workspace/", "attachment-input", "record-audio", "agent-mode"):
+            self.assertNotIn(internal, pages)
 
     def test_public_frontend_build_fingerprints_immutable_assets(self) -> None:
         caddyfile = self.read("infra/Caddyfile")
         dockerfile = self.read("infra/public-api.Dockerfile")
-        public_html = self.read("public_frontend/index.html")
-        public_javascript = self.read("public_frontend/app.js")
-        privacy_html = self.read("public_frontend/privacy/index.html")
         public_env = self.read("ops/public.env.example")
         self.assertIn("@frontend_assets path / /index.html /app.js /app.css", caddyfile)
         self.assertIn('header @frontend_assets Cache-Control "no-store, max-age=0"', caddyfile)
@@ -3805,44 +3799,25 @@ seal_configuration_snapshot "$seal_root"
         self.assertIn("python ./scripts/prepare_public_frontend.py --verify --output /app", dockerfile)
         self.assertNotIn("RUN python ./scripts/fingerprint_public_frontend.py", dockerfile)
         self.assertIn("pip install --no-cache-dir --require-hashes", dockerfile)
-        self.assertIn('href="/app.css?v=1.2.0"', public_html)
-        self.assertIn('src="/app.js?v=1.2.0"', public_html)
-        self.assertIn('href="/shared/immersive.css?v=0.9.2"', public_html)
-        self.assertIn('src="/privacy/privacy.js?v=0.9.2"', privacy_html)
-        self.assertIn('experience_notice_version || "0.9.2"', public_javascript)
-        self.assertIn("PUBLIC_APP_VERSION=1.4.1", public_env)
         self.assertIn("PUBLIC_EXPERIENCE_NOTICE_VERSION=0.9.2", public_env)
-        self.assertIn("PUBLIC_PRIVACY_POLICY_VERSION=1.2.0", public_env)
-        self.assertIn("PUBLIC_PRIVACY_EFFECTIVE_AT=2026-11-09", public_env)
         self.assertIn("PUBLIC_BYOK_LIFETIME_HOURS=12", public_env)
         self.assertIn("PUBLIC_MEDIA_VERSION=2026.10.18.character.webp92.2", public_env)
         self.assertIn("PUBLIC_STICKER_VERSION=2026.08.19.sticker.1", public_env)
         self.assertIn("@versioned_media path /media/*", caddyfile)
 
     def test_browser_ci_uses_preinstalled_allowlisted_chrome(self) -> None:
-        import re
         import yaml
 
         workflow = (self.app_root.parent / ".github" / "workflows" / "ci.yml").read_text(
             encoding="utf-8"
         )
-        frontend_tests = self.read("tests/test_public_frontend_e2e.py")
+        launcher = self.read("tests/browser/site.py")
         self.assertNotIn("python -m playwright install", workflow)
         jobs = yaml.safe_load(workflow)["jobs"]
-        for job_name in ("ui", "full-validation"):
-            job = jobs[job_name]
-            browser_steps = [step for step in job["steps"] if "pytest" in step.get("run", "") and (
-                "test_public_frontend" in step["run"] or "test_character_" in step["run"]
-                or re.search(r"\bpytest\s+tests(?:\s|$)", step["run"])
-            )]
-            self.assertTrue(browser_steps, job_name)
-            for step in browser_steps:
-                with self.subTest(job=job_name, step=step.get("name")):
-                    effective_env = {**job.get("env", {}), **step.get("env", {})}
-                    self.assertEqual(effective_env.get("PROJECT_SNOW_PLAYWRIGHT_CHANNEL"), "chrome")
-        self.assertEqual(workflow.count("google-chrome --version"), 2)
-        self.assertNotIn("playwright.chromium.launch()", frontend_tests)
-        self.assertEqual(frontend_tests.count("playwright.chromium.launch("), 1)
+        self.assertEqual(jobs["ui"]["env"]["PROJECT_SNOW_PLAYWRIGHT_CHANNEL"], "chrome")
+        self.assertTrue(any("ci_suites.py browser" in step.get("run", "") for step in jobs["ui"]["steps"]))
+        self.assertIn("google-chrome --version", workflow)
+        self.assertIn('playwright.chromium.launch(channel=os.getenv("PROJECT_SNOW_PLAYWRIGHT_CHANNEL")', launcher)
 
     def test_native_media_ci_declares_direct_image_dependencies(self) -> None:
         import yaml

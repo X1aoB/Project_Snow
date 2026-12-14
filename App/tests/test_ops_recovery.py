@@ -58,7 +58,7 @@ def backup_environment(state, monkeypatch):
     return state
 
 
-def test_pinned_backup_contains_full_recovery_sources_and_checks_before_retention(backup_environment):
+def test_pinned_backup_contains_full_recovery_sources_without_pruning(backup_environment):
     state = backup_environment
     calls, consumed, captured = [], [], {}
     def execute(command):
@@ -81,10 +81,70 @@ def test_pinned_backup_contains_full_recovery_sources_and_checks_before_retentio
     assert str(state.secrets.parent) in backup_call
     assert captured["postgres_dump_sha256"] == result["dump_sha256"]
     assert "does not contain image tar" in captured["image_recovery"]
-    assert calls[-2] == ["restic", "check"]
-    assert calls[-1][0:4] == ["restic", "forget", "--tag", "project-snow-production"]
+    assert calls[-1] == ["restic", "check"]
+    assert not any("forget" in command or "--prune" in command for command in calls)
     assert all("--list" in command for command in consumed)
     assert not list((state.root / "backups" / "staging").iterdir())
+
+
+def backed_up(state):
+    calls = []
+
+    def execute(command):
+        calls.append(command)
+        if command[0] == "docker":
+            return "100"
+        if command[1] == "backup":
+            return json.dumps({"message_type": "summary", "snapshot_id": "d" * 64})
+        return ""
+    recovery_backup.backup(state, execute, lambda command, path: path.write_bytes(b"PGDMP-example"), lambda *args: None)
+    assert calls[-2] == ["restic", "check"]
+    assert calls[-1][:4] == ["restic", "forget", "--tag", "project-snow-production"]
+    return next(command for command in calls if command[0:2] == ["restic", "backup"])
+
+
+def test_the_nightly_backup_takes_the_cloud_records_once_they_exist(backup_environment):
+    # 2.0.0: sealed cloud records are user files outside the database; the keys travel in /etc/project-snow.
+    records = backup_environment.root / "cloud-records"
+    assert str(records) not in backed_up(backup_environment)
+    records.mkdir()
+    (records / "synthetic-object").write_bytes(b"sealed synthetic bytes")
+    with pytest.raises(maintenance.MaintenanceError, match="Account keys"):
+        backed_up(backup_environment)
+    write(backup_environment.secrets / "accounts/public_account_keys", "synthetic file")
+    assert str(records) in backed_up(backup_environment)
+    records_link = backup_environment.root / "elsewhere"
+    records_link.mkdir()
+    (records / "synthetic-object").unlink()
+    records.rmdir()
+    try:
+        records.symlink_to(records_link, target_is_directory=True)
+    except OSError:
+        pytest.skip("Fixture link creation unavailable; Linux CI verifies the rejection")
+    with pytest.raises(maintenance.MaintenanceError, match="Cloud records"):
+        backed_up(backup_environment)
+
+
+def test_backup_needs_enabled_cloud_and_includes_both_visual_release_roots(backup_environment):
+    state = backup_environment
+    public = state.root / "runtime" / "public-release.env"
+    with (state.root / "runtime" / "compose.env").open("a", encoding="utf-8") as output:
+        output.write(f"PUBLIC_ENV_FILE={public}\n")
+    write(public, "PUBLIC_ACCOUNTS_V1=true\nPUBLIC_CLOUD_RECORDS_V1=true\n")
+    write(state.secrets / "accounts/public_account_keys", "synthetic file")
+    with pytest.raises(maintenance.MaintenanceError, match="Cloud records"):
+        backed_up(state)
+    (state.root / "cloud-records").mkdir()
+    for label, relative in (("SPINE_STAGE", "spine"), ("SCENE_ART", "scene-art")):
+        package = state.root / "media" / relative / "releases" / ("a" * 40)
+        with public.open("a", encoding="utf-8") as output:
+            output.write(f"PUBLIC_{label}_V1=true\nPUBLIC_{label}_ROOT={package}\n")
+        with pytest.raises(maintenance.MaintenanceError, match="visual package"):
+            backed_up(state)
+        package.mkdir(parents=True)
+    backed = backed_up(state)
+    for name in ("spine", "scene-art"):
+        assert str(state.root / "media" / name / "releases") in backed
 
 
 def test_failed_integrity_check_never_retires_previous_snapshots(backup_environment):
@@ -127,6 +187,14 @@ def candidate_fetch(url, *, optional=False):
     if url == auto_stage.MAIN_URL:
         return json.dumps({"ref": "refs/heads/main", "object": {"sha": "d" * 40}}).encode()
     return json.dumps({"commit_sha": "d" * 40}).encode()
+
+
+def test_freeze_stops_auto_stage_before_network_or_inbox_even_on_retry(auto_environment):
+    path = auto_environment.root / "releases" / "forward-freeze-2.0.0"
+    path.write_bytes(b"held")
+    fail = lambda *a, **kw: pytest.fail("frozen release must not contact a service or write an inbox")
+    assert auto_stage.auto_stage(auto_environment, fetch=fail, execute=fail, publish=fail,
+                                 retry=True) == {"status": "frozen", "version": "2.0.0"}
 
 
 def test_auto_stage_verifies_installed_verifier_before_inbox_and_never_promotes(auto_environment):

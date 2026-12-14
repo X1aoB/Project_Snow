@@ -24,7 +24,15 @@ x-api: &api
     PUBLIC_DATA_ROOT: ${PUBLIC_DATA_ROOT:?Set a verified immutable data release root}
     DATA_ROOT: ${PUBLIC_DATA_ROOT:?Set a verified immutable data release root}
     APP_RUNTIME: ${PUBLIC_DATA_ROOT:?Set a verified immutable data release root}
-    PUBLIC_DATABASE_URL_FILE: /run/project-snow-secrets/public_database_url
+    # From 2.0.0 the API signs in as project_snow_api, which may only read and write rows (migration 0017).
+    # The owner's DSN is mounted only into the one-off migration and role runs of ops/deploy.sh.
+    PUBLIC_DATABASE_URL: ""
+    PUBLIC_DATABASE_URL_FILE: ""
+    PUBLIC_DATABASE_PASSWORD_FILE: /run/project-snow-secrets/api_database_password
+    PUBLIC_DATABASE_USER: project_snow_api
+    PUBLIC_DATABASE_HOST: postgres
+    PUBLIC_DATABASE_PORT: "5432"
+    PUBLIC_DATABASE_NAME: project_snow
     TURNSTILE_SECRET_FILE: /run/project-snow-secrets/turnstile_secret
     PUBLIC_CREDENTIAL_KEY_FILE: /run/project-snow-secrets/public_credential_key
     PUBLIC_STATE_HMAC_KEY_FILE: /run/project-snow-secrets/public_state_hmac_key
@@ -33,6 +41,8 @@ x-api: &api
     PUBLIC_QQ_KEY_FILE: /run/project-snow-secrets/public_qq_key
     NEO4J_PASSWORD_FILE: /run/project-snow-secrets/neo4j_password
     QDRANT_API_KEY_FILE: /run/project-snow-secrets/qdrant_api_key
+    # Used only when the colour switches accounts on; staging then requires the file (ops/deploy.sh).
+    PUBLIC_ACCOUNT_KEYS_FILE: /run/project-snow-secrets/public_account_keys
     HTTPS_PROXY: http://egress-proxy:3128
     NO_PROXY: postgres,qdrant,neo4j,embedding,localhost,127.0.0.1
     PUBLIC_TRUST_PROXY_HEADERS: "true"
@@ -41,8 +51,10 @@ x-api: &api
     PUBLIC_MEDIA_ROOT: ${PUBLIC_MEDIA_ROOT:-/srv/project-snow/media/current}
   volumes:
     - /srv/project-snow/data:/srv/project-snow/data:ro
+    # Includes each colour's verified PUBLIC_SPINE_STAGE_ROOT under media/spine/releases/<sha>/public
+    # and PUBLIC_SCENE_ART_ROOT under media/scene-art/releases/<sha>.
     - /srv/project-snow/media:/srv/project-snow/media:ro
-    - /etc/project-snow/secrets/public_database_url:/run/host-secrets/public_database_url:ro
+    - /etc/project-snow/secrets/api_database_password:/run/host-secrets/api_database_password:ro
     - /etc/project-snow/secrets/turnstile_secret:/run/host-secrets/turnstile_secret:ro
     - /etc/project-snow/secrets/public_credential_key:/run/host-secrets/public_credential_key:ro
     - /etc/project-snow/secrets/public_state_hmac_key:/run/host-secrets/public_state_hmac_key:ro
@@ -51,6 +63,10 @@ x-api: &api
     - /etc/project-snow/secrets/public_qq_key:/run/host-secrets/public_qq_key:ro
     - /etc/project-snow/secrets/neo4j_password:/run/host-secrets/neo4j_password:ro
     - /etc/project-snow/secrets/qdrant_api_key:/run/host-secrets/qdrant_api_key:ro
+    # A folder holding only the account keys, so that an absent file never becomes a directory mount.
+    - /etc/project-snow/secrets/accounts:/run/host-secrets/accounts:ro
+    # Sealed cloud records, written by the API user only (PUBLIC_CLOUD_OBJECT_ROOT).
+    - /srv/project-snow/cloud-records:/srv/project-snow/cloud-records
   cpus: 2
   mem_limit: 1536m
   pids_limit: 256
@@ -126,10 +142,14 @@ services:
       PUBLIC_DATABASE_NAME: project_snow
       PUBLIC_FEEDBACK_SMTP_PASSWORD_FILE: /run/project-snow-secrets/feedback_smtp_password
       PUBLIC_QQ_KEY_FILE: /run/project-snow-secrets/public_qq_key
+      # The mailer has its own environment. Its SMTP login need not be its verified From alias.
+      PUBLIC_ACCOUNT_EMAIL_FROM: admin@xiaob.dev
+      PUBLIC_ACCOUNT_KEYS_FILE: /run/project-snow-secrets/public_account_keys
     volumes:
       - /etc/project-snow/secrets/feedback_mailer_database_password:/run/host-secrets/feedback_mailer_database_password:ro
       - /etc/project-snow/secrets/feedback_smtp_password:/run/host-secrets/feedback_smtp_password:ro
       - /etc/project-snow/secrets/public_qq_key:/run/host-secrets/public_qq_key:ro
+      - /etc/project-snow/secrets/accounts:/run/host-secrets/accounts:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

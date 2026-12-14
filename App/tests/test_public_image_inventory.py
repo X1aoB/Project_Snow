@@ -81,6 +81,17 @@ def test_context_cache_exclusions_do_not_exclude_other_files(app_tree):
     assert not any("__pycache__" in path or path.endswith(".pyo") for path in files)
 
 
+def test_local_voice_implementation_stays_out_of_public_image(app_tree):
+    dockerignore = (Path(__file__).resolve().parents[1] / ".dockerignore").read_text().splitlines()
+    for name in ("voice_pay", "voice_v1"):
+        target = app_tree / "backend/snow_app" / name
+        target.mkdir(parents=True)
+        (target / "fixture.py").write_text("synthetic")
+        assert f"/backend/snow_app/{name}/" in dockerignore
+    files = inventory.build_inventory(app_tree, COMMIT)["files"]
+    assert not any("/voice_pay/" in path or "/voice_v1/" in path for path in files)
+
+
 def test_frontend_from_other_commit_is_rejected(app_tree):
     with pytest.raises(ValueError, match="frontend source commit"):
         inventory.build_inventory(app_tree, "b" * 40)

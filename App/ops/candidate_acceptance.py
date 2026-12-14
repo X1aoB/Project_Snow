@@ -25,6 +25,8 @@ from maintenance import (
     require_inherited_release_lock,
 )
 from release_state import atomic_write, pending_candidate, sync
+from verify_scene_art_release import verify as verify_scene_art_release
+from verify_spine_release import verify as verify_spine_release, verify_wardrobe
 
 RECEIPT_SCHEMA = "project-snow-candidate-acceptance-1"
 APPROVAL_SCHEMA = "project-snow-candidate-approval-1"
@@ -142,8 +144,33 @@ def container_identity(colour: str, image: str, execute: Callable = run) -> dict
     return actual
 
 
+def communicator_settings():
+    directory = Path(__file__).with_name("candidate-flags")
+    values = dict(line.split("=", 1) for line in (directory / "2.0.0.env").read_text(encoding="ascii").splitlines())
+    # Only report allowlisted boolean comparisons and hashes from a running
+    # API. Never expose the environment or read credentials into a receipt.
+    permitted = set(DIALOGUE_FLAGS) | set(INTERFACE_FLAGS) | set(STORY_FLAGS) | {
+        "PUBLIC_GATHERING_V1", "PUBLIC_SPINE_STAGE_V1", "PUBLIC_SCENE_ART_V1", "PUBLIC_OPENAI_PARAMETER_ADAPTER",
+        "PUBLIC_ACCOUNTS_V1", "PUBLIC_CLOUD_RECORDS_V1"}
+    if any(key not in permitted and not re.fullmatch(r"PUBLIC_GROUP_[A-Z_]+_V1|PROJECT_SNOW_STYLE_[A-Z_]+", key)
+           for key in values):
+        raise MaintenanceError("Unexpected communicator release setting")
+    seal = (directory / "2.0.0-spine.sha256").read_text(encoding="ascii").strip()
+    if not HASH.fullmatch(seal):
+        raise MaintenanceError("Missing pinned Spine distribution")
+    return values, seal
+
+
+def scene_art_seal() -> str:
+    """The digest of the reviewed 108-image background distribution."""
+    seal = Path(__file__).with_name("candidate-flags").joinpath("2.0.0-scene-art.sha256").read_text(encoding="ascii").strip()
+    if not HASH.fullmatch(seal):
+        raise MaintenanceError("Missing pinned scene art")
+    return seal
+
+
 def public_environment_identity(
-    paths: Paths, compose_environment: Path, *, story_data_version: str | None = None
+    paths: Paths, compose_environment: Path, *, story_data_version: str | None = None, release_settings=None
 ) -> dict:
     # Compose reads the referenced file again when promoting/recreating an API.
     # Bind its bytes as well as the pointer; never include credential-bearing
@@ -161,6 +188,8 @@ def public_environment_identity(
     payload = read_payload(source)
     identity = {"path": str(source), "sha256": sha256(payload)}
     values = read_environment(source)
+    if release_settings and any(values.get(key) != expected for key, expected in release_settings.items()):
+        raise MaintenanceError("Saved communicator settings differ from this release")
     if story_data_version is not None and (
         values.get("PUBLIC_DATA_VERSION") != story_data_version
         or any(values.get(key) != "true" for key in STORY_FLAGS)
@@ -237,7 +266,42 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
         "r=urllib.request.urlopen('http://127.0.0.1:8000/public/v1/build-info', timeout=10); "
         "build=json.load(r); "
     )
-    story_release = manifest.get("app_version") == "1.4.1"
+    story_release = manifest.get("app_version") in {"1.4.1", "2.0.0"}
+    release_settings = None
+    communicator_receipt = None
+    if manifest.get("app_version") == "2.0.0":
+        expected, seal = communicator_settings()
+        pinned = "/srv/project-snow/media/spine/releases/" + commit + "/public"
+        try:
+            verify_spine_release(Path(pinned).parent, seal)
+            wardrobe_seal = verify_wardrobe(Path(pinned).parent)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise MaintenanceError("Candidate Spine distribution differs from release") from error
+        scenes = {}
+        if expected.get("PUBLIC_SCENE_ART_V1") == "true":
+            # The painted backgrounds: every file against the pinned manifest. The API checks them again on start.
+            scenes = {"PUBLIC_SCENE_ART_ROOT": "/srv/project-snow/media/scene-art/releases/" + commit}
+            try:
+                verify_scene_art_release(Path(scenes["PUBLIC_SCENE_ART_ROOT"]), scene_art_seal())
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                raise MaintenanceError("Candidate scene art differs from release") from error
+        # The fixed companions deploy.sh writes beside accounts and cloud records.
+        accounts = {**({"PUBLIC_ACCOUNT_EMAIL_FROM": "admin@xiaob.dev"} if expected.get("PUBLIC_ACCOUNTS_V1") == "true" else {}),
+                    **({"PUBLIC_CLOUD_OBJECT_ROOT": "/srv/project-snow/cloud-records"}
+                       if expected.get("PUBLIC_CLOUD_RECORDS_V1") == "true" else {})}
+        release_settings = {**expected, "PUBLIC_SPINE_STAGE_ROOT": pinned, **scenes, **accounts}
+        # Read the already-verified immutable asset manifest digest again,
+        # and confirm the selected product route actually serves its index.
+        probe += (
+            "from pathlib import Path; import hashlib; "
+            f"match=all(os.getenv(k)==v for k,v in {release_settings!r}.items()); "
+            f"seal=hashlib.sha256((Path({pinned!r}).parent/'SHA256SUMS').read_bytes()).hexdigest(); "
+            "idx=json.load(urllib.request.urlopen('http://127.0.0.1:8000/spine-stage/index.json',timeout=10)); "
+            "build['communicator']=[match,seal,idx.get('approvals'),len(idx.get('characters',{}))]; "
+        )
+        communicator_receipt = {"flags_sha256": sha256(encoded(expected)), "spine_sha256": seal,
+                                "wardrobe_sha256": wardrobe_seal,
+                                **({"scene_art_sha256": scene_art_seal()} if scenes else {})}
     if story_release:
         # Inspect only these two allowlisted variables in the running container.
         probe += (
@@ -262,6 +326,11 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
         expected = dict.fromkeys(STORY_FLAGS.values(), True)
         if encoded(build.get("story_features")) != encoded(expected):
             raise MaintenanceError("Both running story candidate flags must be enabled")
+    if communicator_receipt and build.get("communicator") != [
+        True, communicator_receipt["spine_sha256"],
+        "44ff60d3297408c9480545a1db0b3bd3ecdc1020ecd218676677445e5631adfe", 22
+    ]:
+        raise MaintenanceError("Running communicator settings or Spine distribution differ from release")
     observed = {
         "files": {name: sha256(payload) for name, payload in payloads.items()},
         "public_environments": {
@@ -269,13 +338,15 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
             "candidate": public_environment_identity(
                 paths,
                 paths.root / "runtime" / "colours" / f"{colour}.compose.env",
-                story_data_version=story_data_version,
+                story_data_version=story_data_version, release_settings=release_settings,
             ),
         },
         "candidate_container": candidate,
         "current_container": container_identity(active["colour"], active["image"], execute),
         "frontend": frontend,
     }
+    if communicator_receipt:
+        observed["communicator_release"] = communicator_receipt
     if story_release:
         observed["story_release"] = {"data_version": build["data_version"], **build["story_features"]}
     return observed
@@ -342,6 +413,8 @@ def prepare(
         observed["story_release"]
     ):
         raise MaintenanceError("Candidate evidence differs from the running story flags or data version")
+    if "communicator_release" in observed and evidence.get("communicator_release") != observed["communicator_release"]:
+        raise MaintenanceError("Candidate evidence differs from the verified communicator and Spine release")
     rollout = observed["public_environments"]["candidate"].get("rollout_features")
     if rollout is not None and (evidence.get("rollout_features") != rollout
                                 or any(type(value) is not bool for value in (evidence.get("rollout_features") or {}).values())):

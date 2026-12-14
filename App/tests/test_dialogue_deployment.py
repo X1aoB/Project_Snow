@@ -238,3 +238,62 @@ def test_invalid_style_setting_preserves_snapshot(builder, setting):
     result, output = build(builder, override=f"PROJECT_SNOW_STYLE_{setting}\n", existing="prior\n")
     assert result.returncode != 0
     assert output == "prior\n"
+
+
+def test_communicator_release_pins_spine_and_independent_switches(builder):
+    from backend.snow_app.config import GROUP_FEATURES
+    directory = Path(__file__).resolve().parents[1] / "ops/candidate-flags"
+    template = (directory / "2.0.0.env").read_text(encoding="utf-8")
+    inherited = settings((directory / "1.4.1.env").read_text(encoding="utf-8"))
+    switches = {"PUBLIC_GROUP_CHAT_V1", "PUBLIC_GATHERING_V1", "PUBLIC_SPINE_STAGE_V1", "PUBLIC_SCENE_ART_V1",
+                "PUBLIC_ACCOUNTS_V1", "PUBLIC_CLOUD_RECORDS_V1",
+                *("PUBLIC_GROUP_" + f.upper() + "_V1" for f in GROUP_FEATURES)}
+    companions = {"PUBLIC_SPINE_STAGE_ROOT", "PUBLIC_SCENE_ART_ROOT", "PUBLIC_ACCOUNT_EMAIL_FROM", "PUBLIC_CLOUD_OBJECT_ROOT"}
+    # The survey closed with 1.4.1 and the new pages have no entry for it.
+    closed = {"PUBLIC_VOICE_SURVEY_V1": "false"}
+    assert settings(template) == inherited | dict.fromkeys(switches, "true") | closed
+    result, original = build(builder)
+    assert result.returncode == 0
+    assert all(settings(original)[key] == "false" for key in switches)
+    assert not companions & settings(original).keys()
+    result, candidate = build(builder, override=template)
+    assert result.returncode == 0, result.stderr
+    expected = settings(candidate)
+    assert settings(template).items() <= expected.items()
+    assert expected["PUBLIC_SPINE_STAGE_ROOT"] == f"/srv/project-snow/media/spine/releases/{SHA}/public"
+    # The painted backgrounds approved on 12-10 live beside it, pinned to the same exact revision.
+    assert expected["PUBLIC_SCENE_ART_ROOT"] == f"/srv/project-snow/media/scene-art/releases/{SHA}"
+    # Accounts: codes leave from the admin mailbox, records go to the server's own disk.
+    assert expected["PUBLIC_ACCOUNT_EMAIL_FROM"] == "admin@xiaob.dev"
+    assert expected["PUBLIC_CLOUD_OBJECT_ROOT"] == "/srv/project-snow/cloud-records"
+    result, again = build(builder, source=candidate, override=template)
+    assert result.returncode == 0 and settings(again) == expected  # a rebuilt snapshot reads back the same
+    result, output = build(builder, source=candidate, override="PUBLIC_ACCOUNTS_V1=false\n", existing="prior\n")
+    assert result.returncode != 0 and output == "prior\n" and "need accounts" in result.stderr
+    result, local_only = build(builder, source=candidate, override="PUBLIC_CLOUD_RECORDS_V1=false\n")
+    assert result.returncode == 0 and settings(local_only) == {
+        k: v for k, v in expected.items() if k != "PUBLIC_CLOUD_OBJECT_ROOT"} | {"PUBLIC_CLOUD_RECORDS_V1": "false"}
+    for invalid in ("PUBLIC_ACCOUNT_EMAIL_FROM=someone@example.test", "PUBLIC_CLOUD_OBJECT_ROOT=/tmp"):
+        result, output = build(builder, override=invalid + "\n", existing="prior\n")
+        assert result.returncode != 0 and output == "prior\n"  # an operator file cannot choose them
+        result, output = build(builder, source=candidate.replace(
+            next(line for line in candidate.splitlines() if line.startswith(invalid.split("=")[0] + "=")), invalid),
+            existing="prior\n")
+        assert result.returncode != 0 and output == "prior\n"  # nor can an edited snapshot
+    result, withdrawn = build(builder, source=candidate, override="PUBLIC_GROUP_PROACTIVE_V1=false\n")
+    assert result.returncode == 0 and settings(withdrawn) == expected | {"PUBLIC_GROUP_PROACTIVE_V1": "false"}
+    result, unpainted = build(builder, source=candidate, override="PUBLIC_SCENE_ART_V1=false\n")
+    assert result.returncode == 0 and settings(unpainted) == {k: v for k, v in expected.items() if k != "PUBLIC_SCENE_ART_ROOT"} | {
+        "PUBLIC_SCENE_ART_V1": "false"}
+    for invalid in ("PUBLIC_GROUP_UNKNOWN_V1=true", "PUBLIC_GROUP_TOPIC_V1=1", "PUBLIC_SPINE_STAGE_ROOT=/tmp",
+                    "PUBLIC_SCENE_ART_ROOT=/tmp", "PUBLIC_SCENE_ART_V1=yes"):
+        result, output = build(builder, override=invalid + "\n", existing="prior\n")
+        assert result.returncode != 0 and output == "prior\n"
+    for invalid in ("PUBLIC_SCENE_ART_ROOT=/srv/project-snow/media/scene-art/releases/current",
+                    f"PUBLIC_SCENE_ART_ROOT=/srv/project-snow/media/scene-art/releases/{SHA}/../x"):
+        result, output = build(builder, source=BASE_SETTINGS + invalid + "\n", existing="prior\n")
+        assert result.returncode != 0 and output == "prior\n"
+    result, rollback = build(builder, source=candidate, override="".join(f"{k}=false\n" for k in sorted(switches)))
+    for key in companions:
+        expected.pop(key)
+    assert result.returncode == 0 and settings(rollback) == expected | dict.fromkeys(switches, "false")
