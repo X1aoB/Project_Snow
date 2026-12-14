@@ -126,10 +126,13 @@ class PublicSecurityTests(TestCase):
         self.assertEqual(
             base,
             "ghcr.io/x1aob/project_snow-embedding@sha256:"
-            "31b1263b50684aa368c3d324a33c6addb223767512dd85b3d886b74cffda9cd6 AS patched-runtime",
+            "74b53c43c062386b6b83e534499a8f4a0adab664579d7179844803bfae90a3ca AS patched-runtime",
         )
         self.assertIn('LABEL io.project-snow.embedding-inputs-sha256=""', instructions)
-        self.assertIn("--only-upgrade --no-install-recommends --no-remove libzstd1", instructions)
+        self.assertIn("--only-upgrade --no-install-recommends --no-remove", instructions)
+        self.assertIn("libc6 libc-bin libssl3t64 openssl openssl-provider-legacy;", instructions)
+        self.assertIn("ge '2.41-12+deb13u6'", instructions)
+        self.assertIn("ge '3.5.10-1~deb13u1'", instructions)
         self.assertIn("dpkg --compare-versions", instructions)
         self.assertIn("ge '1.5.7+dfsg-1+deb13u1'", instructions)
         self.assertIn('test "$before" = "$(other_packages)"', instructions)
