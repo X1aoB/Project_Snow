@@ -132,6 +132,10 @@ def test_unreadable_groups_never_count_as_an_empty_device(visitor, site, already
     start_group(me, LIFU, MIYA)
     assert me.run("return (await host.storeAll('messages')).length === 0 && host.groups().rows().length === 1")
     page = me.page
+    # These reloads change only the group store. Interrupting an unrelated
+    # scene read makes the next page reconcile a still-running request.
+    # test_conversation covers navigation while that request is pending.
+    me.scene_settled()
     page.route("**/ui/groups.js", lambda route: route.abort())
     page.reload()
     me.started()
@@ -148,6 +152,7 @@ def test_unreadable_groups_never_count_as_an_empty_device(visitor, site, already
             else page.get_by_role("switch", name="把聊天记录存到云端"))
     join.wait_for()
     assert join.is_disabled()
+    me.scene_settled()
     page.unroute("**/ui/groups.js")
     page.reload()
     me.until("return host?.state.account?.signed_in && host.groups()?.rows().length === 1 && host.groupHistoryAvailable()")
@@ -165,6 +170,7 @@ def test_unreadable_groups_never_count_as_an_empty_device(visitor, site, already
     assert writes and not site.spent
     # Previously joined devices also cannot report a complete sync when their
     # group store fails again, even if the server has no new blocks this time.
+    me.scene_settled()
     page.route("**/ui/groups.js", lambda route: route.abort())
     page.reload()
     me.until("return host?.state.account?.signed_in && !host.groupHistoryAvailable()")
