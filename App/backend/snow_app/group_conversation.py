@@ -1,0 +1,172 @@
+"""Low-latency dialogue turns. Routing never generates lines or opens a model."""
+from __future__ import annotations
+
+import json
+import re
+
+from .conversation_style import direction
+from .relationship_address import QUOTED, addresses, spoken_block
+
+
+def natural(data):
+    return data.get("turn_style") == "natural" and data.get("trigger") != "proactive"
+
+
+def message(blocks):
+    return " ".join(b.get("text", "") for b in blocks if b["type"] in ("message", "speech")).strip()
+
+
+def unquoted(text):
+    return QUOTED.sub(lambda match: " " * len(match[0]), text)
+
+
+def direct_names(sentence, registry):
+    # Single-character names must be word-like addresses. A reference such as
+    # “我问过芬妮” or “天气放晴” creates neither a turn nor a private audience.
+    sentence = unquoted(sentence)
+    matches = []
+    for cid, card in registry.items():
+        for name in [card["name"], *card.get("aliases", [])]:
+            if not name:
+                continue
+            pattern = r"(?:^|[\s。！？，、,!?＠@])" + re.escape(name) + r"(?=[啊呀呢，,。!！?？、\s]|你|请|来|$)"
+            hit = re.search(pattern, sentence)
+            if hit:
+                matches.append((hit.start(), -len(name), cid))
+    return list(dict.fromkeys(cid for _, _, cid in sorted(matches)))
+
+
+def address_parts(text, registry, members):
+    names = {registry[c]["name"]: c for c in members}
+    if not names:
+        return [{"to": [], "words": text}] if text else []
+    pattern = re.compile(r"(?<![a-zA-Z0-9_@＠])[@＠](" + "|".join(re.escape(s) for s in sorted(names, key=len, reverse=True)) + ")")
+    parts = []
+    # An address scopes a phrase. A new sentence or an explicit change to
+    # "everyone" returns to the room, even if it follows just a comma.
+    cut = r"(?<=[。！？；;!?\n])|(?<=[，,])(?=\s*(?:大家|你们|各位|其他人|所有人|其余|剩下的|全体))"
+    masked = unquoted(text)
+    start = 0
+    ends = [m.start() for m in re.finditer(cut, masked)] + [len(text)]
+    for end in ends:
+        clause, plain = text[start:end], masked[start:end]
+        start = end
+        if not clause.strip():
+            continue
+        audience = []
+        pos = 0
+        for match in pattern.finditer(plain):
+            before = clause[pos:match.start()].strip()
+            if before.strip("，,、:："):
+                parts.append({"to": audience, "words": before})
+                audience = []
+            pos = match.end()
+            audience.append(names[match[1]])
+        if clause[pos:].strip():
+            parts.append({"to": list(dict.fromkeys(audience)), "words": clause[pos:].strip()})
+    return parts
+
+
+def priority(data, registry, available):
+    explicit = [*data.get("mentions", []), data.get("mention")]
+    quote = (data.get("quote") or {}).get("character_id")
+    body = message(data.get("content_blocks", []))
+    if data.get("mention") == quote and quote not in data.get("mentions", []):
+        explicit = explicit[:-1]
+    direct = direct_names(body, registry)
+    return list(dict.fromkeys(c for c in [*explicit, quote, *direct] if c in available))
+
+
+def order(data, registry, rotated):
+    first = priority(data, registry, rotated)
+    history = [u["speaker"] for turn in data.get("recent_history", []) for u in turn["utterances"]]
+    if not first and history and data.get("trigger", "user") == "user":
+        # A brief follow-up is normally for the person who just spoke. A new
+        # question for the room puts quieter members first instead.
+        if re.match(r"^(?:你|刚才|可是|然后|那就|那你|真的|好呀|没错|为什么|怎么会|嗯|多说)", message(data["content_blocks"])):
+            first.append(history[-1])
+    return list(dict.fromkeys(c for c in [*first, *rotated] if c in rotated))
+
+
+def greeting(data):
+    # Use the existing empty, user-initiated continue envelope. Never forge
+    # dialogue from the host or change the idempotency digest on recovery.
+    return (data.get("trigger") == "continue" and data.get("communication_channel") == "in_person"
+            and data.get("topic") == "小聚开场，和刚到的大家打声招呼")
+
+
+def speaker_prompt(data, cid, registry, available, previous):
+    preferred = addresses().get(cid)
+    note = ("在场的人都能看到同一条聊天。@ 只是优先请她接话，不代表整段都在对她说。"
+            "clauses 里 to 为空的句子按语义判断对象，面向大家的话谁都可以接，"
+            "引用是接着一条旧消息说话。没被问到的事不要代答，也别逐句照单全收。"
+            "previously_spoken 是本轮已发送的发言，后发时先听别人说了什么，顺着她的话补充、打趣、"
+            "追问或改变自己的主意，不要轮流回答最初的问题。直接对上一位说话也可以。"
+            "按你的习惯说话。随口应一句可以很短，只有确实需要解释时才展开。"
+            "可以在 JSON 顶层附 next_speaker，仅当确实把话递给另一位群成员时给出她的ID，"
+            "自然说完填空字符串，不要提及路由。")
+    if previous:
+        note += "你的上一位话多，可以简短插话。" if len(message(previous[-1]["content_blocks"])) > 46 else "如果有新信息，可以具体说说。"
+        if cid == previous[0]["speaker"]:
+            note += "你刚发过言，这次只接别人留给你的话。"
+    own = [message(line["content_blocks"]) for turn in data.get("recent_history", [])[-6:]
+           for line in turn["utterances"] if line["speaker"] == cid]
+    own.extend(message(line["content_blocks"]) for line in previous if line["speaker"] == cid)
+    note += direction(registry[cid]["name"], message(data["content_blocks"]), own, scene=data["communication_channel"])
+    if greeting(data):
+        note += "刚见面，主动招呼在场的人，接住前一位的招呼或先开口。不要重复报到、点名或等分析员先说。"
+    if preferred:
+        note += f"直接称呼用户时用「{preferred}」，无需每条都加，和同伴交谈不套用这个称呼。"
+    return note, {"priority": priority(data, registry, available), "quotes": data.get("quote"),
+                  "clauses": address_parts(message(data["content_blocks"]), registry, available),
+                  "last_speaker": previous[-1]["speaker"] if previous else None}
+
+
+def parse_line(raw, cid):
+    """Remove the optional suggestion before the normal author and evidence guard."""
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return raw, None
+    if not isinstance(value, dict):
+        return raw, None
+    hint = value.pop("next_speaker", None)
+    lines = value.get("utterances", [value])
+    if isinstance(lines, list) and len(lines) == 1 and isinstance(lines[0], dict) and lines[0].get("speaker") == cid:
+        blocks = lines[0].get("content_blocks")
+        if isinstance(blocks, list):
+            for b in blocks:
+                if isinstance(b, dict) and b.get("type") in ("message", "speech") and isinstance(b.get("text"), str):
+                    b["text"] = spoken_block(cid, b["text"])
+    return json.dumps(value, ensure_ascii=False), hint if isinstance(hint, str) else None
+
+
+def next_turn(data, registry, queue, published, hint, excluded):
+    """At most three lines. A-B-A is possible only on an actual hand-off."""
+    if not published or len(published) >= 3:
+        return None
+    last = published[-1]["character_id"]
+    heard = {line["character_id"] for line in published}
+    rest = [c for c in queue if c not in heard and c not in excluded]
+    text = message(published[-1]["content_blocks"])
+    user = message(data["content_blocks"])
+    for c in priority(data, registry, queue):
+        if c in rest:
+            return c
+    if greeting(data):
+        return rest[0] if rest else None
+    handoff = [*direct_names(text, registry), hint]
+    for c in handoff:
+        if c in queue and c != last and c not in excluded:
+            return c
+    if not rest:
+        return None
+    chorus = re.search("大家|你们|各位|一起|都来|轮流|各自|其他人|全体", unquoted(user))
+    if chorus or data.get("trigger") == "continue":
+        return rest[0]
+    if hint == "":
+        return None
+    if len(published) == 1 and (re.search(r"[?？]|有人|谁来|要不要|你们", text)
+                                or not priority(data, registry, queue) and len(user) > 7):
+        return rest[0]
+    return None

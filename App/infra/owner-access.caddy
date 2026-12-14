@@ -1,0 +1,45 @@
+# Loaded inside a route. Never use a forwarded address or client-supplied
+# identity header to authorize a visitor. Only live health remains public.
+header {
+	>Cache-Control "private, no-store, max-age=0"
+	>CDN-Cache-Control "no-store"
+	>Cloudflare-CDN-Cache-Control "no-store"
+	+Vary Cookie
+	>X-Robots-Tag "noindex, nofollow, noarchive"
+}
+@visitor not header_regexp owner_cookie Cookie `(^|;[ \t]*)__Host-snow-owner=__OWNER_TOKEN__(;|$)`
+handle @visitor {
+	route {
+		@live {
+			method GET HEAD
+			path /public/v1/health/live
+		}
+		handle @live {
+			request_header -Cookie
+			rewrite * /public/v1/health/live?
+			reverse_proxy {
+				import /etc/project-snow-routing/upstream.caddy
+				header_up X-Forwarded-Proto https
+			}
+		}
+		@unavailable path /api/* /public/v1/health/ready /public/v1/health/full
+		respond @unavailable 404
+		header Retry-After 3600
+		@api path /public/* /media/* /wardrobe/* /downloads/*
+		handle @api {
+			header Content-Type "application/json; charset=utf-8"
+			respond `{"code":"site_waiting"}` 503
+		}
+		@write not method GET HEAD
+		respond @write 503
+		header Content-Security-Policy "default-src 'none'; img-src data:; style-src 'sha256-__STYLE_HASH__'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+		rewrite * /waiting.html
+		file_server {
+			root /etc/project-snow-routing/owner/page
+			status 503
+			disable_canonical_uris
+		}
+	}
+}
+# Strip only the gate cookie. Keep account, Turnstile and other session state.
+request_header Cookie `(^|;[ \t]*)__Host-snow-owner=[^;]*` ""

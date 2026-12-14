@@ -167,7 +167,9 @@ class CommittedAnnouncementTests(TestCase):
         self.assertEqual(report["candidate_feed_sha256"], check.digest(candidate_raw))
 
     def test_git_reader_disables_lazy_fetch_without_printing_inherited_environment(self):
-        with (patch.dict(check.os.environ, {"GIT_NO_LAZY_FETCH": "0", "SNOW_TEST_PRIVATE_ENV": "PRIVATE_VALUE"}),
+        # Replacing all of os.environ on Windows can erase empty Git config entries
+        # for later fixtures. Patch only this module's view of the environment.
+        with (patch.object(check, "os", environ={"GIT_NO_LAZY_FETCH": "0", "SNOW_TEST_PRIVATE_ENV": "PRIVATE_VALUE"}),
               patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"commit\n", b"")) as git):
             self.assertEqual(check.git_read(self.repository, ["cat-file", "-t", "a" * 40], "commit_unavailable"), b"commit\n")
         self.assertIn("--no-replace-objects", git.call_args.args[0])

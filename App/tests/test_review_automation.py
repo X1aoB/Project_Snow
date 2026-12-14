@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-import backend.snow_app.main as snow_main
+from tests.isolated_main import snow_main
 from backend.snow_app.config import Settings
 from backend.snow_app.repository import RuntimeRepository
 from backend.snow_app.review_automation import (

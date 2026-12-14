@@ -20,6 +20,46 @@ BACKUP_TAG = "project-snow-production"
 WRITERS = {"public-api-blue", "public-api-green", "feedback-mailer", "admin"}
 
 
+def outside_database(paths: Paths) -> list[Path]:
+    """The active configuration decides which inputs cannot be missing from a usable snapshot."""
+    env = read_environment(paths.root / "runtime" / "compose.env")
+    config = {}
+    if env.get("PUBLIC_ENV_FILE"):
+        public = Path(env["PUBLIC_ENV_FILE"])
+        allowed = paths.root / "runtime", paths.root / "releases/anchors", paths.secrets.parent
+        if not any(public.is_relative_to(root) for root in allowed) or public.resolve() != public:
+            raise MaintenanceError("Unexpected public settings path in backup")
+        config = read_environment(public)
+    sources = []
+    for relative, flag, setting in (
+        ("media/spine/releases", "PUBLIC_SPINE_STAGE_V1", "PUBLIC_SPINE_STAGE_ROOT"),
+        ("media/scene-art/releases", "PUBLIC_SCENE_ART_V1", "PUBLIC_SCENE_ART_ROOT"),
+    ):
+        source = paths.root / relative
+        if config.get(flag) == "true":
+            selected = Path(config.get(setting, ""))
+            if not selected.is_relative_to(source) or selected.resolve() != selected or not selected.is_dir():
+                raise MaintenanceError("A required visual package is missing or linked")
+        if source.exists() or source.is_symlink():
+            if source.resolve() != source or not source.is_dir():
+                raise MaintenanceError("Visual releases must be real directories")
+            sources.append(source)
+    records = paths.root / "cloud-records"
+    # Continue to protect the files after a rollback to a version without account features.
+    has_records = records.exists() or records.is_symlink() or config.get("PUBLIC_CLOUD_RECORDS_V1") == "true"
+    if has_records:
+        if records.resolve() != records or not records.is_dir():
+            raise MaintenanceError("Cloud records must be a real directory")
+        sources.append(records)
+    if has_records or config.get("PUBLIC_ACCOUNTS_V1") == "true":
+        key = paths.secrets / "accounts/public_account_keys"
+        if key.resolve() != key or not key.is_file() or not 0 < key.stat().st_size <= 4096:
+            raise MaintenanceError("Account keys are missing or linked")
+        from maintenance import require_regular
+        require_regular(key, private=True)
+    return sources
+
+
 def host_recovery_sources() -> list[Path]:
     return [Path("/usr/local/libexec/project-snow"), Path("/usr/local/sbin/project-snow-release"),
             Path("/etc/sudoers.d/project-snow-release"),
@@ -69,6 +109,7 @@ def backup(paths: Paths, execute: Callable[[list[str]], str] = run,
            dump_writer: Callable[[list[str], Path], None] = write_dump,
            dump_consumer: Callable[[list[str], Path], None] = consume_dump, *, pin: bool = False) -> dict[str, Any]:
     active = active_release(paths)
+    additions = outside_database(paths)
     anchors = archive_colours(paths)
     postgres = postgres_container(paths, execute)
     database_size = execute(["docker", "exec", "--user", "postgres", postgres, "psql", "-U", "project_snow", "-d", "project_snow",
@@ -108,6 +149,9 @@ def backup(paths: Paths, execute: Callable[[list[str]], str] = run,
                 if source.is_symlink():
                     raise MaintenanceError("Immutable package root must not be a symlink")
                 sources.append(source)
+        # Keep verified roots mandatory, including through a rollback to an older application.
+        if any(not path.is_dir() or path.resolve() != path for path in additions):
+            raise MaintenanceError("A recovery source disappeared while dumping PostgreSQL")
         # Retired anchors / origin-edge snapshots stay recoverable from every
         # later snapshot too, not only from the backups taken before retirement.
         retired = paths.root / "retired"
@@ -115,7 +159,7 @@ def backup(paths: Paths, execute: Callable[[list[str]], str] = run,
             if retired.is_symlink():
                 raise MaintenanceError("Retired recovery records must not be a symlink")
             sources.append(retired)
-        sources = [source for source in sources if source.exists()]
+        sources = [source for source in sources if source.exists()] + additions
         tag = f"project-snow-pinned-{active['commit_sha']}" if pin else BACKUP_TAG
         output = execute(["restic", "backup", "--json", "--tag", tag, "--", *map(str, sources)])
         summaries = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
@@ -125,7 +169,10 @@ def backup(paths: Paths, execute: Callable[[list[str]], str] = run,
         # Metadata integrity first; do not retire previous snapshots if the new
         # repository state cannot be checked. Explicit tags avoid path grouping.
         execute(["restic", "check"])
-        execute(["restic", "forget", "--tag", BACKUP_TAG, "--group-by", "tags", "--keep-within", "7d", "--prune"])
+        # An explicit release pin only adds a recovery point. Keep scheduled
+        # daily retention on its own cadence, outside the promotion window.
+        if not pin:
+            execute(["restic", "forget", "--tag", BACKUP_TAG, "--group-by", "tags", "--keep-within", "7d", "--prune"])
         atomic_write(paths.root / "backups" / "last-success.json", (json.dumps({
             "schema_version": "project-snow-backup-success-1", "completed_at": datetime.now(timezone.utc).isoformat(),
             "snapshot_id": snapshots[0], "commit_sha": active["commit_sha"], "dump_sha256": dump_hash,

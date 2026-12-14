@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
+import pytest
+
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -181,6 +183,7 @@ class V050SurfaceTests(unittest.TestCase):
             self.assertIn(f'data-workspace-view="{view}"', html)
         self.assertIn('id="workspace-detail-drawer"', html)
 
+    @pytest.mark.nightly
     def test_blue_white_design_uses_no_gradients(self) -> None:
         styles = "\n".join(
             (APP_ROOT / "frontend" / path).read_text(encoding="utf-8")

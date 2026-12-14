@@ -104,6 +104,9 @@ def read_public_versions(app_root: Path) -> tuple[str, str, str, str]:
         raise ValueError(
             "public environment must define application, data, avatar media and sticker versions"
         )
+    frontend = json.loads((app_root / "config" / "public_frontend_release.json").read_text(encoding="utf-8"))
+    if app_version != "2.0.0" or frontend.get("current_version") != app_version or frontend.get("edition") != "current":
+        raise ValueError("Forward releases are frozen at 2.0.0 for both the API and web UI")
     return app_version, data_version, media_version, sticker_version
 
 

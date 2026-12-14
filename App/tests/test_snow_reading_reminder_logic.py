@@ -177,6 +177,45 @@ class SnowReadingReminderLogicTests(TestCase):
                                   "final": [6, 3], "paints": 1, "completions": [{"reason": "complete"}], "wait": True,
                                   "announcements": ["甲😀乙。", "下一句"]})
 
+    def test_audio_time_advances_the_subtitle_and_handles_slow_and_failed_audio(self):
+        result = self.page.evaluate("""async()=>{
+          const {speechTimeline}=await import('/modules/speech-timeline.js');
+          const msg=speech('one','甲😀乙丁'),h=featureHarness({messages:[msg]}),r=h.reading();
+          await r.ready;r.setPager(h.pager);
+          let stops=0;
+          const menu=document.createElement('nav');menu.className="stage-quick-menu";document.body.append(menu);
+          const track=speechTimeline(()=>stops++,h.clock),ctx={currentTime:0};
+          h.pager.paginate=()=>[{start:0,end:3},{start:3,end:5}];
+          r.present({message:msg,key:'a',track});
+          await h.tick(3999);
+          const before=[h.node.textContent,menu.childElementCount,h.controls.rendered.at(-1).waitingForSound];
+          await h.tick(1);
+          const slow=menu.textContent;
+          track.start(ctx,0,2);
+          await h.tick(32);
+          const first=[h.node.textContent,menu.childElementCount,h.controls.rendered.at(-1).waitingForSound];
+          ctx.currentTime=.6;await h.tick(64);
+          const middle=h.node.textContent;await h.tick(1200);
+          const paused=h.node.textContent;
+          ctx.currentTime=1.1;await h.tick(32);
+          const second=h.node.textContent;
+          track.finish();await h.tick(32);
+          const end=[h.node.textContent,await r.wait('a'),stops];
+          h.pager.paginate=()=>[{start:0,end:5}];
+          const cancelled=speechTimeline(()=>stops++,h.clock);
+          r.present({message:msg,key:'b',track:cancelled});await h.tick(4001);menu.firstChild.click();
+          await h.tick(32);const skipped=[h.node.textContent,await r.wait('b'),stops];
+          const failed=speechTimeline(()=>stops++,h.clock);
+          r.present({message:msg,key:'c',track:failed});failed.finish();await h.tick(32);
+          const fallback=[h.node.textContent,await r.wait('c'),stops,menu.childElementCount];
+          const expired=speechTimeline(()=>stops++,h.clock);
+          await h.tick(15001);expired.start(ctx,1,10);expired.skip();
+          return {before,slow,first,middle,paused,second,end,skipped,fallback,expired:[expired.done,stops]};
+        }""")
+        self.assertEqual(result, {"before": ["", 0, True], "slow": "先看文字", "first": ["甲", 0, False],
+                                  "middle": "甲😀", "paused": "甲😀", "second": "乙", "end": ["乙丁", True, 0],
+                                  "skipped": ["甲😀乙丁", True, 1], "fallback": ["甲😀乙丁", True, 1, 0], "expired": [True, 2]})
+
     def test_pager_rejects_incomplete_or_surrogate_split_and_noncanonical_text(self):
         result = self.page.evaluate("""async()=>{
           const msg=speech('one','甲😀乙'),h=featureHarness({messages:[msg]}),r=h.reading();await r.ready;r.setPager(h.pager);

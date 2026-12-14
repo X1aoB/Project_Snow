@@ -1,0 +1,166 @@
+// 设置、用量和收藏夹的外框，以及几页简单的设置。重一点的页面各有自己的文件，点到才加载。
+import { h, icon, ask, sheet, toast, segmented, loadStyles, dayLabel } from "/ui/dom.js";
+import { door, face, group, row, toggle } from "/ui/parts.js";
+import { closeLine, providerName, useModel } from "/ui/line.js";
+import { loadFeed, markUpdateRead, published } from "/ui/feed.js";
+import { documentTitle, openDocument } from "/ui/legal.js";
+import { groupWritingOn, notificationsOn, notificationsReady, setGroupWriting, setNotifications, setWriting, writingOn } from "/ui/news.js";
+
+const VERSION_NOTE = "非官方的同人应用，角色的话由 AI 生成，可能出错。";
+const signedIn = host => host.state.account?.signed_in === true;
+const creditOffered = host => host.state.config?.accounts?.voice_credit === true;
+const drawOffered = host => Boolean(host.state.config?.voice_draw?.characters?.length);
+/** Saving a setting either works or puts the switch back and says so. */
+const save = action => async next => { try { return await action(next) !== false; } catch { toast("没有存上，请再试一次。"); return false; } };
+const left = time => { const hours = (time - Date.now()) / 3600000; return hours > 36 ? `还剩 ${Math.round(hours / 24)} 天` : hours > 1 ? `还剩 ${Math.round(hours)} 小时` : "快到期了"; };
+
+// ---------- 通讯线路 ----------
+async function openModels(host, redraw) {
+  const { pickModel } = await import("/ui/model-picker.js");
+  await pickModel(host, async model => {
+    await useModel(host, model);
+    toast(`换成 ${model} 了`);
+    redraw();
+  });
+}
+function linePage(host, redraw) {
+  if (host.state.config?.offline_preview) return [
+    h("h1", { tabIndex: -1 }, "通讯线路"),
+    group("本机前瞻", row("已接通演示线路", "回复由本机模拟，无需填写 Key，不会产生模型费用。"),
+      row("记录留在这台电脑", "登录、验证码和云端记录都在独立的本机环境里演示。请使用虚构的邮箱和测试密码。"))];
+  const { state } = host, ready = host.configured(), demo = state.credential === host.constants.LOCAL_DEMO_SESSION, hosted = state.credential.startsWith(host.constants.ACCOUNT_LINE), codex = state.provider === host.constants.SUBSCRIPTION_PROVIDER;
+  const name = demo ? "本机演示" : state.provider === host.constants.RELAY_PROVIDER ? `中转站 ${state.relayHost}` : providerName(host, state.provider), relay = state.config.providers.some(item => item.provider_id === host.constants.RELAY_PROVIDER);
+  const where = hosted ? ["加密存在你的账号里", `换设备登录就能用，${left(state.credentialExpiresAt)}，到期自动删除。`] : state.credentialRetention === "tab" ? ["只在这个标签页", "关掉标签页就断开，服务器不存。"] : ["加密凭证存在这个浏览器里", `${left(state.credentialExpiresAt)}，服务器不存。`];
+  return [h("h1", { tabIndex: -1 }, "通讯线路"), h("p", {}, "角色的回复经由你自己的 AI 厂商账户生成，费用由厂商直接向你收取。"),
+    h("section.grp.card", {}, icon("line"), h("div", {}, h("b", {}, ready ? name : "线路还没有接通"), h("small", {}, demo ? "聊天使用模拟回复。接入自己的 API 后切换为真实模型。" : ready ? `已接通，${left(state.credentialExpiresAt)} · ${state.model}` : "两步就好")),
+      h(ready && !demo ? "button.btn.sm" : "button.btn.primary", { onclick: () => void host.openConnect() }, demo ? "接入 API" : ready ? "换一条线路" : "接通线路"),
+      ready && !demo ? h("button.btn.sm.danger", { onclick: async () => {
+        if (!await ask({ title: "断开线路？", note: "断开后不能聊天，聊天记录不受影响。", action: "断开", danger: true })) return;
+        try { toast(await closeLine(host)); } catch { toast("没有断开，请再试一次。"); }
+        redraw();
+      } }, "断开") : null),
+    ready && !demo && !codex ? group("型号", row(state.model, "仅显示可用的对话模型，随时可以切换。", h("button.btn.sm", { onclick: () => void openModels(host, redraw) }, "换一个"))) : null,
+    ready && !demo && !codex ? group("API Key 存在哪里", row(where[0], where[1]), hosted || !host.state.config.accounts?.enabled ? null : row("想换设备不用重填？", signedIn(host) ? "重新接通一次，勾选「加密存到我的账号」。" : "登录后重新接通一次，就能加密存到你的账号。", h("button.btn.sm", { onclick: () => signedIn(host) ? void host.openConnect() : host.go("page", "account") }, signedIn(host) ? "重新接通" : "去登录"))) : null,
+    relay || host.subscription.enabled() ? group("其他接入方式", relay ? door("中转站", "", () => void host.openConnect({ relay: true })) : null, host.subscription.enabled() ? door("Codex 订阅", codex && ready ? "正在使用" : "", () => void import("/ui/codex.js").then(module => module.openCodex(host))) : null) : null];
+}
+
+// ---------- 聊天 ----------
+async function chatPage(host) {
+  const offline = host.state.config?.offline_preview;
+  const { state } = host, logic = await host.logic(), reading = logic.reading.preferences(), groups = Boolean(host.groups()), proactive = state.config?.proactive_messages?.enabled, speaking = groups && state.config?.group_chat?.features?.proactive ? await groupWritingOn(host) : false;
+  return [h("h1", { tabIndex: -1 }, "聊天"), h("p", {}, signedIn(host) && state.account.records?.enabled ? "随时可以改，会跟着你的账号走。" : "随时可以改，只影响这台设备。"),
+    group("日期", row("新的一天怎么聊", "单聊、群聊和小聚都适用，按香港时间 0 点换天。记忆、关系和约定一直保留。", segmented("新的一天怎么聊", [["start_today", "从今天开始"], ["continue_previous", "接着昨天聊"]], state.dayContinuityPreference, save(async next => { state.dayContinuityPreference = next; await host.saveConversationPreferences(); host.renderTimeline({ preserveScroll: true }); })))),
+    group("主动发消息",
+      proactive ? row("她们主动发消息", offline ? "打开小吉终端时，可能会收到本机模拟的来信或约定提醒。" : "打开小吉终端时，她们可能已经先来找你了。有约定时也会来提醒。每条调用一次线路。", toggle("她们主动发消息", writingOn(host), save(next => setWriting(host, next)))) : null,
+      groups && state.config?.group_chat?.features?.proactive ? row("群里主动说话", "群里安静一阵后，可能有人先开口。每个群每天最多 1 轮，全部群合计 2 轮。", toggle("群里主动说话", speaking, save(next => setGroupWriting(host, next)))) : null,
+      row("约定提醒", "到点在页面和系统通知里提醒，不产生费用。", toggle("约定提醒", logic.reminders.preferences().enabled, save(next => logic.reminders.setPreferences({ enabled: next }))))),
+    group("对话",
+      row("自动整理前情", offline ? "每 12 轮演示一次整理流程，使用本机示例摘要。" : "每 12 轮整理一次，让她记得前面聊过什么。每次多调用一次线路。", toggle("自动整理前情", state.autoSummaryEnabled, save(async next => { state.autoSummaryEnabled = next; if (!next) host.cancelBackgroundSummaries(); await host.saveConversationPreferences(); }))),
+      row("显示每轮用量", "在消息下面显示这一轮调用了几次。", toggle("显示每轮用量", state.featurePreferences?.usagePreferences?.showUsage === true, save(async next => { await logic.usage.setPreferences({ showUsage: next }); host.renderTimeline({ preserveScroll: true }); })))),
+    group("面对面的台词",
+      row("文字速度", "", segmented("文字速度", [["slow", "慢"], ["normal", "标准"], ["fast", "快"], ["instant", "立即"]], reading.textSpeed, save(next => logic.reading.setPreferences({ textSpeed: next })))),
+      row("自动翻页停留", "", segmented("自动翻页停留", [["short", "短"], ["normal", "标准"], ["long", "长"]], reading.autoDelay, save(next => logic.reading.setPreferences({ autoDelay: next })))),
+      row("跳过时略过读过的", "点「跳过」时，读过的几页一次翻完。", toggle("跳过时略过读过的", reading.fastForwardRead, save(next => logic.reading.setPreferences({ fastForwardRead: next })))))];
+}
+
+// ---------- 显示与通知 ----------
+const TONES = [["system", "跟随系统", "linear-gradient(90deg, #eef6fd 50%, #16212e 50%)"], ["auto", "跟随时段", "linear-gradient(90deg, #eef6fd 33%, #f3c98a 33% 66%, #16212e 66%)"], ["light", "亮色", "#eef6fd"], ["dark", "深色", "#16212e"]];
+async function viewPage(host) {
+  const { state } = host, view = () => state.featurePreferences?.viewPreferences || {}, sample = host.currentCharacter() || state.characters[0];
+  const change = patch => save(async next => { await host.saveUiPreferences({ viewPreferences: { ...view(), [patch]: next } }); host.syncReadingSize(); });
+  const tones = h("div.rcards", { role: "radiogroup", "aria-label": "外观" }), paint = () => { for (const card of tones.children) { const on = card.dataset.tone === host.tonePreference(); card.setAttribute("aria-checked", String(on)); card.tabIndex = on ? 0 : -1; } };
+  tones.append(...TONES.map(([id, label, picture]) => h("button", { role: "radio", dataset: { tone: id }, onclick: () => { if (id === "auto") host.localPreferences.removeItem(host.TONE_KEY); else host.localPreferences.setItem(host.TONE_KEY, id); host.syncInterfaceTone(); paint(); } }, h("i", { style: { background: picture } }), h("span", {}, label))));
+  paint();
+  // Drawn voices have their own page, 「角色声音」 (12-09); only the credit voice is switched here.
+  const motion = host.localPreferences.getItem("project-snow-public:motion") || "auto", voice = creditOffered(host) ? window.projectSnowVoice : null;
+  return [h("h1", { tabIndex: -1 }, nameOf(host, "view")), h("p", {}, "只影响这台设备。台词出现的速度在「聊天」里改。"),
+    group("外观", tones),
+    group("文字", row("字号", "", segmented("字号", [["small", "小"], ["normal", "标准"], ["large", "大"], ["larger", "特大"]], view().textSize || "normal", change("textSize"))),
+      h("div.sample", { dataset: { snowCharacter: sample?.character_id || "" }, "aria-hidden": "true" }, sample && face(host, sample), h("div.content-message", {}, "天气真好。要不要一起去观景区看看？")),
+      row("消息间距", "", segmented("消息间距", [["tight", "紧凑"], ["normal", "标准"], ["loose", "宽松"]], view().spacing || "normal", change("spacing")))),
+    group("立绘与动态",
+      state.config?.group_chat?.features?.spine ? row("显示动态立绘", "关闭后使用静态立绘，更省电。", toggle("显示动态立绘", state.featurePreferences?.dynamicPortraits !== false, save(async next => { await host.saveUiPreferences({ dynamicPortraits: next }); host.renderStage(); }))) : null,
+      row("动态效果", "系统开启「减少动态」时自动减弱。", segmented("动态效果", [["auto", "完整"], ["light", "轻量"], ["off", "关闭"]], motion, next => { host.localPreferences.setItem("project-snow-public:motion", next); host.applyMotionPreference(); }))),
+    group(voice ? "声音与通知" : "通知",
+      voice ? row("见面时用她的声音", "面对面时她开口就读出来，从声音额度里扣。所有语音都标注「AI 语音」。", toggle("见面时用她的声音", voice.automatic(), save(next => voice.setAutomatic(next)))) : null,
+      drawOffered(host) ? door("角色声音", "百炼 Key、给她抽声音", () => host.go("page", "voices")) : null,
+      row("系统通知", notificationsReady() ? "页面在后台时，她来消息或约定到点会通知你，只显示是谁，不显示内容。" : "这个浏览器不支持系统通知。", toggle("系统通知", notificationsOn(host), save(next => setNotifications(host, next)), { disabled: !notificationsReady() })))];
+}
+
+// ---------- 隐私与关于 ----------
+async function aboutPage(host) {
+  const offline = host.state.config?.offline_preview;
+  const [feed, build] = await Promise.all([loadFeed().catch(() => null), host.api("/build-info", { timeoutMs: 8000 }).catch(() => ({}))]), updates = feed ? published(feed) : [], statistics = document.getElementById("snow-statistics-settings-host");
+  if (feed) { markUpdateRead(feed, host.localPreferences); host.state.update = null; }
+  if (statistics) statistics.hidden = !statistics.childElementCount;
+  return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
+    group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
+    group("说明和协议", h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting", creditOffered(host) ? "voice_credit" : ""].filter(Boolean).map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
+    offline ? group("本机前瞻", door("写反馈", "仅存本机", () => void host.openFeedback())) :
+      group("告诉我们", door("写反馈", "", () => void host.openFeedback())),
+    statistics, group("关于", row("版本", [build.app_version, build.revision?.slice(0, 8)].filter(Boolean).join(" · ") || "读取失败"), !offline && h("a.sr.door", { href: "https://xiaob.dev/projects/project-snow/", target: "_blank", rel: "noreferrer" }, h("b", {}, "项目介绍和源代码"), h("span", {}, icon("go"))))];
+}
+
+// ---------- 手机上的「我的」 ----------
+function mePage(host) {
+  const { state } = host, me = state.account?.signed_in ? state.account : null, words = (options, value) => options.find(([id]) => id === value)?.[1] || "", view = state.featurePreferences?.viewPreferences || {}, page = name => () => host.go("page", name);
+  const holder = document.createElement("template");
+  holder.innerHTML = host.analystAvatarMarkup();
+  return [h("h1", { tabIndex: -1 }, "我的"),
+    h("button.grp.card", { onclick: page("account") }, holder.content, h("div", {}, h("b", {}, me?.account.username || (me || !host.state.config?.accounts?.enabled ? "分析员" : "还没登录")), h("small", {}, me ? host.recordStatus() : host.state.config?.accounts?.enabled ? "登录或注册" : "")), icon("chev")),
+    group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage")), creditOffered(host) ? door("声音额度", me?.credit ? `¥ ${(me.credit.available_micro / 1e6).toFixed(2)}` : "", page("voice")) : null, me?.account.role === "admin" ? door("账目", "", page("office")) : null),
+    group("设置", door("通讯线路", state.credential === host.constants.LOCAL_DEMO_SESSION ? "接入 API" : host.configured() ? "已接通" : "还没有接通", page("line")), door("聊天", state.dayContinuityPreference === "start_today" ? "从今天开始" : "接着昨天聊", page("chat")),
+      drawOffered(host) ? door("角色声音", "声音复刻与抽奖", page("voices")) : null,
+      door(nameOf(host, "view"), words(TONES, host.tonePreference()) + (view.textSize && view.textSize !== "normal" ? " · 字号已调" : ""), page("view")), door(nameOf(host, "account"), "", page("account")), door("隐私与关于", state.update ? "有更新" : "", page("about")))];
+}
+
+const PAGES = { account: ["user", "账号与记录"], line: ["line", "通讯线路"], voices: ["mic", "角色声音"], chat: ["msg", "聊天"], view: ["eye", "显示与声音"], voice: ["mic", "声音额度"], about: ["shield", "隐私与关于"], usage: ["bars", "用量"], favorites: ["star", "收藏夹"], office: ["wallet", "账目"] };
+// Two names change with what the site offers: without accounts and without voices there is nothing to call them after.
+const nameOf = (host, id) => id === "account" && !host.state.config?.accounts?.enabled ? "聊天记录" : id === "view" && !creditOffered(host) ? "显示与通知" : PAGES[id]?.[1] || "我的";
+const offered = (host, name) => name === "voice" ? creditOffered(host) : name === "voices" ? drawOffered(host) : name === "office" ? host.state.account?.account?.role === "admin" : true;
+const REDRAWN_BY = { view: ["voices-changed"], voices: ["voices-changed", "line-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], voice: ["account-changed", "credit-changed"], me: ["account-changed", "line-changed", "cloud-changed", "credit-changed"] };
+let run = 0, listening = false, shown = { name: "", redraw: null };
+
+export async function showPage(host, root, wanted, initiator = document.activeElement) {
+  const mine = ++run;
+  await Promise.all([loadStyles("/ui/panels.css"), loadStyles("/ui/forms.css")]);
+  if (mine !== run || root.hidden) return;
+  const phone = matchMedia("(max-width: 820px)").matches, name = wanted === "me" ? phone ? "me" : "account" : PAGES[wanted] && offered(host, wanted) ? wanted : "account", same = shown.name === name;
+  const redraw = () => { if (!root.hidden && shown.name === name) void showPage(host, root, name); };
+  shown = { name, redraw };
+  if (!listening) {
+    listening = true;
+    for (const type of ["account-changed", "line-changed", "cloud-changed", "credit-changed", "voices-changed"]) host.on(type, () => { if (REDRAWN_BY[shown.name]?.includes(type)) shown.redraw(); });
+  }
+  const statistics = document.getElementById("snow-statistics-settings-host"), item = id => h("button", { "aria-current": id === name ? "page" : null, onclick: () => host.go("page", id, { replace: true }) }, icon(PAGES[id][0]), nameOf(host, id));
+  // Signing in, or the first answer of the server, can add a page.
+  const lists = [["account", "line", "voices", "chat", "view", "voice", "about"], ["usage", "favorites", "office"]].map(list => list.filter(id => offered(host, id))), drawn = `${name}:${lists.join(":")}`;
+  const navigation = () => h("nav.pnav", { "aria-label": "设置", dataset: { drawn } }, h("h2", {}, "设置"), lists[0].map(item), h("hr"), lists[1].map(item));
+  let body = root.querySelector(".pbody");
+  if (!body || !same) {
+    if (root.contains(statistics)) { statistics.hidden = true; document.body.append(statistics); }
+    body = h("div.pbody", {}, h("span.loader", { role: "status", "aria-label": "正在打开" }));
+    root.setAttribute("aria-label", nameOf(host, name));
+    root.replaceChildren(navigation(), body);
+  } else if (root.querySelector(".pnav").dataset.drawn !== drawn) root.querySelector(".pnav").replaceWith(navigation());
+  const draw = { me: mePage, line: linePage, chat: chatPage, view: viewPage, about: aboutPage, voices: async () => (await import("/ui/voices.js")).voicesPage(host), account: async () => (await import("/ui/account.js")).accountPage(host, redraw), voice: async () => (await import("/ui/wallet.js")).walletPage(host, redraw),
+    usage: async () => (await import("/ui/usage.js")).usagePage(host), favorites: async () => (await import("/ui/favorites.js")).favoritesPage(host, redraw), office: async () => (await import("/ui/office.js")).officePage(host, redraw) }[name];
+  let content;
+  try { content = await draw(host, redraw); }
+  catch (error) {
+    if (mine !== run) return;
+    content = [h("h1", { tabIndex: -1 }, nameOf(host, name)), h("div.none", {}, h("p", {}, error?.message === "sign_in_required" ? "登录已经过期。" : "没有加载出来，请检查网络。"), h("button.btn", { onclick: async () => { if (error?.message === "sign_in_required") await host.loadAccount(); redraw(); } }, "重试"))];
+  }
+  if (mine !== run || root.hidden) return;
+  const scroll = same ? body.scrollTop : 0, typing = same && body.contains(document.activeElement) && document.activeElement.matches("input, textarea");
+  // A late boot redraw must not replace a switch with an older snapshot
+  // while its server preference and local storage write are still pending.
+  if (typing || (same && name === 'chat' && body.querySelector('[role=switch][aria-busy]'))) return;
+  body.replaceChildren(...[name === "me" || !phone ? null : h("button.ib.plain.page-back", { "aria-label": "回到我的", onclick: () => host.go("page", "me") }, icon("back")), ...content].filter(Boolean));
+  host.bindAvatarImages(body);
+  body.scrollTop = scroll;
+  // A slow settings import must not take focus away from a subsequent
+  // keyboard action on the navigation rail.
+  if (!same && (document.activeElement === initiator || document.activeElement === document.body))
+    body.querySelector("h1")?.focus({ preventScroll: true });
+}

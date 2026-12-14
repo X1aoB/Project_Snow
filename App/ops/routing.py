@@ -10,11 +10,44 @@ import stat
 import sys
 from typing import Callable
 
-from maintenance import MaintenanceError, OBJECT_ID, Paths, active_release, read_text, require_inherited_release_lock, run
+from maintenance import (MaintenanceError, OBJECT_ID, Paths, active_release, read_text,
+                         require_inherited_release_lock, require_regular, run)
 from release_state import atomic_write, digest
 
 IMPORT = "import /etc/project-snow-routing/upstream.caddy"
 SERVICES = {"caddy", "cloudflared", "egress-proxy"}
+PRIVATE_IMPORT = "import /etc/project-snow-routing/owner/access.caddy"
+# Only the verified 1.4.1 rollback may share the newer gateway.
+PREVIOUS_GATEWAY = "ef31e4b78a224dac7e5c87e47c5803f51236a27d2e7e8b797ad4efef97a4c822"
+
+
+def owner_overlay(root: Path, configuration: Path) -> Path | None:
+    directory = root / "owner"
+    target = read_text(configuration / "infra" / "Caddyfile")
+    if not directory.exists() and not directory.is_symlink():
+        if PRIVATE_IMPORT in target or digest(target.encode()) == PREVIOUS_GATEWAY:
+            raise MaintenanceError("Missing mandatory owner access policy")
+        return None
+    for folder in (directory, directory / "page"):
+        attrs = folder.lstat()
+        if (not stat.S_ISDIR(attrs.st_mode) or attrs.st_uid or attrs.st_gid
+                or attrs.st_mode & 0o077):
+            raise MaintenanceError("Owner routing must be root-only")
+    checksums = json.loads(read_text(directory / "sealed.json"))
+    for relative in ("access.caddy", "Caddyfile", "overlay.json", "page/waiting.html"):
+        path = directory / relative
+        require_regular(path, private=True)
+        if checksums.get(relative) != digest(path.read_bytes()):
+            raise MaintenanceError("Private gateway does not match its seal")
+    gateway = read_text(directory / "Caddyfile")
+    if (PRIVATE_IMPORT not in gateway or IMPORT not in gateway
+            or (target != gateway and digest(target.encode()) != PREVIOUS_GATEWAY)):
+        raise MaintenanceError("Unrecognized gateway while owner access is enabled")
+    overlay = directory / "overlay.json"
+    if json.loads(read_text(overlay)) != {"services": {"caddy": {"volumes": [
+            "/srv/project-snow/runtime/routing/owner/Caddyfile:/etc/caddy/Caddyfile:ro"]}}}:
+        raise MaintenanceError("Owner overlay may only select the private gateway")
+    return overlay
 
 
 def routing_root(paths: Paths) -> Path:
@@ -37,6 +70,8 @@ def select_legacy(paths: Paths, configuration: Path, colour: str) -> dict:
     if not directory.exists() and not directory.is_symlink():
         return {"status": "legacy", "colour": colour}
     root = routing_root(paths)
+    if (root / "owner").exists() or (root / "owner").is_symlink():
+        raise MaintenanceError("A legacy gateway cannot preserve owner-only access")
     # A failed new-config transition may already have replaced the file. Keep
     # its startup source consistent even when rollback recreates legacy Caddy.
     atomic_write(root / "upstream.caddy", route_payload(colour), 0o644)
@@ -83,7 +118,10 @@ def service_models(paths: Paths, environment: Path, configuration: Path, colour:
     if not configuration.is_relative_to(paths.root / "releases" / "configurations"):
         raise MaintenanceError("Routing configuration is outside the immutable release namespace")
     read_text(configuration / "compose.prod.yml")
-    document = json.loads(execute(["docker", "compose", "--env-file", str(environment), "-f", str(configuration / "compose.prod.yml"),
+    overlay = owner_overlay(paths.root / "runtime" / "routing", configuration)
+    extra = ["-f", str(overlay)] if overlay else []
+    document = json.loads(execute(["docker", "compose", "--env-file", str(environment), "-f",
+                                   str(configuration / "compose.prod.yml"), *extra,
                                    "--profile", colour, "config", "--format", "json"]))
     models = {}
     for name in SERVICES & set(document.get("services", {})):
@@ -147,7 +185,8 @@ def prepare(paths: Paths, environment: Path, configuration: Path, colour: str, s
             except Exception:
                 pass
             raise MaintenanceError("Persistent Caddy reload failed; previous startup route restored") from None
-    return {"status": "prepared", "colour": colour, "retained": retain, "recreate": recreate}
+    return {"status": "prepared", "colour": colour, "retained": retain, "recreate": recreate,
+            "owner_only": (root / "owner").exists()}
 
 
 def record(paths: Paths, environment: Path, configuration: Path, colour: str, services: list[str], execute: Callable = run) -> dict:
@@ -168,6 +207,11 @@ def record(paths: Paths, environment: Path, configuration: Path, colour: str, se
             if (len(route_mounts) != 1 or route_mounts[0].get("Source") != str(root)
                     or route_mounts[0].get("RW") is not False):
                 raise MaintenanceError("Caddy does not mount the persistent routing directory read-only")
+            if (root / "owner").exists():
+                active = [m for m in mounts if m.get("Destination") == "/etc/caddy/Caddyfile"]
+                if (len(active) != 1 or active[0].get("Source") != str(root / "owner" / "Caddyfile")
+                        or active[0].get("RW") is not False):
+                    raise MaintenanceError("Caddy does not have the sealed private startup configuration")
         saved[service] = {"container_id": container["Id"], "container_sha256": fingerprint(container), "model_sha256": models[service]}
     atomic_write(root / "live-services.json", (json.dumps({"schema_version": "project-snow-edge-binding-1", "services": saved}, sort_keys=True) + "\n").encode())
     return {"status": "recorded", "services": services}

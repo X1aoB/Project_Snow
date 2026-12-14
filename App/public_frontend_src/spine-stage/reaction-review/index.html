@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>身体反应审阅 · 小吉终端</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="review.css">
+</head>
+<body>
+<main data-ready="false" data-stage="empty">
+  <header><div><p>小吉终端 · mo.01</p><h1>身体反应审阅</h1></div><button id="export" disabled>导出回执 JSON</button></header>
+  <fieldset id="filters" disabled>
+    <legend>审阅组合</legend>
+    <label>角色<select id="actor"></select></label>
+    <label>当前表情<select id="expression"></select></label>
+    <label>身体反应<select id="motion"></select></label>
+    <label>新版变体<select id="variant"></select></label>
+  </fieldset>
+  <nav aria-label="审阅队列">
+    <label>队列<select id="scope" disabled><option value="default">常用四种表情</option><option value="all">全部表情</option></select></label>
+    <button id="previous" disabled>上一项</button><button id="next" disabled>下一项</button>
+    <button id="unseen" disabled>下一项待审</button><span id="progress"></span>
+  </nav>
+  <section class="tour" aria-label="连播">
+    <button id="tour" aria-pressed="false" disabled>正常速度连播 4 种反应</button>
+    <label class="toggle"><input id="onward" type="checkbox"> 播完接着播下一种表情、下一位角色</label>
+    <strong id="playing"></strong>
+  </section>
+  <section class="stages" aria-label="同步动作对照">
+    <figure><figcaption>现行整体平移</figcaption><canvas aria-label="现行整体平移立绘"></canvas></figure>
+    <figure><figcaption>C-N12 骨骼版</figcaption><canvas aria-label="C-N12 骨骼立绘"></canvas></figure>
+    <figure><figcaption>新版骨骼与反应脸</figcaption><canvas aria-label="配合表情的骨骼立绘"></canvas></figure>
+  </section>
+  <p id="status" role="status">正在读取候选包…</p>
+  <button id="retry" hidden>重新载入</button>
+  <fieldset id="timeline" disabled>
+    <legend>同步播放</legend>
+    <button id="play" title="空格键">播放</button><button id="pause" title="空格键">暂停</button>
+    <button id="back">上一帧</button><button id="forward">下一帧</button>
+    <label class="seek">时间轴<input id="seek" type="range" min="0" max="36" step="1" value="0"></label>
+    <output id="clock" for="seek">0.00 秒 · 第 0 帧</output>
+    <label class="toggle"><input id="speaking" type="checkbox"> 模拟说话</label>
+  </fieldset>
+  <fieldset id="verdict" disabled>
+    <legend>审阅结果</legend>
+    <label class="notes">此变体备注<textarea id="note" rows="2" placeholder="写下要调整的部位或时间点"></textarea></label>
+    <div class="actions">
+      <button id="approve" title="数字键 1">通过此变体</button><button id="revise" title="数字键 2">要改</button><button id="clear">撤回决定</button>
+      <span id="decision" aria-live="polite"></span>
+    </div>
+    <div class="actions" role="group" aria-label="批量通过">
+      <button id="approve-motion"></button><button id="approve-actor"></button><button id="approve-rest"></button>
+      <button id="undo" hidden>撤回刚才的批量</button>
+    </div>
+    <small>每个组合选定一个变体。通过另一个变体会替换此前的选择。批量通过只处理还没审的，用标准变体；已经标了「要改」的不变，通过后也能单独改。审阅记录保存在当前浏览器。快捷键：空格播放或暂停，← → 上一项、下一项，1 通过，2 要改。</small>
+  </fieldset>
+  <details><summary>候选包 SHA-256</summary><code id="hash"></code></details>
+</main>
+<script type="module" src="review.mjs"></script>
+</body>
+</html>

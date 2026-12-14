@@ -7,6 +7,11 @@ umask 077
 # is promoted only by ops/promote.sh after private acceptance.
 colour="${1:?blue or green required}"
 sha="${2:?main SHA required}"
+freeze=/srv/project-snow/releases/forward-freeze-2.0.0
+if [ -e "$freeze" ] || [ -L "$freeze" ]; then
+  echo '2.0.0 is frozen. Forward staging is on hold.' >&2
+  exit 78
+fi
 case "$colour" in blue|green) ;; *) exit 64 ;; esac
 : "${PUBLIC_API_IMAGE:?immutable image digest required}"
 : "${EMBEDDING_IMAGE:?embedding image required}"
@@ -852,6 +857,36 @@ build_candidate_public_env() {
   public_openai_parameter_adapter=on
   public_story_recall_rank_v1=false
   public_story_annotations_v1=false
+  # New flags are read only from the controlled source/commit override and
+  # frozen explicitly into the inactive colour, including disabled values.
+  # 2.0.0 adds accounts and cloud records to the same frozen list. Their fixed companions (the sender address
+  # and the records folder) are written by this function only, never taken from an operator file.
+  communicator_keys='PUBLIC_GROUP_CHAT_V1 PUBLIC_GATHERING_V1 PUBLIC_SPINE_STAGE_V1 PUBLIC_SCENE_ART_V1
+PUBLIC_ACCOUNTS_V1 PUBLIC_CLOUD_RECORDS_V1
+PUBLIC_GROUP_GLOBAL_SEARCH_V1 PUBLIC_GROUP_QUOTE_V1 PUBLIC_GROUP_MENTIONS_V1 PUBLIC_GROUP_CONTINUE_CHAT_V1
+PUBLIC_GROUP_TOPIC_V1 PUBLIC_GROUP_GROUP_PROFILE_V1 PUBLIC_GROUP_MEMBER_CARD_V1 PUBLIC_GROUP_GATHERING_TOOLS_V1
+PUBLIC_GROUP_UNREAD_TIME_V1 PUBLIC_GROUP_SUMMARY_VIEW_V1 PUBLIC_GROUP_TEXT_EXPORT_V1 PUBLIC_GROUP_LOCK_SCREEN_V1
+PUBLIC_GROUP_PROACTIVE_V1 PUBLIC_GROUP_STICKERS_V1 PUBLIC_GROUP_SHARED_MEMORY_V1 PUBLIC_GROUP_INVITE_V1'
+  communicator_values=''
+  frozen_spine_root=''
+  frozen_scene_art_root=''
+  set_communicator_flag() {
+    case "$2" in true|false) ;; *) return 1 ;; esac
+    for allowed_flag in $communicator_keys; do
+      if [ "$allowed_flag" = "$1" ]; then
+        communicator_values="$1=$2 $communicator_values"
+        return 0
+      fi
+    done
+    return 1
+  }
+  # The value that wins: the newest assignment comes first, exactly as the writer below reads it.
+  communicator_value() {
+    for communicator_assignment in $communicator_values; do
+      case "$communicator_assignment" in "$1="*) printf '%s\n' "${communicator_assignment#*=}"; return 0 ;; esac
+    done
+    printf 'false\n'
+  }
   style_examples=static
   style_signature_guard=bubu_legacy
   style_signature_prompt=bubu_legacy
@@ -943,6 +978,9 @@ build_candidate_public_env() {
       PUBLIC_DIALOGUE_DOMAINS_V2|PUBLIC_SCENE_ACTIONS_V2|PUBLIC_SESSION_MEMORY_V2|\
       PUBLIC_UI_SNOW_ADV|PUBLIC_PROACTIVE_MESSAGES_ENABLED|PUBLIC_BYOK_RETENTION_ENABLED|\
       PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|\
+      PUBLIC_GROUP_*|PUBLIC_GATHERING_V1|PUBLIC_SPINE_STAGE_V1|PUBLIC_SPINE_STAGE_ROOT|\
+      PUBLIC_SCENE_ART_V1|PUBLIC_SCENE_ART_ROOT|\
+      PUBLIC_ACCOUNTS_V1|PUBLIC_CLOUD_RECORDS_V1|PUBLIC_ACCOUNT_EMAIL_FROM|PUBLIC_CLOUD_OBJECT_ROOT|\
       PUBLIC_VOICE_SURVEY_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*|\
       PUBLIC_APP_VERSION|PUBLIC_DATA_VERSION|PUBLIC_MEDIA_VERSION|PUBLIC_MEDIA_ROOT|\
       PUBLIC_EXPERIENCE_NOTICE_VERSION|PUBLIC_ARRIVAL_PROBABILITY|\
@@ -968,6 +1006,22 @@ build_candidate_public_env() {
     esac
     public_seen="$public_seen$public_key|"
     case "$public_key" in
+      PUBLIC_GROUP_*|PUBLIC_GATHERING_V1|PUBLIC_SPINE_STAGE_V1|PUBLIC_SCENE_ART_V1|PUBLIC_ACCOUNTS_V1|PUBLIC_CLOUD_RECORDS_V1)
+        set_communicator_flag "$public_key" "$public_value" || { echo 'Invalid communicator flag.' >&2; return 1; } ;;
+      PUBLIC_ACCOUNT_EMAIL_FROM)
+        # Verification codes use the site admin mailbox.
+        [ "$public_value" = admin@xiaob.dev ] || return 1 ;;
+      PUBLIC_CLOUD_OBJECT_ROOT)
+        [ "$public_value" = /srv/project-snow/cloud-records ] || return 1 ;;
+      PUBLIC_SPINE_STAGE_ROOT)
+        # Accept only a previous immutable snapshot. A new release always
+        # derives its own path from the exact approved code revision.
+        printf '%s\n' "$public_value" | grep -Eq '^/srv/project-snow/media/spine/releases/[0-9a-f]{40}/public$' || return 1
+        frozen_spine_root="$public_value" ;;
+      PUBLIC_SCENE_ART_ROOT)
+        # The painted backgrounds follow the same rule as the Spine package.
+        printf '%s\n' "$public_value" | grep -Eq '^/srv/project-snow/media/scene-art/releases/[0-9a-f]{40}$' || return 1
+        frozen_scene_art_root="$public_value" ;;
       PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*)
         set_dialogue_experiment "$public_key" "$public_value" || { echo "Invalid dialogue experiment setting." >&2; return 1; } ;;
       PUBLIC_ENABLED_PROVIDERS)
@@ -1051,7 +1105,7 @@ build_candidate_public_env() {
         }
         public_override_size="$(wc -c < "$public_override_path" | tr -d '[:space:]')"
         case "$public_override_size" in ''|*[!0-9]*) return 1 ;; esac
-        [ "$public_override_size" -le 1024 ] || {
+        [ "$public_override_size" -le 4096 ] || {
           echo 'Candidate dialogue flags exceed the bounded settings size.' >&2
           return 1
         }
@@ -1067,6 +1121,7 @@ build_candidate_public_env() {
           case "$public_override_key" in
             PUBLIC_DIALOGUE_DOMAINS_V2|PUBLIC_SCENE_ACTIONS_V2|PUBLIC_SESSION_MEMORY_V2|PUBLIC_UI_SNOW_ADV|\
             PUBLIC_PROACTIVE_MESSAGES_ENABLED|PUBLIC_BYOK_RETENTION_ENABLED|PUBLIC_VOICE_SURVEY_V1|\
+            PUBLIC_GROUP_*|PUBLIC_GATHERING_V1|PUBLIC_SPINE_STAGE_V1|PUBLIC_SCENE_ART_V1|PUBLIC_ACCOUNTS_V1|PUBLIC_CLOUD_RECORDS_V1|\
             PUBLIC_STORY_RECALL_RANK_V1|PUBLIC_STORY_ANNOTATIONS_V1|PUBLIC_OPENAI_PARAMETER_ADAPTER|PROJECT_SNOW_STYLE_*) ;;
             *) echo 'Candidate dialogue flags contain a disallowed key.' >&2; return 1 ;;
           esac
@@ -1087,6 +1142,8 @@ build_candidate_public_env() {
           public_override_seen="$public_override_seen$public_override_key|"
           public_override_count=$((public_override_count + 1))
           case "$public_override_key" in
+            PUBLIC_GROUP_*|PUBLIC_GATHERING_V1|PUBLIC_SPINE_STAGE_V1|PUBLIC_SCENE_ART_V1|PUBLIC_ACCOUNTS_V1|PUBLIC_CLOUD_RECORDS_V1)
+              set_communicator_flag "$public_override_key" "$public_override_value" || { echo 'Unknown communicator flag.' >&2; return 1; } ;;
             PUBLIC_DIALOGUE_DOMAINS_V2) public_dialogue_domains_v2="$public_override_value" ;;
             PUBLIC_SCENE_ACTIONS_V2) public_scene_actions_v2="$public_override_value" ;;
             PUBLIC_SESSION_MEMORY_V2) public_session_memory_v2="$public_override_value" ;;
@@ -1163,6 +1220,12 @@ build_candidate_public_env() {
     public_target_previous_key_id="$public_source_previous_key_id"
   fi
 
+  # Cloud records belong to accounts; without them the API would refuse to start anyway.
+  if [ "$(communicator_value PUBLIC_CLOUD_RECORDS_V1)" = true ] && [ "$(communicator_value PUBLIC_ACCOUNTS_V1)" != true ]; then
+    echo 'Cloud records need accounts in the same colour.' >&2
+    return 1
+  fi
+
   {
     printf '%s\n' \
       'PUBLIC_ORIGIN=https://snow.xiaob.dev' \
@@ -1184,6 +1247,33 @@ build_candidate_public_env() {
     printf 'PUBLIC_OPENAI_PARAMETER_ADAPTER=%s\n' "$public_openai_parameter_adapter" || return 1
     printf 'PUBLIC_STORY_RECALL_RANK_V1=%s\nPUBLIC_STORY_ANNOTATIONS_V1=%s\n' \
       "$public_story_recall_rank_v1" "$public_story_annotations_v1" || return 1
+    for key in $communicator_keys; do
+      value=false
+      for assignment in $communicator_values; do
+        case "$assignment" in "$key="*) value="${assignment#*=}"; break ;; esac
+      done
+      printf '%s=%s\n' "$key" "$value" || return 1
+      if [ "$key" = PUBLIC_SPINE_STAGE_V1 ] && [ "$value" = true ]; then
+        if [ -n "$public_candidate_sha" ]; then
+          frozen_spine_root="/srv/project-snow/media/spine/releases/$public_candidate_sha/public"
+        fi
+        [ -n "$frozen_spine_root" ] || return 1
+        printf 'PUBLIC_SPINE_STAGE_ROOT=%s\n' "$frozen_spine_root" || return 1
+      fi
+      if [ "$key" = PUBLIC_SCENE_ART_V1 ] && [ "$value" = true ]; then
+        if [ -n "$public_candidate_sha" ]; then
+          frozen_scene_art_root="/srv/project-snow/media/scene-art/releases/$public_candidate_sha"
+        fi
+        [ -n "$frozen_scene_art_root" ] || return 1
+        printf 'PUBLIC_SCENE_ART_ROOT=%s\n' "$frozen_scene_art_root" || return 1
+      fi
+      if [ "$key" = PUBLIC_ACCOUNTS_V1 ] && [ "$value" = true ]; then
+        printf 'PUBLIC_ACCOUNT_EMAIL_FROM=admin@xiaob.dev\n' || return 1
+      fi
+      if [ "$key" = PUBLIC_CLOUD_RECORDS_V1 ] && [ "$value" = true ]; then
+        printf 'PUBLIC_CLOUD_OBJECT_ROOT=/srv/project-snow/cloud-records\n' || return 1
+      fi
+    done
     printf 'PROJECT_SNOW_STYLE_EXAMPLES=%s\n' "$style_examples" || return 1
     printf 'PROJECT_SNOW_STYLE_SIGNATURE_GUARD=%s\n' "$style_signature_guard" || return 1
     printf 'PROJECT_SNOW_STYLE_SIGNATURE_PROMPT=%s\n' "$style_signature_prompt" || return 1
@@ -1210,8 +1300,8 @@ build_candidate_public_env() {
     printf '%s\n' \
       'PUBLIC_TURNSTILE_HOSTNAME=snow.xiaob.dev' \
       'PUBLIC_TURNSTILE_MAX_AGE_SECONDS=300' \
-      'PUBLIC_PRIVACY_POLICY_VERSION=1.2.0' \
-      'PUBLIC_PRIVACY_EFFECTIVE_AT=2026-11-09' \
+      'PUBLIC_PRIVACY_POLICY_VERSION=2.0.0' \
+      'PUBLIC_PRIVACY_EFFECTIVE_AT=2026-12-10' \
       'PUBLIC_ATTRIBUTION_URL=/public/v1/attributions' \
       'PUBLIC_MAX_PROVIDER_CALLS_PER_ACTION=2' \
       'PUBLIC_BYOK_LIFETIME_HOURS=12' || return 1
@@ -1649,9 +1739,80 @@ sed -i '/^ORIGIN_TLS_ROOT=/d' "$candidate_env"
 printf 'ORIGIN_TLS_ROOT=%s\n' "$candidate_origin_tls_root" >> "$candidate_env"
 chmod 0600 "$candidate_env"
 
+# Accounts seal addresses, names, hosted keys and cloud records with these keys. They sit in a folder of their
+# own, which only the API and the mail worker mount, and staging stops while they are missing or readable by others.
+verify_account_keys() {
+  account_folder=/etc/project-snow/secrets/accounts
+  account_keys="$account_folder/public_account_keys"
+  [ -d "$account_folder" ] && [ ! -L "$account_folder" ] &&
+    [ "$(stat -c %u:%g:%a "$account_folder")" = 0:0:700 ] || {
+      echo 'Account keys need the root-only folder /etc/project-snow/secrets/accounts.' >&2
+      return 1
+    }
+  [ -f "$account_keys" ] && [ ! -L "$account_keys" ] && [ -s "$account_keys" ] || {
+    echo 'Account keys are missing.' >&2
+    return 1
+  }
+  case "$(stat -c %u:%g:%a:%h "$account_keys")" in
+    0:0:400:1|0:0:600:1) ;;
+    *) echo 'Account keys must be one root-only file.' >&2; return 1 ;;
+  esac
+  [ "$(wc -c < "$account_keys" | tr -d '[:space:]')" -le 4096 ] && [ "$(wc -l < "$account_keys" | tr -d '[:space:]')" -le 1 ] &&
+    LC_ALL=C grep -Eqx '[0-9A-Za-z._-]+:[A-Za-z0-9_-]{43}=?(,[0-9A-Za-z._-]+:[A-Za-z0-9_-]{43}=?)*' "$account_keys" || {
+      # The shape only: ids and 32-byte keys, newest first. The values never leave the file.
+      echo 'Account keys are malformed.' >&2
+      return 1
+    }
+}
+
+# From 2.0.0 the API signs in as project_snow_api, which may only read and write rows. Its password is one
+# root-only token; the owner's DSN stays out of the long-running API.
+verify_api_database_password() {
+  api_password=/etc/project-snow/secrets/api_database_password
+  [ -f "$api_password" ] && [ ! -L "$api_password" ] || {
+    echo 'The API database password is missing.' >&2
+    return 1
+  }
+  case "$(stat -c %u:%g:%a:%h "$api_password")" in
+    0:0:400:1|0:0:600:1) ;;
+    *) echo 'The API database password must be one root-only file.' >&2; return 1 ;;
+  esac
+  api_password_length="$(wc -c < "$api_password" | tr -d '[:space:]')"
+  [ "$api_password_length" -ge 32 ] && [ "$api_password_length" -le 512 ] &&
+    ! LC_ALL=C grep -q '[[:space:]]' "$api_password" || {
+      echo 'The API database password must be one token of 32 to 512 bytes.' >&2
+      return 1
+    }
+}
+
+# The API writes cloud records here as its own user (10001 in the image); nobody else may read them.
+verify_cloud_record_root() {
+  records=/srv/project-snow/cloud-records
+  [ -d "$records" ] && [ ! -L "$records" ] && [ "$(stat -c %u:%g:%a "$records")" = 10001:10001:700 ] || {
+    echo 'Cloud records need /srv/project-snow/cloud-records owned by 10001:10001 with mode 0700.' >&2
+    return 1
+  }
+}
+
 if [ -n "$candidate_media_root" ]; then
   candidate_public_env="$(mktemp "$public_env_root/public-$sha.candidate.XXXXXX")"
   build_candidate_public_env "$public_env_source" "$candidate_public_env" "$sha" || exit 66
+  if grep -Fqx 'PUBLIC_SPINE_STAGE_V1=true' "$candidate_public_env"; then
+    python3 "$(dirname "$0")/verify_spine_release.py" \
+      "/srv/project-snow/media/spine/releases/$sha" \
+      "$(dirname "$0")/candidate-flags/2.0.0-spine.sha256" --with-wardrobe || exit 72
+  fi
+  if grep -Fqx 'PUBLIC_SCENE_ART_V1=true' "$candidate_public_env"; then
+    python3 "$(dirname "$0")/verify_scene_art_release.py" \
+      "/srv/project-snow/media/scene-art/releases/$sha" \
+      "$(dirname "$0")/candidate-flags/2.0.0-scene-art.sha256" || exit 72
+  fi
+  if grep -Fqx 'PUBLIC_ACCOUNTS_V1=true' "$candidate_public_env"; then
+    verify_account_keys || exit 72
+  fi
+  if grep -Fqx 'PUBLIC_CLOUD_RECORDS_V1=true' "$candidate_public_env"; then
+    verify_cloud_record_root || exit 72
+  fi
   sed -i '/^PUBLIC_ENV_FILE=/d' "$candidate_env"
   printf 'PUBLIC_ENV_FILE=%s\n' "$candidate_public_env" >> "$candidate_env"
   sed -i '/^PUBLIC_DATA_ROOT=/d' "$candidate_env"
@@ -1659,6 +1820,8 @@ if [ -n "$candidate_media_root" ]; then
     "$candidate_data_root" "$candidate_media_version" "$candidate_media_root" >> "$candidate_env"
   chmod 0600 "$candidate_env"
 fi
+
+verify_api_database_password || exit 72
 
 service="public-api-$colour"
 python3 "$(dirname "$0")/maintenance.py" candidate-record --lock-held \
@@ -1673,7 +1836,11 @@ compose run --rm --no-deps "$service" \
   python -m backend.snow_app.data_loader --release-root "$candidate_data_root" --verify-only
 # Shared dependencies belong to their own maintenance lifecycle. Compose run
 # and up must never reconcile them from a candidate configuration snapshot.
-compose run --rm --no-deps "$service" alembic upgrade head
+# Only the owner migrates. Its DSN is mounted into this one-off run, never into the long-running API.
+compose run --rm --no-deps \
+  -v /etc/project-snow/secrets/public_database_url:/run/host-secrets/public_database_url:ro \
+  -e PUBLIC_DATABASE_URL_FILE=/run/project-snow-secrets/public_database_url \
+  "$service" alembic upgrade head
 postgres_ready=0
 attempt=0
 while [ "$attempt" -lt 30 ]; do
@@ -1754,6 +1921,16 @@ role_can_login="$(psql -X -U project_snow -d project_snow -At -v ON_ERROR_STOP=1
 PROJECT_SNOW_MAILER_ROLE
 then
   echo 'Feedback mailer database credential preparation failed.' >&2
+  exit 73
+fi
+# The API's own role (rows only, migration 0017) gets its password from the owner in a one-off run, after the
+# logging policy above is known to be safe. Only a SCRAM verifier reaches PostgreSQL; the shared database
+# service itself is not recreated or given new mounts.
+if ! compose run --rm --no-deps -T \
+  -v /etc/project-snow/secrets/public_database_url:/run/host-secrets/public_database_url:ro \
+  -e PUBLIC_DATABASE_URL_FILE=/run/project-snow-secrets/public_database_url \
+  "$service" python -m backend.snow_app.api_role; then
+  echo 'API database role preparation failed.' >&2
   exit 73
 fi
 # Default loading is stage-only: it creates/verifies the exact versioned

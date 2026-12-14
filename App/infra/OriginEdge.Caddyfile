@@ -20,7 +20,12 @@ https://:8443 {
 	@snow host snow.xiaob.dev
 	handle @snow {
 		header -Server
-		request_body {
+		@group_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize
+		@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize
+		request_body @group_calls {
+			max_size 2097152
+		}
+		request_body @other_calls {
 			max_size 65536
 		}
 		reverse_proxy http://caddy:8080

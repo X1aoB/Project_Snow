@@ -1,0 +1,695 @@
+[
+  {
+    "name": "fresh_text",
+    "definition": "chatEnvelope",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "chat": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "provider": "synthetic",
+        "model": "synthetic-model",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "members": [
+          "000000000001",
+          "000000000002"
+        ],
+        "former_members": [],
+        "round_seq": 1,
+        "communication_channel": "text",
+        "mention": "000000000001",
+        "content_blocks": [
+          {
+            "type": "message",
+            "text": "合成测试输入"
+          }
+        ],
+        "recent_history": [],
+        "history_summary": "",
+        "summary_through_seq": 0,
+        "state_package": "synthetic-not-a-valid-signature",
+        "local_day_key": "2026-11-02",
+        "credential": "synthetic-credential-placeholder"
+      }
+    }
+  },
+  {
+    "name": "fresh_gathering",
+    "definition": "chatEnvelope",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "chat": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "provider": "synthetic",
+        "model": "synthetic-model",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "members": [
+          "000000000001",
+          "000000000002"
+        ],
+        "former_members": [],
+        "round_seq": 1,
+        "communication_channel": "in_person",
+        "mention": "000000000001",
+        "content_blocks": [
+          {
+            "type": "speech",
+            "text": "合成聚会输入"
+          }
+        ],
+        "recent_history": [],
+        "history_summary": "",
+        "summary_through_seq": 0,
+        "state_package": "synthetic-not-a-valid-signature",
+        "local_day_key": "2026-11-02",
+        "credential": "synthetic-credential-placeholder",
+        "gathering_id": "30000000-0000-4000-8000-000000000001",
+        "participants": [
+          "000000000001",
+          "000000000002"
+        ]
+      }
+    }
+  },
+  {
+    "name": "recovery_no_credential",
+    "definition": "chatEnvelope",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "chat": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "provider": "synthetic",
+        "model": "synthetic-model",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "members": [
+          "000000000001",
+          "000000000002"
+        ],
+        "former_members": [],
+        "round_seq": 1,
+        "communication_channel": "text",
+        "mention": "000000000001",
+        "content_blocks": [
+          {
+            "type": "message",
+            "text": "合成测试输入"
+          }
+        ],
+        "recent_history": [],
+        "history_summary": "",
+        "summary_through_seq": 0,
+        "state_package": "synthetic-not-a-valid-signature",
+        "local_day_key": "2026-11-02"
+      }
+    }
+  },
+  {
+    "name": "text_result",
+    "definition": "result",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "request_id": "20000000-0000-4000-8000-000000000001",
+      "group_id": "10000000-0000-4000-8000-000000000001",
+      "communication_channel": "text",
+      "disposition": "complete",
+      "utterances": [
+        {
+          "utterance_index": 0,
+          "character_id": "000000000001",
+          "content_blocks": [
+            {
+              "type": "message",
+              "text": "合成回复"
+            }
+          ],
+          "used_document_ids": []
+        }
+      ],
+      "usage": {
+        "accounting_status": "confirmed",
+        "provider_calls": 1,
+        "input_tokens": 10,
+        "output_tokens": 10,
+        "total_tokens": 20
+      },
+      "unavailable_members": [],
+      "idempotent_replay": false
+    }
+  },
+  {
+    "name": "group_round",
+    "definition": "historyRound",
+    "value": {
+      "round_id": "20000000-0000-4000-8000-000000000001",
+      "round_seq": 1,
+      "communication_channel": "text",
+      "status": "complete",
+      "user": {
+        "content_blocks": [
+          {
+            "type": "message",
+            "text": "合成测试输入"
+          }
+        ],
+        "created_at": "2026-11-02T12:00:00-05:00"
+      },
+      "utterances": [
+        {
+          "speaker": "000000000001",
+          "content_blocks": [
+            {
+              "type": "message",
+              "text": "合成回复"
+            }
+          ],
+          "created_at": "2026-11-02T12:00:00-05:00"
+        }
+      ]
+    }
+  },
+  {
+    "name": "summary_request",
+    "definition": "summaryEnvelope",
+    "value": {
+      "protocol": "public-group-summary-v1",
+      "summary": {
+        "request_id": "20000000-0000-4000-8000-000000000002",
+        "provider": "synthetic",
+        "model": "synthetic-model",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "members": [
+          "000000000001",
+          "000000000002"
+        ],
+        "former_members": [],
+        "history_summary": "",
+        "summary_through_seq": 0,
+        "target_through_seq": 1,
+        "recent_history": [
+          {
+            "round_id": "20000000-0000-4000-8000-000000000001",
+            "round_seq": 1,
+            "communication_channel": "text",
+            "status": "complete",
+            "user": {
+              "content_blocks": [
+                {
+                  "type": "message",
+                  "text": "合成测试输入"
+                }
+              ],
+              "created_at": "2026-11-02T12:00:00-05:00"
+            },
+            "utterances": [
+              {
+                "speaker": "000000000001",
+                "content_blocks": [
+                  {
+                    "type": "message",
+                    "text": "合成回复"
+                  }
+                ],
+                "created_at": "2026-11-02T12:00:00-05:00"
+              }
+            ]
+          }
+        ],
+        "credential": "synthetic-credential-placeholder"
+      }
+    }
+  },
+  {
+    "name": "group_snapshot",
+    "definition": "snapshot",
+    "value": {
+      "endpoint": "/public/v2/group/chat/stream",
+      "envelope": {
+        "protocol": "public-group-chat-v1",
+        "chat": {
+          "request_id": "20000000-0000-4000-8000-000000000001",
+          "provider": "synthetic",
+          "model": "synthetic-model",
+          "group_id": "10000000-0000-4000-8000-000000000001",
+          "members": [
+            "000000000001",
+            "000000000002"
+          ],
+          "former_members": [],
+          "round_seq": 1,
+          "communication_channel": "text",
+          "mention": "000000000001",
+          "content_blocks": [
+            {
+              "type": "message",
+              "text": "合成测试输入"
+            }
+          ],
+          "recent_history": [],
+          "history_summary": "",
+          "summary_through_seq": 0,
+          "state_package": "synthetic-not-a-valid-signature",
+          "local_day_key": "2026-11-02"
+        }
+      }
+    }
+  },
+  {
+    "name": "summary_snapshot",
+    "definition": "snapshot",
+    "value": {
+      "endpoint": "/public/v2/group/chat/summarize",
+      "envelope": {
+        "protocol": "public-group-summary-v1",
+        "summary": {
+          "request_id": "20000000-0000-4000-8000-000000000002",
+          "provider": "synthetic",
+          "model": "synthetic-model",
+          "group_id": "10000000-0000-4000-8000-000000000001",
+          "members": [
+            "000000000001",
+            "000000000002"
+          ],
+          "former_members": [],
+          "history_summary": "",
+          "summary_through_seq": 0,
+          "target_through_seq": 1,
+          "recent_history": [
+            {
+              "round_id": "20000000-0000-4000-8000-000000000001",
+              "round_seq": 1,
+              "communication_channel": "text",
+              "status": "complete",
+              "user": {
+                "content_blocks": [
+                  {
+                    "type": "message",
+                    "text": "合成测试输入"
+                  }
+                ],
+                "created_at": "2026-11-02T12:00:00-05:00"
+              },
+              "utterances": [
+                {
+                  "speaker": "000000000001",
+                  "content_blocks": [
+                    {
+                      "type": "message",
+                      "text": "合成回复"
+                    }
+                  ],
+                  "created_at": "2026-11-02T12:00:00-05:00"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "first_gathering_block",
+    "definition": "sse",
+    "value": {
+      "event": "committed_block",
+      "data": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "communication_channel": "in_person",
+        "utterance_index": 0,
+        "character_id": "000000000001",
+        "sequence": 0,
+        "block_index": 0,
+        "block": {
+          "type": "speech",
+          "text": "合成聚会回复"
+        },
+        "performance": {
+          "expression_state": "happy",
+          "stage_motion": "none"
+        }
+      }
+    }
+  },
+  {
+    "name": "summary_result",
+    "definition": "summaryResult",
+    "value": {
+      "protocol": "public-group-summary-v1",
+      "request_id": "20000000-0000-4000-8000-000000000002",
+      "group_id": "10000000-0000-4000-8000-000000000001",
+      "summary": "合成摘要",
+      "summary_through_seq": 1,
+      "usage": {
+        "accounting_status": "confirmed",
+        "provider_calls": 1,
+        "input_tokens": 10,
+        "output_tokens": 10,
+        "total_tokens": 20
+      },
+      "idempotent_replay": false
+    }
+  },
+  {
+    "name": "model_text",
+    "definition": "modelTextOutput",
+    "value": {
+      "utterances": [
+        {
+          "speaker": "000000000001",
+          "content_blocks": [
+            {
+              "type": "message",
+              "text": "合成回复"
+            }
+          ],
+          "used_document_ids": []
+        }
+      ],
+      "uncertainties": []
+    }
+  },
+  {
+    "name": "meta_row",
+    "definition": "metaRow",
+    "value": {
+      "key": "global",
+      "historyEpoch": 1,
+      "writerFence": 1,
+      "clearPending": false
+    }
+  },
+  {
+    "name": "group_row",
+    "definition": "groupRow",
+    "value": {
+      "groupId": "10000000-0000-4000-8000-000000000001",
+      "title": "合成群",
+      "members": [
+        "000000000001",
+        "000000000002"
+      ],
+      "formerMembers": [],
+      "epoch": "40000000-0000-4000-8000-000000000001",
+      "membershipRevision": 0,
+      "createdAt": "2026-11-02T12:00:00-05:00",
+      "updatedAt": "2026-11-02T12:00:00-05:00",
+      "lastMessageAt": "2026-11-02T12:00:00-05:00",
+      "summary": "",
+      "summaryThroughSeq": 0,
+      "nextSeq": 3,
+      "nextRoundSeq": 2
+    }
+  },
+  {
+    "name": "character_message_row",
+    "definition": "messageRow",
+    "value": {
+      "id": "20000000-0000-4000-8000-000000000001:0",
+      "groupId": "10000000-0000-4000-8000-000000000001",
+      "seq": 2,
+      "roundSeq": 1,
+      "channel": "text",
+      "role": "character",
+      "characterId": "000000000001",
+      "contentBlocks": [
+        {
+          "type": "message",
+          "text": "合成回复"
+        }
+      ],
+      "requestId": "20000000-0000-4000-8000-000000000001",
+      "utteranceIndex": 0,
+      "status": "final",
+      "createdAt": "2026-11-02T12:00:00-05:00"
+    }
+  },
+  {
+    "name": "user_message_row",
+    "definition": "messageRow",
+    "value": {
+      "id": "20000000-0000-4000-8000-000000000001:-1",
+      "groupId": "10000000-0000-4000-8000-000000000001",
+      "seq": 1,
+      "roundSeq": 1,
+      "channel": "text",
+      "role": "user",
+      "characterId": null,
+      "contentBlocks": [
+        {
+          "type": "message",
+          "text": "合成输入"
+        }
+      ],
+      "requestId": "20000000-0000-4000-8000-000000000001",
+      "utteranceIndex": -1,
+      "status": "final",
+      "createdAt": "2026-11-02T12:00:00-05:00"
+    }
+  },
+  {
+    "name": "request_record_row",
+    "definition": "recordRow",
+    "value": {
+      "requestId": "20000000-0000-4000-8000-000000000001",
+      "groupId": "10000000-0000-4000-8000-000000000001",
+      "operation": "chat",
+      "snapshot": {
+        "endpoint": "/public/v2/group/chat/stream",
+        "envelope": {
+          "protocol": "public-group-chat-v1",
+          "chat": {
+            "request_id": "20000000-0000-4000-8000-000000000001",
+            "provider": "synthetic",
+            "model": "synthetic-model",
+            "group_id": "10000000-0000-4000-8000-000000000001",
+            "members": [
+              "000000000001",
+              "000000000002"
+            ],
+            "former_members": [],
+            "round_seq": 1,
+            "communication_channel": "text",
+            "mention": "000000000001",
+            "content_blocks": [
+              {
+                "type": "message",
+                "text": "合成测试输入"
+              }
+            ],
+            "recent_history": [],
+            "history_summary": "",
+            "summary_through_seq": 0,
+            "state_package": "synthetic-not-a-valid-signature",
+            "local_day_key": "2026-11-02"
+          }
+        }
+      },
+      "phase": "pending",
+      "historyEpoch": 1,
+      "groupEpoch": "40000000-0000-4000-8000-000000000001",
+      "membershipRevision": 0,
+      "writerFence": 1,
+      "committedSequences": [],
+      "usage": null,
+      "errorCode": "",
+      "createdAt": "2026-11-02T12:00:00-05:00",
+      "updatedAt": "2026-11-02T12:00:00-05:00"
+    }
+  },
+  {
+    "name": "model_gathering",
+    "definition": "modelGatheringOutput",
+    "value": {
+      "utterances": [
+        {
+          "speaker": "000000000001",
+          "content_blocks": [
+            {
+              "type": "speech",
+              "text": "合成聚会回复"
+            }
+          ],
+          "used_document_ids": [],
+          "expression_state": "happy",
+          "stage_motion": "none"
+        }
+      ],
+      "uncertainties": []
+    }
+  },
+  {
+    "name": "model_summary",
+    "definition": "modelSummaryOutput",
+    "value": {
+      "summary": "合成摘要"
+    }
+  },
+  {
+    "name": "gathering_result",
+    "definition": "result",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "request_id": "20000000-0000-4000-8000-000000000001",
+      "group_id": "10000000-0000-4000-8000-000000000001",
+      "communication_channel": "in_person",
+      "disposition": "complete",
+      "utterances": [
+        {
+          "utterance_index": 0,
+          "character_id": "000000000001",
+          "content_blocks": [
+            {
+              "type": "speech",
+              "text": "合成聚会回复"
+            }
+          ],
+          "used_document_ids": [],
+          "performance": {
+            "expression_state": "happy",
+            "stage_motion": "none"
+          }
+        }
+      ],
+      "usage": {
+        "accounting_status": "confirmed",
+        "provider_calls": 1,
+        "input_tokens": 10,
+        "output_tokens": 10,
+        "total_tokens": 20
+      },
+      "unavailable_members": [],
+      "idempotent_replay": false
+    }
+  },
+  {
+    "name": "partial_result",
+    "definition": "result",
+    "value": {
+      "protocol": "public-group-chat-v1",
+      "request_id": "20000000-0000-4000-8000-000000000001",
+      "group_id": "10000000-0000-4000-8000-000000000001",
+      "communication_channel": "text",
+      "disposition": "partial",
+      "utterances": [
+        {
+          "utterance_index": 0,
+          "character_id": "000000000001",
+          "content_blocks": [
+            {
+              "type": "message",
+              "text": "合成回复"
+            }
+          ],
+          "used_document_ids": []
+        }
+      ],
+      "usage": {
+        "accounting_status": "confirmed",
+        "provider_calls": 1,
+        "input_tokens": 10,
+        "output_tokens": 10,
+        "total_tokens": 20
+      },
+      "unavailable_members": [],
+      "idempotent_replay": false
+    }
+  },
+  {
+    "name": "progress_event",
+    "definition": "sse",
+    "value": {
+      "event": "progress",
+      "data": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "phase": "retrieving",
+        "elapsed_ms": 2
+      }
+    }
+  },
+  {
+    "name": "error_event",
+    "definition": "sse",
+    "value": {
+      "event": "error",
+      "data": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "code": "generation_validation",
+        "stage": "generation_validation",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "name": "state_event",
+    "definition": "sse",
+    "value": {
+      "event": "state",
+      "data": {
+        "protocol": "public-group-chat-v1",
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "communication_channel": "in_person",
+        "disposition": "complete",
+        "utterances": [
+          {
+            "utterance_index": 0,
+            "character_id": "000000000001",
+            "content_blocks": [
+              {
+                "type": "speech",
+                "text": "合成聚会回复"
+              }
+            ],
+            "used_document_ids": [],
+            "performance": {
+              "expression_state": "happy",
+              "stage_motion": "none"
+            }
+          }
+        ],
+        "usage": {
+          "accounting_status": "confirmed",
+          "provider_calls": 1,
+          "input_tokens": 10,
+          "output_tokens": 10,
+          "total_tokens": 20
+        },
+        "unavailable_members": [],
+        "idempotent_replay": false
+      }
+    }
+  },
+  {
+    "name": "later_gathering_block",
+    "definition": "sse",
+    "value": {
+      "event": "committed_block",
+      "data": {
+        "request_id": "20000000-0000-4000-8000-000000000001",
+        "group_id": "10000000-0000-4000-8000-000000000001",
+        "communication_channel": "in_person",
+        "utterance_index": 0,
+        "character_id": "000000000001",
+        "sequence": 1,
+        "block_index": 1,
+        "block": {
+          "type": "action",
+          "text": "合成角色动作"
+        }
+      }
+    }
+  },
+  {
+    "name": "capability",
+    "definition": "capability",
+    "value": {
+      "enabled": false,
+      "gathering_enabled": true,
+      "protocol": "public-group-chat-v1",
+      "summary_protocol": "public-group-summary-v1",
+      "warn_members_over": 5,
+      "max_utterances": 3,
+      "max_speakers_on_stage": 3
+    }
+  }
+]

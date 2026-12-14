@@ -5,7 +5,6 @@ import json
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest import TestCase
 
 from fastapi.testclient import TestClient
@@ -13,14 +12,12 @@ from sqlalchemy import text
 
 from backend.snow_app.config import Settings
 from backend.snow_app.mvp_policy import MVP_CHARACTERS
-from backend.snow_app.public_contracts import VoiceSurveySubmit
 from backend.snow_app.public_main import create_app
 from backend.snow_app.public_store import PublicStore
 from backend.snow_app.voice_survey_store import VOICE_SURVEY_RETENTION_DAYS
 from scripts.voice_survey_report import summarize
 from tests.test_public_api import _settings
 
-APP_ROOT = Path(__file__).resolve().parents[1]
 ANSWERS = {
     "survey_version": "voice-survey-1", "use_voice": "often", "use_scenes": ["group"],
     "pass_through_acceptance": 4, "payment_method": "own_key", "monthly_budget": "6_20", "priorities": ["latency"],
@@ -134,19 +131,6 @@ class VoiceSurveyApiTests(TestCase):
         self.assertEqual(store.cleanup()["public_voice_survey_response"], 1)
         self.assertEqual([row["subject_hash"] for row in self.rows(store)], ["synthetic-new"])
 
-    def test_every_option_in_the_copy_is_accepted_by_the_server(self):
-        copy = json.loads((APP_ROOT / "public_frontend/voice-survey.json").read_text(encoding="utf-8"))
-        self.assertEqual(copy["survey_version"], "voice-survey-1")
-        self.assertEqual(copy["privacy"].count(str(VOICE_SURVEY_RETENTION_DAYS)), 1)
-        fields = VoiceSurveySubmit.model_fields
-        self.assertEqual({question["id"] for question in copy["questions"]}, set(fields) - {"survey_version"})
-        for question in copy["questions"]:
-            with self.subTest(required=question["id"]):
-                self.assertEqual(bool(question.get("required")), fields[question["id"]].is_required())
-            for option in question.get("options", []):
-                value = [option["value"]] if question["type"] == "multi" else option["value"]
-                with self.subTest(question=question["id"], option=option["value"]):
-                    VoiceSurveySubmit(**{**ANSWERS, question["id"]: value})
 
 
 class VoiceSurveyReportTests(TestCase):

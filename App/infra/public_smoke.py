@@ -47,6 +47,7 @@ def run(
     mode: str,
     public_host: str = PUBLIC_HOST,
     allow_private_health: bool = False,
+    owner_only: bool = False,
 ) -> None:
     base = base.rstrip("/")
     if mode not in {"internal", "public"}:
@@ -59,6 +60,16 @@ def run(
     checks = COMMON_JSON_CHECKS + (
         INTERNAL_ONLY_JSON_CHECKS if mode == "internal" else ()
     )
+    if owner_only:
+        if mode != "public" or allow_private_health:
+            raise ValueError("owner smoke requires hardened public mode")
+        # Direct internal smoke already exercised the staged catalogue. The
+        # unauthenticated gateway must not hand it out after a switch.
+        checks = COMMON_JSON_CHECKS[:1]
+        for path in ("/", "/app.js", "/public/v1/config", "/public/v1/characters", "/public/v2/records"):
+            status, payload = get(base, path, host=host)
+            if status != 503 or (path.startswith("/public/") and payload != {"code": "site_waiting"}):
+                raise SmokeFailure(f"owner access failed for {path}: status={status}")
     for path, field, expected in checks:
         status, payload = get(base, path, host=host)
         if status != 200 or payload.get(field) != expected:
@@ -87,15 +98,17 @@ def main() -> int:
         action="store_true",
         help="legacy rollback only: do not require ready/full to be hidden",
     )
+    parser.add_argument("--owner-only", action="store_true")
     args = parser.parse_args()
     run(
         base=args.base,
         mode=args.mode,
         public_host=args.public_host,
         allow_private_health=args.allow_private_health,
+        owner_only=args.owner_only,
     )
     scope = (
-        "live/config/characters"
+        "live and owner-only boundary" if args.owner_only else "live/config/characters"
         if args.mode == "public"
         else "live/ready/full/config/characters"
     )

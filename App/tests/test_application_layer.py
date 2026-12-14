@@ -17,7 +17,7 @@ import backend.snow_app.repository as snow_repository
 from backend.snow_app.chat_store import ConversationStore
 from backend.snow_app.config import Settings
 from backend.snow_app.contracts import MVPChatRequest
-from backend.snow_app.main import app, get_repository, repository
+from tests.isolated_main import root as private_root, snow_main
 from backend.snow_app.mvp_policy import MVP_CHARACTERS, question_bank
 from backend.snow_app.mvp_service import (
     MVPProviderError,
@@ -47,6 +47,16 @@ from pipelines.extract_relation_candidates import (
     validate_relation_candidate,
 )
 from pipelines.review_relation_candidates import validate_review_response
+
+app, get_repository, repository = snow_main.app, snow_main.get_repository, snow_main.repository
+
+
+def test_local_app_import_uses_only_disposable_databases():
+    assert snow_main.settings.runtime_root == private_root.resolve()
+    assert snow_main.settings.data_root == (private_root / "Data").resolve()
+    service = snow_main.mvp_service
+    for store in (service.conversation_store, service.user_fact_store, snow_main.agent_store):
+        assert store.database_path.parent == (private_root / "chat").resolve()
 
 
 class ApplicationLayerTests(unittest.TestCase):
@@ -3968,6 +3978,29 @@ class ApplicationLayerTests(unittest.TestCase):
         self.assertEqual(blocks[0], {"type": "message", "text": "先把这句话好好告诉你。"})
         self.assertEqual(blocks[1]["type"], "sticker")
         self.assertEqual(blocks[1]["asset_id"], "valid_asset_1")
+
+    def test_a_voice_message_is_asked_for_only_when_the_visitor_asked_and_only_in_the_communicator(self) -> None:
+        service = MVPService(self.settings, self.repository)
+        reply = self._communication_model_payload("好，我说给你听。", "message")
+        prompts = []
+
+        def answer(system_prompt, user_prompt, **_kwargs):
+            prompts.append(system_prompt)
+            return reply, {"total_tokens": 3}
+
+        with patch.object(service, "chat_enabled", return_value=True), patch.object(
+            service, "_views", return_value={"ca0144ccd81b": {"character_id": "ca0144ccd81b"}}
+        ), patch.object(service, "_call_model", side_effect=answer):
+            for session, voice in (("voice-message-asked", True), ("voice-message-plain", False)):
+                service.chat("ca0144ccd81b", "给我发条语音吧。", session_id=session, communication_channel="text",
+                             thinking_decision={"max_provider_http_calls": 1}, voice_message=voice)
+            service.chat("ca0144ccd81b", "你好。", session_id="voice-message-in-person", communication_channel="in_person",
+                         thinking_decision={"max_provider_http_calls": 1}, voice_message=True)
+        asked, plain, face_to_face = prompts
+        self.assertIn("【语音消息｜本轮】", asked)
+        self.assertIn("不超过 80 个字", asked)
+        self.assertNotIn("【语音消息｜本轮】", plain)
+        self.assertNotIn("【语音消息｜本轮】", face_to_face)
 
     def test_mvp_successful_empty_response_gets_one_controlled_recovery(self) -> None:
         service = MVPService(self.settings, self.repository)

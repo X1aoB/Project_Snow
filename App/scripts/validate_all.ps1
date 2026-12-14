@@ -16,7 +16,7 @@ $env:PYTHONPATH = $appRoot
 
 Push-Location $appRoot
 try {
-    & $Python -m pytest tests -m 'not runtime_data' --ignore=tests/test_public_frontend_e2e.py --ignore=tests/test_public_frontend_reliability.py -q
+    & $Python -m pytest tests -m 'not runtime_data' --ignore=tests/browser -q
     if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
     if ($RuntimeData) {
         if (-not (Test-Path -LiteralPath (Join-Path $appRoot 'runtime/manifest.json'))) {
@@ -31,7 +31,7 @@ try {
         $previousE2E = $env:RUN_PUBLIC_E2E
         try {
             $env:RUN_PUBLIC_E2E = '1'
-            & $Python -m pytest tests/test_public_frontend_e2e.py tests/test_public_frontend_reliability.py -q
+            & $Python scripts/ci_suites.py browser
             if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed.' }
         } finally {
             if ($null -eq $previousE2E) { Remove-Item Env:RUN_PUBLIC_E2E -ErrorAction SilentlyContinue }

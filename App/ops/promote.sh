@@ -9,6 +9,11 @@ expected_sha="${2:-}"
 case "$colour" in blue|green) ;; *) exit 64 ;; esac
 rollback_mode="${PROJECT_SNOW_ROLLBACK_MODE:-0}"
 case "$rollback_mode" in 0|1) ;; *) echo 'Invalid internal rollback mode.' >&2; exit 64 ;; esac
+freeze=/srv/project-snow/releases/forward-freeze-2.0.0
+if [ "$rollback_mode" = 0 ] && { [ -e "$freeze" ] || [ -L "$freeze" ]; }; then
+  echo '2.0.0 is frozen. Forward promotion is on hold.' >&2
+  exit 78
+fi
 
 # Keep this gate inside the target checkout as well as in the root release
 # runner.  The predecessor runner may survive a power loss after checking out
@@ -2169,19 +2174,31 @@ switch_edge() {
   set -- "$@" egress-proxy
   edge_managed_services="$*"
   edge_persistent_routing=0
+  edge_owner_only=false
   if grep -F 'import /etc/project-snow-routing/upstream.caddy' "$edge_config_root/infra/Caddyfile" >/dev/null 2>&1; then
     edge_persistent_routing=1
     edge_route_plan="$(python3 "$(dirname "$0")/routing.py" prepare \
       --environment "$edge_env" --configuration "$edge_config_root" --colour "$edge_colour" \
       --services "$@")" || return 1
     edge_recreate_services="$(printf '%s\n' "$edge_route_plan" | jq -r '.recreate[]')" || return 1
+    edge_owner_only="$(printf '%s\n' "$edge_route_plan" | jq -r '.owner_only')" || return 1
     set -- $edge_recreate_services
   elif [ -e "$runtime_root/routing/upstream.caddy" ] || [ -L "$runtime_root/routing/upstream.caddy" ]; then
     python3 "$(dirname "$0")/routing.py" legacy \
       --environment "$edge_env" --configuration "$edge_config_root" --colour "$edge_colour" \
       --services "$@" >/dev/null || return 1
   fi
-  if [ "$#" -gt 0 ]; then
+  if [ "$edge_owner_only" = true ]; then
+    if [ "$#" -gt 0 ]; then
+      SNOW_UPSTREAM="public-api-$edge_colour:8000" \
+        docker compose --env-file "$edge_env" -f "$edge_config_root/compose.prod.yml" \
+        -f "$runtime_root/routing/owner/overlay.json" --profile "$edge_colour" \
+        up -d --no-deps --force-recreate "$@" || return 1
+    fi
+  elif [ -e "$runtime_root/routing/owner" ] || [ -L "$runtime_root/routing/owner" ]; then
+    echo 'The route plan did not retain the owner-only gateway.' >&2
+    return 1
+  elif [ "$#" -gt 0 ]; then
     SNOW_UPSTREAM="public-api-$edge_colour:8000" \
       docker compose --env-file "$edge_env" -f "$edge_config_root/compose.prod.yml" --profile "$edge_colour" \
       up -d --no-deps --force-recreate "$@" || return 1
@@ -2577,7 +2594,10 @@ if [ "$target_allow_origin" -ne 1 ] && [ "$target_has_origin_edge" -eq 1 ]; then
   fi
 fi
 post_switch_smoke_ok=1
-if [ "$legacy_rollback_compat" -eq 1 ]; then
+if [ "$edge_owner_only" = true ]; then
+  compose exec -T "$service" python - http://caddy:8080 --mode public --owner-only \
+    < "$smoke_script" || post_switch_smoke_ok=0
+elif [ "$legacy_rollback_compat" -eq 1 ]; then
   compose exec -T "$service" python - http://caddy:8080 --mode public \
     --allow-private-health < "$smoke_script" || post_switch_smoke_ok=0
 else

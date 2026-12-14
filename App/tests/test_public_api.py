@@ -769,6 +769,34 @@ class PublicAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 415)
 
+    def test_production_games_reject_missing_or_preview_credentials_without_dispatch(self):
+        settings = replace(self.settings, allow_insecure_dev=False, turnstile_secret="turnstile-test",
+                           neo4j_password="neo4j-test", group_chat_v1=True, gathering_v1=True,
+                           dialogue_domains_v2=True, scene_actions_v2=True, session_memory_v2=True)
+        with (patch("backend.snow_app.public_media.PublicMediaCatalog.verify", return_value={"status":"ok"}),
+              patch("backend.snow_app.public_stickers.PublicStickerCatalog.verify", return_value={"status":"ok","sticker_count":363})):
+            app = create_app(settings, self.internal_settings, self.store)
+        app.state.chat_service.mvp.views_path = self.app.state.chat_service.mvp.views_path
+        with TestClient(app, base_url="https://snow.xiaob.dev") as client:
+            config = client.get("/public/v1/config").json()
+            self.assertTrue(config["group_chat"]["features"]["activities"])
+            self.assertNotIn("local_connected", config)
+            self.assertNotIn("offline_preview", config)
+            self.assertNotIn("local_preview", config["group_chat"])
+            request = {"request_id": str(uuid4()), "phase": "react", "kind": "truth",
+                       "participants": [MVP_CHARACTERS[0].character_id], "question": "喜欢的颜色？",
+                       "provider": "openai", "model": "general-chat"}
+            url = "/public/v2/activities/play"
+            headers = {"Origin": "https://snow.xiaob.dev"}
+            with patch("backend.snow_app.local_activities.BudgetedProvider") as provider:
+                self.assertEqual(client.post(url, headers=headers, json=request).status_code, 422)
+                for token in ("snow-local-demo-session-credential", "unissued-credential-000000"):
+                    rejected = client.post(url, headers=headers, json={**request, "credential": token})
+                    self.assertEqual(rejected.status_code, 401)
+                    self.assertEqual(rejected.json()["detail"]["code"], "credential_invalid")
+                self.assertNotEqual(client.post(url, json=request, headers={"Origin": "https://example.invalid"}).status_code, 200)
+                provider.assert_not_called()
+
     def test_anonymous_cookie_is_securely_scoped_in_production(self) -> None:
         production_settings = replace(
             self.settings,
@@ -1144,7 +1172,8 @@ class PublicAPITests(TestCase):
             self.assertEqual(enabled_client.get("/public/v1/config").json()["credential_policy"]["retention"], {
                 "enabled": True,
                 "notice_version": "credential-retention-1",
-                "options": ["2h", "24h", "3d", "7d"],
+                "default": "30d",
+                "options": ["2h", "24h", "3d", "7d", "30d"],
                 "storage": "localStorage",
             })
             missing_notice = enabled_client.post(
@@ -1204,7 +1233,7 @@ class PublicAPITests(TestCase):
         enabled_app = create_app(enabled_settings, self.internal_settings, self.store)
         enabled_client = TestClient(enabled_app)
         try:
-            for retention, hours in (("2h", 2), ("24h", 24), ("3d", 72), ("7d", 168)):
+            for retention, hours in (("2h", 2), ("24h", 24), ("3d", 72), ("7d", 168), ("30d", 720)):
                 with self.subTest(retention=retention):
                     response = enabled_client.post(
                         "/public/v1/byok/session",
@@ -1240,6 +1269,30 @@ class PublicAPITests(TestCase):
             json={"provider": "openai", "credential": credential, "request_id": str(uuid4())},
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_model_catalogue_cache_opens_each_credential_and_only_charges_discovery(self):
+        import httpx
+
+        token, _ = self._byok()
+        response = httpx.Response(200, json={"data": [{"id": "gpt-fixture", "created": 8}, {"id": "opaque"}]})
+        route = "/public/v1/byok/models"
+        headers = {"Origin": "http://testserver"}
+        body = {"credential": token, "provider": "openai", "request_id": str(uuid4())}
+        with patch.object(self.app.state.provider_http, "get", return_value=response) as get, \
+             patch.object(self.store, "consume_limits", wraps=self.store.consume_limits) as limits:
+            first = self.client.post(route, headers=headers, json=body)
+            again = self.client.post(route, headers=headers, json={**body, "request_id": str(uuid4())})
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(again.json(), first.json())
+            self.assertEqual(first.json()["models"], ["gpt-fixture", "opaque"])
+            self.assertEqual(first.json()["default_model"], "gpt-fixture")
+            self.assertTrue(first.json()["manual_model_allowed"])
+            with TestClient(self.app) as other:
+                self.assertEqual(other.post(route, headers=headers, json=body).status_code, 401)
+            get.assert_awaited_once()
+            buckets = [name for call in limits.call_args_list for name, _, _ in call.args[1]]
+            self.assertEqual(buckets.count("model_discovery_hour"), 1)
+            self.assertEqual(set(buckets), {"byok_ip_hour", "byok_ip_day", "model_discovery_hour"})
 
     def test_byok_revoke_invalidates_retention_credential_for_same_cookie(self) -> None:
         self.client.get("/public/v1/config")

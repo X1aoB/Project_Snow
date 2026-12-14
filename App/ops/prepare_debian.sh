@@ -119,6 +119,27 @@ secure_existing_file /etc/project-snow/secrets/feedback_smtp_password
 touch /etc/project-snow/secrets/feedback_smtp_password
 chown root:root /etc/project-snow/secrets/feedback_smtp_password
 chmod 0400 /etc/project-snow/secrets/feedback_smtp_password
+# 2.0.0: the API signs in as project_snow_api (rows only); ops/deploy.sh gives the role this password.
+secure_existing_file /etc/project-snow/secrets/api_database_password
+if [ ! -e /etc/project-snow/secrets/api_database_password ]; then
+  umask 077
+  openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' > /etc/project-snow/secrets/api_database_password
+fi
+chown root:root /etc/project-snow/secrets/api_database_password
+chmod 0600 /etc/project-snow/secrets/api_database_password
+# 2.0.0 account keys seal addresses, names, hosted keys and cloud records. Never replace an existing file:
+# without its keys nothing sealed opens again. Keep a copy outside the host.
+install -o root -g root -m 0700 -d /etc/project-snow/secrets/accounts
+secure_existing_file /etc/project-snow/secrets/accounts/public_account_keys
+if [ ! -e /etc/project-snow/secrets/accounts/public_account_keys ]; then
+  umask 077
+  printf '%s:%s\n' "$(date -u +%Y-%m)" "$(openssl rand -base64 32 | tr '+/' '-_')" \
+    > /etc/project-snow/secrets/accounts/public_account_keys
+fi
+chown root:root /etc/project-snow/secrets/accounts/public_account_keys
+chmod 0400 /etc/project-snow/secrets/accounts/public_account_keys
+# Sealed cloud records, written by the API's own user (10001 in the image).
+install -o 10001 -g 10001 -m 0700 -d /srv/project-snow/cloud-records
 
 root_ssh_directory=/root/.ssh
 root_authorized_keys="$root_ssh_directory/authorized_keys"

@@ -48,14 +48,14 @@ def ignored_context_path(path: Path) -> bool:
     return "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo", ".pyd"}
 
 
-def file_inventory(root: Path, *, context: bool = False) -> dict[str, str]:
+def file_inventory(root: Path, *, context: bool = False, omit_dirs=()) -> dict[str, str]:
     require(stat.S_ISDIR(root.lstat().st_mode), "inventory root must be a directory")
     result: dict[str, str] = {}
     for directory, names, files in os.walk(root, followlinks=False):
         current = Path(directory)
         for name in names[:]:
             path = current / name
-            if context and ignored_context_path(path.relative_to(root)):
+            if context and (ignored_context_path(path.relative_to(root)) or path.relative_to(root).as_posix() in omit_dirs):
                 names.remove(name)
                 continue
             require(stat.S_ISDIR(path.lstat().st_mode), "inventory cannot include linked directories")
@@ -73,7 +73,9 @@ def build_inventory(app_root: Path, source_commit: str) -> dict:
     require(COMMIT.fullmatch(source_commit) is not None, "invalid source commit")
     files: dict[str, str] = {}
     for source, destination in DIRECTORIES:
-        for relative, value in file_inventory(app_root / source, context=True).items():
+        # The paid and legacy voice packages are local review code excluded by App/.dockerignore.
+        omit = ("snow_app/voice_v1", "snow_app/voice_pay") if source == "backend" else ()
+        for relative, value in file_inventory(app_root / source, context=True, omit_dirs=omit).items():
             target = str(PurePosixPath(destination) / relative)
             require(target not in files, "duplicate image destination")
             files[target] = value

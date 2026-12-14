@@ -9,6 +9,7 @@ install -o snow -g snow -m 0700 -d "$runtime_dir"
 
 for name in \
   public_database_url \
+  api_database_password \
   turnstile_secret \
   public_credential_key \
   public_state_hmac_key \
@@ -30,5 +31,15 @@ do
     install -o snow -g snow -m 0400 "$source_file" "$runtime_dir/$name"
   fi
 done
+
+# Account keys come from a folder of their own, mounted only by the API and the mail worker.
+account_keys="$source_dir/accounts/public_account_keys"
+if [ -e "$account_keys" ]; then
+  if [ ! -f "$account_keys" ]; then
+    echo 'Configured secret source is not a regular file: public_account_keys' >&2
+    exit 78
+  fi
+  install -o snow -g snow -m 0400 "$account_keys" "$runtime_dir/public_account_keys"
+fi
 
 exec gosu snow "$@"

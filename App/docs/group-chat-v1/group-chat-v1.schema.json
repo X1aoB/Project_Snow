@@ -1,0 +1,2041 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:project-snow:public-group-chat-v1:cw0",
+  "title": "Public group chat v1 C-W0 review contract",
+  "$comment": "Specification only. ready_for_review, not registered in runtime. Dynamic semantic checks are normative in group-chat-v1.md.",
+  "$ref": "#/$defs/chatEnvelope",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "format": "uuid"
+    },
+    "characterId": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 12,
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "datetime": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 40,
+      "format": "date-time"
+    },
+    "reasoningEffort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        null,
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    "memberList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/characterId"
+      },
+      "minItems": 2,
+      "uniqueItems": true
+    },
+    "formerList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/characterId"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "channel": {
+      "enum": [
+        "text",
+        "in_person"
+      ]
+    },
+    "messageBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "message"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "shortMessageBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "message"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "personBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "speech",
+            "action"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "block": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/messageBlock"
+        },
+        {
+          "$ref": "#/$defs/personBlock"
+        }
+      ]
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expression_state": {
+          "enum": [
+            "neutral",
+            "gentle_smile",
+            "happy",
+            "amused",
+            "teasing",
+            "relieved",
+            "serious",
+            "focused",
+            "thinking",
+            "confused",
+            "skeptical",
+            "concerned",
+            "surprised",
+            "embarrassed",
+            "sad",
+            "disappointed",
+            "annoyed",
+            "angry"
+          ]
+        },
+        "stage_motion": {
+          "enum": [
+            "none",
+            "lean_in",
+            "tremble",
+            "recoil",
+            "startle"
+          ]
+        }
+      },
+      "required": [
+        "expression_state",
+        "stage_motion"
+      ]
+    },
+    "historyUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "created_at": {
+          "$ref": "#/$defs/datetime"
+        }
+      },
+      "required": [
+        "content_blocks",
+        "created_at"
+      ]
+    },
+    "historyUtterance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "$ref": "#/$defs/characterId"
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "created_at": {
+          "$ref": "#/$defs/datetime"
+        }
+      },
+      "required": [
+        "speaker",
+        "content_blocks",
+        "created_at"
+      ]
+    },
+    "historyRound": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "round_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "round_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "communication_channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "user": {
+          "$ref": "#/$defs/historyUser"
+        },
+        "utterances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/historyUtterance"
+          },
+          "minItems": 1,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "round_id",
+        "round_seq",
+        "communication_channel",
+        "status",
+        "user",
+        "utterances"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "communication_channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "user": {
+                "properties": {
+                  "content_blocks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/messageBlock"
+                    },
+                    "minItems": 1,
+                    "maxItems": 8
+                  }
+                }
+              },
+              "utterances": {
+                "items": {
+                  "properties": {
+                    "content_blocks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/messageBlock"
+                      },
+                      "minItems": 1,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "user": {
+                "properties": {
+                  "content_blocks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/personBlock"
+                    },
+                    "minItems": 1,
+                    "maxItems": 8
+                  }
+                }
+              },
+              "utterances": {
+                "items": {
+                  "properties": {
+                    "content_blocks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/personBlock"
+                      },
+                      "minItems": 1,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            },
+            "required": []
+          }
+        }
+      ]
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/historyRound"
+      },
+      "minItems": 0,
+      "maxItems": 12
+    },
+    "businessChat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reasoning_effort": {
+          "$ref": "#/$defs/reasoningEffort"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "members": {
+          "$ref": "#/$defs/memberList"
+        },
+        "former_members": {
+          "$ref": "#/$defs/formerList"
+        },
+        "round_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "communication_channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "mention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/characterId"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "recent_history": {
+          "$ref": "#/$defs/history"
+        },
+        "history_summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6000
+        },
+        "summary_through_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_package": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32768
+        },
+        "local_day_key": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "gathering_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "participants": {
+          "$ref": "#/$defs/memberList"
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "round_seq",
+        "communication_channel",
+        "mention",
+        "content_blocks",
+        "recent_history",
+        "history_summary",
+        "summary_through_seq",
+        "state_package",
+        "local_day_key"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "communication_channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "content_blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/messageBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "gathering_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "participants"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "content_blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/personBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "state_package": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              }
+            },
+            "required": [
+              "gathering_id",
+              "participants"
+            ]
+          }
+        }
+      ]
+    },
+    "wireChat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reasoning_effort": {
+          "$ref": "#/$defs/reasoningEffort"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "members": {
+          "$ref": "#/$defs/memberList"
+        },
+        "former_members": {
+          "$ref": "#/$defs/formerList"
+        },
+        "round_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "communication_channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "mention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/characterId"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "recent_history": {
+          "$ref": "#/$defs/history"
+        },
+        "history_summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6000
+        },
+        "summary_through_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state_package": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32768
+        },
+        "local_day_key": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "gathering_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "participants": {
+          "$ref": "#/$defs/memberList"
+        },
+        "credential": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8192
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "round_seq",
+        "communication_channel",
+        "mention",
+        "content_blocks",
+        "recent_history",
+        "history_summary",
+        "summary_through_seq",
+        "state_package",
+        "local_day_key"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "communication_channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "content_blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/messageBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "gathering_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "participants"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "content_blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/personBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "state_package": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              }
+            },
+            "required": [
+              "gathering_id",
+              "participants"
+            ]
+          }
+        }
+      ]
+    },
+    "chatEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-chat-v1"
+        },
+        "chat": {
+          "$ref": "#/$defs/wireChat"
+        }
+      },
+      "required": [
+        "protocol",
+        "chat"
+      ]
+    },
+    "businessChatEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-chat-v1"
+        },
+        "chat": {
+          "$ref": "#/$defs/businessChat"
+        }
+      },
+      "required": [
+        "protocol",
+        "chat"
+      ]
+    },
+    "businessSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reasoning_effort": {
+          "$ref": "#/$defs/reasoningEffort"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "members": {
+          "$ref": "#/$defs/memberList"
+        },
+        "former_members": {
+          "$ref": "#/$defs/formerList"
+        },
+        "history_summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6000
+        },
+        "summary_through_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_through_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "recent_history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/historyRound"
+          },
+          "minItems": 1,
+          "maxItems": 12
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "history_summary",
+        "summary_through_seq",
+        "target_through_seq",
+        "recent_history"
+      ]
+    },
+    "wireSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "reasoning_effort": {
+          "$ref": "#/$defs/reasoningEffort"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "members": {
+          "$ref": "#/$defs/memberList"
+        },
+        "former_members": {
+          "$ref": "#/$defs/formerList"
+        },
+        "history_summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6000
+        },
+        "summary_through_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_through_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "recent_history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/historyRound"
+          },
+          "minItems": 1,
+          "maxItems": 12
+        },
+        "credential": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8192
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "history_summary",
+        "summary_through_seq",
+        "target_through_seq",
+        "recent_history"
+      ]
+    },
+    "summaryEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-summary-v1"
+        },
+        "summary": {
+          "$ref": "#/$defs/wireSummary"
+        }
+      },
+      "required": [
+        "protocol",
+        "summary"
+      ]
+    },
+    "businessSummaryEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-summary-v1"
+        },
+        "summary": {
+          "$ref": "#/$defs/businessSummary"
+        }
+      },
+      "required": [
+        "protocol",
+        "summary"
+      ]
+    },
+    "documentIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      },
+      "minItems": 0,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "modelTextUtterance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "$ref": "#/$defs/characterId"
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shortMessageBlock"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "used_document_ids": {
+          "$ref": "#/$defs/documentIds"
+        }
+      },
+      "required": [
+        "speaker",
+        "content_blocks",
+        "used_document_ids"
+      ]
+    },
+    "modelGatheringUtterance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "$ref": "#/$defs/characterId"
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/personBlock"
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "used_document_ids": {
+          "$ref": "#/$defs/documentIds"
+        },
+        "expression_state": {
+          "enum": [
+            "neutral",
+            "gentle_smile",
+            "happy",
+            "amused",
+            "teasing",
+            "relieved",
+            "serious",
+            "focused",
+            "thinking",
+            "confused",
+            "skeptical",
+            "concerned",
+            "surprised",
+            "embarrassed",
+            "sad",
+            "disappointed",
+            "annoyed",
+            "angry"
+          ]
+        },
+        "stage_motion": {
+          "enum": [
+            "none",
+            "lean_in",
+            "tremble",
+            "recoil",
+            "startle"
+          ]
+        }
+      },
+      "required": [
+        "speaker",
+        "content_blocks",
+        "used_document_ids",
+        "expression_state",
+        "stage_motion"
+      ]
+    },
+    "modelTextOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "utterances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modelTextUtterance"
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "uncertainties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "utterances",
+        "uncertainties"
+      ]
+    },
+    "modelGatheringOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "utterances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modelGatheringUtterance"
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "uncertainties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "utterances",
+        "uncertainties"
+      ]
+    },
+    "modelSummaryOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accounting_status": {
+          "enum": [
+            "confirmed",
+            "unknown",
+            "no_call"
+          ]
+        },
+        "provider_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "total_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "accounting_status",
+        "provider_calls",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens"
+      ]
+    },
+    "unavailableMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "$ref": "#/$defs/characterId"
+        },
+        "reason": {
+          "enum": [
+            "character_data_unavailable"
+          ]
+        }
+      },
+      "required": [
+        "character_id",
+        "reason"
+      ]
+    },
+    "resultUtterance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "utterance_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "character_id": {
+          "$ref": "#/$defs/characterId"
+        },
+        "content_blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "used_document_ids": {
+          "$ref": "#/$defs/documentIds"
+        },
+        "performance": {
+          "$ref": "#/$defs/performance"
+        }
+      },
+      "required": [
+        "utterance_index",
+        "character_id",
+        "content_blocks",
+        "used_document_ids"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-chat-v1"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "communication_channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "disposition": {
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "utterances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resultUtterance"
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "unavailable_members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unavailableMember"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "idempotent_replay": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "protocol",
+        "request_id",
+        "group_id",
+        "communication_channel",
+        "disposition",
+        "utterances",
+        "usage",
+        "unavailable_members",
+        "idempotent_replay"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "communication_channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "utterances": {
+                "items": {
+                  "properties": {
+                    "content_blocks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/shortMessageBlock"
+                      },
+                      "minItems": 1,
+                      "maxItems": 1
+                    }
+                  },
+                  "not": {
+                    "required": [
+                      "performance"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "utterances": {
+                "items": {
+                  "properties": {
+                    "content_blocks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/personBlock"
+                      },
+                      "minItems": 1,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "performance"
+                  ]
+                }
+              }
+            },
+            "required": []
+          }
+        }
+      ]
+    },
+    "summaryResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-summary-v1"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "summary_through_seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "usage": {
+          "$ref": "#/$defs/usage",
+          "properties": {
+            "provider_calls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "idempotent_replay": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "protocol",
+        "request_id",
+        "group_id",
+        "summary",
+        "summary_through_seq",
+        "usage",
+        "idempotent_replay"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "stage": {
+          "enum": [
+            "content_validation",
+            "character_data",
+            "provider",
+            "generation_queue",
+            "generation_validation",
+            "idempotency_store",
+            "unknown"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "retry_after_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "request_id",
+        "code",
+        "stage",
+        "retryable"
+      ]
+    },
+    "committedBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "communication_channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "utterance_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "character_id": {
+          "$ref": "#/$defs/characterId"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "block_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "performance": {
+          "$ref": "#/$defs/performance"
+        }
+      },
+      "required": [
+        "request_id",
+        "group_id",
+        "communication_channel",
+        "utterance_index",
+        "character_id",
+        "sequence",
+        "block_index",
+        "block"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "communication_channel"
+            ]
+          },
+          "then": {
+            "properties": {
+              "block": {
+                "$ref": "#/$defs/shortMessageBlock"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "performance"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "block": {
+                "$ref": "#/$defs/personBlock"
+              }
+            },
+            "required": []
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "communication_channel": {
+                "const": "in_person"
+              },
+              "block_index": {
+                "const": 0
+              }
+            },
+            "required": [
+              "communication_channel",
+              "block_index"
+            ]
+          },
+          "then": {
+            "required": [
+              "performance"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "block_index": {
+                "const": 1
+              }
+            },
+            "required": [
+              "block_index"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "performance"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "group_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "phase": {
+          "enum": [
+            "queued",
+            "preparing",
+            "retrieving",
+            "generating",
+            "validating",
+            "saving"
+          ]
+        },
+        "elapsed_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      },
+      "required": [
+        "request_id",
+        "group_id",
+        "phase",
+        "elapsed_ms"
+      ]
+    },
+    "sse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "progress"
+            },
+            "data": {
+              "$ref": "#/$defs/progress"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "committed_block"
+            },
+            "data": {
+              "$ref": "#/$defs/committedBlock"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "state"
+            },
+            "data": {
+              "$ref": "#/$defs/result"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "error"
+            },
+            "data": {
+              "$ref": "#/$defs/error"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ]
+        }
+      ]
+    },
+    "snapshot": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "const": "/public/v2/group/chat/stream"
+            },
+            "envelope": {
+              "$ref": "#/$defs/businessChatEnvelope"
+            }
+          },
+          "required": [
+            "endpoint",
+            "envelope"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "const": "/public/v2/group/chat/summarize"
+            },
+            "envelope": {
+              "$ref": "#/$defs/businessSummaryEnvelope"
+            }
+          },
+          "required": [
+            "endpoint",
+            "envelope"
+          ]
+        }
+      ]
+    },
+    "groupRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "groupId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "members": {
+          "$ref": "#/$defs/memberList"
+        },
+        "formerMembers": {
+          "$ref": "#/$defs/formerList"
+        },
+        "epoch": {
+          "$ref": "#/$defs/uuid"
+        },
+        "membershipRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "createdAt": {
+          "$ref": "#/$defs/datetime"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/datetime"
+        },
+        "lastMessageAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/datetime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6000
+        },
+        "summaryThroughSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nextSeq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "nextRoundSeq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "groupId",
+        "title",
+        "members",
+        "formerMembers",
+        "epoch",
+        "membershipRevision",
+        "createdAt",
+        "updatedAt",
+        "lastMessageAt",
+        "summary",
+        "summaryThroughSeq",
+        "nextSeq",
+        "nextRoundSeq"
+      ]
+    },
+    "messageRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 38,
+          "maxLength": 39,
+          "pattern": "^[0-9a-f-]{36}:(-1|[0-2])$"
+        },
+        "groupId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "roundSeq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "character"
+          ]
+        },
+        "characterId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/characterId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contentBlocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "performance": {
+          "$ref": "#/$defs/performance"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "utteranceIndex": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 2
+        },
+        "status": {
+          "enum": [
+            "final",
+            "partial",
+            "failed"
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/datetime"
+        }
+      },
+      "required": [
+        "id",
+        "groupId",
+        "seq",
+        "roundSeq",
+        "channel",
+        "role",
+        "characterId",
+        "contentBlocks",
+        "requestId",
+        "utteranceIndex",
+        "status",
+        "createdAt"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "user"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "characterId": {
+                "type": "null"
+              },
+              "utteranceIndex": {
+                "const": -1
+              }
+            },
+            "not": {
+              "required": [
+                "performance"
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "characterId": {
+                "$ref": "#/$defs/characterId"
+              },
+              "utteranceIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "contentBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/block"
+                },
+                "minItems": 1,
+                "maxItems": 2
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "channel": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "contentBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/messageBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              }
+            },
+            "not": {
+              "required": [
+                "performance"
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "contentBlocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/personBlock"
+                },
+                "minItems": 1,
+                "maxItems": 8
+              }
+            }
+          }
+        }
+      ]
+    },
+    "recordRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "groupId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "operation": {
+          "enum": [
+            "chat",
+            "summary"
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        },
+        "phase": {
+          "enum": [
+            "pending",
+            "recovering",
+            "committed",
+            "failed",
+            "expired"
+          ]
+        },
+        "historyEpoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groupEpoch": {
+          "$ref": "#/$defs/uuid"
+        },
+        "membershipRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "writerFence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "committedSequences": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "$ref": "#/$defs/datetime"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/datetime"
+        }
+      },
+      "required": [
+        "requestId",
+        "groupId",
+        "operation",
+        "snapshot",
+        "phase",
+        "historyEpoch",
+        "groupEpoch",
+        "membershipRevision",
+        "writerFence",
+        "committedSequences",
+        "usage",
+        "errorCode",
+        "createdAt",
+        "updatedAt"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "chat"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "snapshot": {
+                "properties": {
+                  "endpoint": {
+                    "const": "/public/v2/group/chat/stream"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "summary"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "snapshot": {
+                "properties": {
+                  "endpoint": {
+                    "const": "/public/v2/group/chat/summarize"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "metaRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "const": "global"
+        },
+        "historyEpoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "writerFence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clearPending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "historyEpoch",
+        "writerFence",
+        "clearPending"
+      ]
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "gathering_enabled": {
+          "type": "boolean"
+        },
+        "protocol": {
+          "const": "public-group-chat-v1"
+        },
+        "summary_protocol": {
+          "const": "public-group-summary-v1"
+        },
+        "warn_members_over": {
+          "const": 5
+        },
+        "max_utterances": {
+          "const": 3
+        },
+        "max_speakers_on_stage": {
+          "const": 3
+        }
+      },
+      "required": [
+        "enabled",
+        "gathering_enabled",
+        "protocol",
+        "summary_protocol",
+        "warn_members_over",
+        "max_utterances",
+        "max_speakers_on_stage"
+      ]
+    }
+  }
+}

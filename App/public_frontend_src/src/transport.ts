@@ -7,6 +7,7 @@ type TransportError = Error & {
   retryAfterSeconds?: number;
   resetAt?: number;
   httpStatus?: number;
+  usage?: Record<string, unknown>;
 };
 
 /** One deadline covers both the response headers and JSON body. */
@@ -44,10 +45,12 @@ export function createHttpClient(root: string, fetcher: typeof fetch = fetch) {
             retryable?: boolean;
             retry_after_seconds?: number;
             reset_at?: string;
+            usage?: Record<string, unknown>;
           } | undefined;
           const failure = new Error(typeof detail?.code === "string" ? detail.code : "request_failed") as TransportError;
           failure.requestId = typeof detail?.request_id === "string" ? detail.request_id : "";
           failure.errorStage = typeof detail?.stage === "string" ? detail.stage : "";
+          if (detail?.usage && typeof detail.usage === "object") failure.usage = detail.usage;
           failure.retryable = typeof detail?.retryable === "boolean" ? detail.retryable : null;
           const retryAfter = Number(detail?.retry_after_seconds);
           failure.retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0

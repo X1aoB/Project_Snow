@@ -292,36 +292,38 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
         *,
         now: datetime | None = None,
     ) -> dict[str, int]:
-        now = now or _utcnow()
-        counts: dict[str, int] = {}
         with self.begin() as connection:
-            for scope, period, limit in limits:
-                bucket_start, expires_at = self._bucket(period, now)
-                count = connection.execute(
-                    text(
-                        """
-                        INSERT INTO public_rate_limit
-                            (subject_hash, scope, bucket_start, count, expires_at)
-                        VALUES (:subject_hash, :scope, :bucket_start, 1, :expires_at)
-                        ON CONFLICT (subject_hash, scope, bucket_start)
-                        DO UPDATE SET count = public_rate_limit.count + 1
-                        RETURNING count
-                        """
-                    ),
-                    {
-                        "subject_hash": subject_hash,
-                        "scope": scope,
-                        "bucket_start": bucket_start,
-                        "expires_at": expires_at,
-                    },
-                ).scalar_one()
-                if int(count) > limit:
-                    # The failed attempt must not consume quota.  Raising from
-                    # inside this transaction rolls back every increment made
-                    # for this request, including any earlier hour/day bucket.
-                    window = timedelta(hours=1) if period == "hour" else timedelta(days=1)
-                    raise RateLimitExceeded(scope, limit, datetime.fromisoformat(bucket_start) + window)
-                counts[scope] = int(count)
+            return self._consume_limits(connection,subject_hash,limits,now or _utcnow())
+
+    def _consume_limits(self,connection,subject_hash,limits,now):
+        counts = {}
+        for scope, period, limit in limits:
+            bucket_start, expires_at = self._bucket(period, now)
+            count = connection.execute(
+                text(
+                    """
+                    INSERT INTO public_rate_limit
+                        (subject_hash, scope, bucket_start, count, expires_at)
+                    VALUES (:subject_hash, :scope, :bucket_start, 1, :expires_at)
+                    ON CONFLICT (subject_hash, scope, bucket_start)
+                    DO UPDATE SET count = public_rate_limit.count + 1
+                    RETURNING count
+                    """
+                ),
+                {
+                    "subject_hash": subject_hash,
+                    "scope": scope,
+                    "bucket_start": bucket_start,
+                    "expires_at": expires_at,
+                },
+            ).scalar_one()
+            if int(count) > limit:
+                # The failed attempt must not consume quota.  Raising from
+                # inside this transaction rolls back every increment made
+                # for this request, including any earlier hour/day bucket.
+                window = timedelta(hours=1) if period == "hour" else timedelta(days=1)
+                raise RateLimitExceeded(scope, limit, datetime.fromisoformat(bucket_start) + window)
+            counts[scope] = int(count)
         return counts
 
     def revoke_credentials(self, subject_hash: str, *, revoked_before: datetime | None = None) -> datetime:
@@ -435,7 +437,8 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
         # make another paid call for the same request after worker loss.
         result = connection.execute(
             text("""
-            UPDATE public_request_cache SET status = 'completed', response_json = :response
+            UPDATE public_request_cache SET status = 'completed', response_json =
+                CASE WHEN request_id LIKE 'group-chat:%' THEN COALESCE(response_json,:response) ELSE :response END
             WHERE status = 'processing' AND EXISTS (
                 SELECT 1 FROM public_request_leases AS lease
                 WHERE lease.request_id = public_request_cache.request_id
@@ -614,6 +617,95 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
             for row in rows
         ]
 
+    def stop_group(self, request_id, subject_hash, request_hash, initial):
+        """Serialize cancellation with each HTTP reservation, even across workers."""
+        now = _utcnow()
+        args = {"id": request_id, "subject": subject_hash, "digest": request_hash, "now": now,
+                "expires": now + timedelta(minutes=10), "initial": _json({**initial, "disposition": "stopped"})}
+        with self.begin() as connection:
+            self._recover_expired(connection, now)
+            connection.execute(text("DELETE FROM public_request_cache WHERE request_id=:id AND expires_at<=:now"), args)
+            # Stop may arrive before the original HTTP request. Its immutable hash
+            # fences that later arrival without opening the credential or billing.
+            created = connection.execute(text("""
+                INSERT INTO public_request_cache(request_id,subject_hash,request_hash,status,response_json,created_at,expires_at)
+                VALUES (:id,:subject,:digest,'completed',:initial,:now,:expires)
+                ON CONFLICT (request_id) DO NOTHING RETURNING request_id
+            """), args).first()
+            if created:
+                return "completed", {**initial, "disposition":"stopped"}
+            self._lock_request(connection, request_id)
+            row = connection.execute(text("""
+                SELECT subject_hash,request_hash,status,response_json FROM public_request_cache WHERE request_id=:id
+            """), args).mappings().one()
+            if row["subject_hash"] != subject_hash or row["request_hash"] != request_hash:
+                return "conflict", None
+            document = json.loads(row["response_json"]) if row["response_json"] else initial
+            if row["status"] == "completed" or document.get("disposition") == "stopped":
+                return row["status"], document
+            document = {**document, "disposition":"stopped"}
+            connection.execute(text("UPDATE public_request_cache SET response_json=:doc WHERE request_id=:id"),
+                               {"id":request_id,"doc":_json(document)})
+            return "processing", document
+
+    def checkpoint_group(self,request_id,subject_hash,request_hash,document,*,charge=False,withdraw_revision=None,owner_token=None):
+        """Advance the existing short-lived recovery record and reserve each paid HTTP exactly once."""
+        if not owner_token or not request_id.startswith("group-chat:") or document.get("delivery_version")!=2:
+            raise PublicStoreUnavailable("invalid group checkpoint")
+        now=_utcnow()
+        args={"id":request_id,"subject":subject_hash,"digest":request_hash,"owner":owner_token,"now":now}
+        with self.begin() as connection:
+            self._lock_request(connection,request_id)
+            row=connection.execute(text("""
+                SELECT response_json FROM public_request_cache AS cache
+                JOIN public_request_leases AS lease ON lease.request_id=cache.request_id
+                WHERE cache.request_id=:id AND cache.subject_hash=:subject AND cache.request_hash=:digest
+                AND cache.status='processing' AND cache.expires_at>:now
+                AND lease.owner_token=:owner AND lease.lease_expires_at>:now
+            """),args).mappings().first()
+            if row is None:
+                raise PublicStoreUnavailable("group checkpoint lease lost")
+            old=json.loads(row["response_json"]) if row["response_json"] else {}
+            if withdraw_revision is not None:
+                # Only the lease owner which has not entered HTTP may undo its
+                # unacknowledged reservation. An expired lease retains unknown usage.
+                calls = old.get("usage", {}).get("calls", [])
+                if (old.get("disposition") != "stopped" or old.get("_group_revision") != withdraw_revision
+                        or not calls or calls[-1]["accounting_status"] != "unknown"
+                        or calls[:-1] != document["usage"]["calls"]):
+                    return old
+                refund = connection.execute(text("""
+                    UPDATE public_rate_limit SET count=count-1 WHERE subject_hash=:subject
+                    AND scope='chat_day' AND bucket_start=:bucket AND count>0
+                """), {"subject":subject_hash, "bucket":old["_group_charge_bucket"]})
+                if refund.rowcount != 1:
+                    raise PublicStoreUnavailable("missing group charge reservation")
+                old.update(usage=document["usage"], _group_revision=withdraw_revision+1)
+                connection.execute(text("UPDATE public_request_cache SET response_json=:doc WHERE request_id=:id"),
+                                   {"id":request_id, "doc":_json(old)})
+                return old
+            if old.get("disposition") == "stopped":
+                # No new call, utterance or memory may be added after cancellation.
+                # A previously reserved physical HTTP may still report its usage.
+                if charge or document.get("usage") == old["usage"]:
+                    return old
+                document = {**old, "usage":document["usage"], "_group_revision":document["_group_revision"]}
+            if old==document:
+                return
+            revision=old.get("_group_revision",0)
+            prefix=old.get("utterances",[])
+            old_calls=old.get("usage",{}).get("provider_calls",0)
+            if (document.get("_group_revision")!=revision+1 or document["utterances"][:len(prefix)]!=prefix
+                    or document["usage"]["provider_calls"]!=old_calls+int(charge)):
+                raise PublicStoreUnavailable("group checkpoint conflict")
+            if charge:
+                self._consume_limits(connection,subject_hash,[("chat_day","day",600)],now)
+                document["_group_charge_bucket"] = self._bucket("day", now)[0]
+            connection.execute(text("""
+                UPDATE public_request_cache SET response_json=:document, expires_at=:expires WHERE request_id=:id
+            """),{"id":request_id,"document":_json(document),"expires":now+timedelta(minutes=10)})
+            return document
+
     def complete_request(
         self, request_id: str, response: dict[str, Any], *, owner_token: str | None = None,
         rendezvous_change: dict[str, Any] | None = None,
@@ -621,6 +713,16 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
         with self.begin() as connection:
             self._recover_expired(connection, _utcnow())
             self._lock_request(connection, request_id)
+            if request_id.startswith("group-chat:"):
+                stored=connection.execute(text("SELECT response_json FROM public_request_cache WHERE request_id=:id"),
+                                          {"id":request_id}).scalar_one_or_none()
+                previous=json.loads(stored) if stored else {}
+                if previous.get("disposition") == "stopped":
+                    response = previous
+                if previous.get("delivery_version")==2 and (
+                        not owner_token or previous.get("utterances",[])!=response.get("utterances",[])
+                        or previous["usage"]!=response.get("usage")):
+                    raise PublicStoreUnavailable("completed group result changed its confirmed prefix or accounting")
             confirmed = self._block_events(connection, request_id)
             if confirmed:
                 if not owner_token:
@@ -668,7 +770,7 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
         with self.begin() as connection:
             # Only pre-generation failures may release a claim. Unknown provider
             # outcomes must instead be completed with generation_interrupted.
-            condition = "request_id = :request_id AND status = 'processing' AND (CAST(:owner AS VARCHAR(64)) IS NULL OR EXISTS (SELECT 1 FROM public_request_leases AS lease WHERE lease.request_id = public_request_cache.request_id AND lease.owner_token = :owner))"
+            condition = "request_id = :request_id AND status = 'processing' AND response_json IS NULL AND (CAST(:owner AS VARCHAR(64)) IS NULL OR EXISTS (SELECT 1 FROM public_request_leases AS lease WHERE lease.request_id = public_request_cache.request_id AND lease.owner_token = :owner))"
             removed = connection.execute(
                 text("DELETE FROM public_request_cache WHERE " + condition),
                 {"request_id": request_id, "owner": owner_token},
@@ -752,6 +854,10 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
             except (ValueError, TypeError):
                 return "missing", None
             return ("completed", response) if isinstance(response, dict) else ("missing", None)
+        if row["status"] == "processing" and request_id.startswith("group-chat:") and row["response_json"]:
+            document=json.loads(row["response_json"])
+            if document.get("delivery_version")==2:
+                return ("completed" if expired(row["lease_expires_at"]) else "processing"),document
         if row["status"] == "processing" and expired(row["lease_expires_at"]):
             return "completed", {
                 "request_id": request_id, "terminal_error": "generation_interrupted",

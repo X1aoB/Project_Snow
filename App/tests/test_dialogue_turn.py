@@ -119,10 +119,11 @@ class DialogueTurnTests(unittest.TestCase):
         self.assertEqual((mixed.clauses[-1].domain, mixed.clauses[-1].time_scope), ("casual", "now"))
 
     def test_present_small_typed_actions_are_candidates_without_promoting_questions(self):
-        for text in ("端起茶杯喝一口", "拿起茶杯", "喝了一口茶", "刚完成散步"):
+        for text in ("端起茶杯喝一口", "拿起茶杯", "喝了一口茶", "刚完成散步", "我吃了好几个包子", "我今天喝了热可可，没有加糖。"):
             with self.subTest(text=text):
                 self.assertTrue(parse_turn_frame(text).clauses[0].completed_ordinary)
-        for text in ("昨天我们喝完茶", "假如喝一口茶", "能不能喝一口茶？", "不要喝一口茶", "喝完茶并结束主线任务"):
+        for text in ("昨天我们喝完茶", "假如喝一口茶", "能不能喝一口茶？", "不要喝一口茶", "喝完茶并结束主线任务",
+                     "你还记得我喝了什么吗", "我吃了什么呢", "你吃了没有", "谁喝完了茶", "你是不是吃了点心"):
             with self.subTest(text=text):
                 self.assertFalse(parse_turn_frame(text).clauses[0].completed_ordinary)
 

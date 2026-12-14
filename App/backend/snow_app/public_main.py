@@ -11,7 +11,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -20,21 +20,28 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from .async_store import AsyncPublicStore
 from .arrival_ticket import ArrivalTicketExpired, verify_arrival_ticket
 from .config import PublicSettings, Settings
+from .voice_marks import speaking
 from .frontend_identity import read_frontend_identity
 from .generation_stream import GenerationObserver, observe_generation
 from .openai_completion import NON_RETRYABLE
 from .model_capabilities import immersive_model_policy, public_model_profiles
+from .model_catalogue import ModelCatalogueCache
+from .manual_memory import install_manual_memory
+from .public_usage import response_usage
 from .public_logging import configure_public_logger
 from .public_statistics import install_statistics_config
 from .proactive_message import authority_change, install_proactive_routes, proactive_config
 from .voice_survey import install_voice_survey_routes, voice_survey_config
+from .group_routes import group_config, install_group_routes
+from .group_protocol_v2 import site_now
+from .group_contracts import GROUP_PATHS, GROUP_V2_MAX_BYTES
 from .mvp_service import MVPProviderError, _normalize_expression_state, _normalize_stage_motion
 from .public_contracts import (
     ByokSessionRequest,
@@ -55,7 +62,7 @@ from .public_providers import (
     PROVIDERS,
     ProviderHTTPPool,
     ProviderRequestError,
-    discover_models,
+    discover_model_catalogue,
     provider_spec,
     relay_provider_spec,
 )
@@ -81,6 +88,8 @@ from .public_service import (
     PublicChatService,
     _normalize_public_immersive_punctuation,
 )
+from .scene_art import URL as SCENE_ART_URL
+from .scene_art import SceneArt
 from .session_context import validate_session_context_transfer
 from .public_store import (
     DuplicateFeedback,
@@ -108,6 +117,10 @@ mimetypes.add_type("font/woff2", ".woff2")
 ANONYMOUS_COOKIE = "__Host-snow_anon"
 DEVELOPMENT_ANONYMOUS_COOKIE = "snow_anon_dev"
 MAX_BODY_BYTES = 64 * 1024
+# Where a visitor whose session has ended may still write: these open a new one.
+ACCOUNT_ENTRY_PATHS = frozenset(f"/public/v2/account/{name}" for name in ("code", "sign-in", "register", "passkey/options"))
+# A block of records is larger than any conversation request.
+RECORD_LIMITS = {"/public/v2/records/push": 2 * 1024 * 1024}
 REQUEST_BODY_TIMEOUT_SECONDS = 10
 PUBLIC_DATABASE_RETRY_AFTER_SECONDS = 2
 LOGGER = configure_public_logger()
@@ -549,6 +562,9 @@ def _dialogue_v2_metadata(result: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(package, str) or len(package) > 8192:
             raise ValueError("invalid session context response")
         metadata["session_context_package"] = package
+    for name in ("remember_sources", "voice_proof"):
+        if name in result:
+            metadata[name] = result[name]
     if "session_memories" in result:
         candidates = result["session_memories"]
         if not isinstance(candidates, list) or len(candidates) > 12:
@@ -640,6 +656,7 @@ def create_app(
     frontend_identity = read_frontend_identity(required=bool(image_revision))
     store = store or PublicStore(public_settings.database_url)
     provider_http = ProviderHTTPPool(subscription_broker)
+    model_cache = ModelCatalogueCache()
     async_store = AsyncPublicStore(store)
     chat_service = chat_service or PublicChatService(
         internal_settings,
@@ -686,6 +703,10 @@ def create_app(
         if store.engine is not None and public_settings.auto_create_schema:
             await async_store.call("create_schema")
             await async_store.call("cleanup")
+            if account_runtime is not None:
+                from .accounts.runtime import create_local_schema
+
+                await account_runtime.run(create_local_schema, account_runtime.engine)
         async def renew_owned_leases() -> None:
             while True:
                 await asyncio.sleep(10)
@@ -697,6 +718,8 @@ def create_app(
                 except PublicStoreUnavailable:
                     LOGGER.warning("public_lease_renewal_unavailable")
         renewal = asyncio.create_task(renew_owned_leases(), name="public-request-leases")
+        account_task = (asyncio.create_task(account_runtime.upkeep(app.state.account_upkeep), name="public-account-upkeep")
+                        if account_runtime is not None else None)
         try:
             yield
         finally:
@@ -717,8 +740,13 @@ def create_app(
                     for task in unfinished:
                         task.cancel()
                     await asyncio.gather(*unfinished, return_exceptions=True)
-            renewal.cancel()
-            await asyncio.gather(renewal, return_exceptions=True)
+            for task in filter(None, (renewal, account_task)):
+                task.cancel()
+            await asyncio.gather(*filter(None, (renewal, account_task)), return_exceptions=True)
+            if (speech := getattr(app.state, "speech", None)) is not None:
+                await speech.close()
+            if account_runtime is not None:
+                await account_runtime.close()
             try:
                 subscription_broker.close()
                 await asyncio.to_thread(chat_service.close)
@@ -756,7 +784,47 @@ def create_app(
     app.state.active_request_leases = active_request_leases
     app.state.active_subject_requests = active_subject_requests
 
+    scene_art = SceneArt(public_settings.scene_art_root) if public_settings.scene_art_root else None
+    wardrobe = None
+    if (public_settings.spine_stage_v1 and public_settings.spine_stage_root
+            and not public_settings.allow_insecure_dev):
+        from .wardrobe_release import Wardrobe
+        costumes = public_settings.spine_stage_root.parent / "wardrobe"
+        if costumes.exists() or costumes.is_symlink():
+            wardrobe = Wardrobe(costumes)
+            if wardrobe.characters != set(json.loads((public_settings.spine_stage_root / "index.json").read_bytes())["characters"]):
+                raise ValueError("Wardrobe character IDs differ from stage")
+
+    # The production game endpoints require the same v2 scene and group contracts.
+    activities_enabled = (public_settings.group_chat_v1 and public_settings.gathering_v1
+                          and public_settings.dialogue_domains_v2 and public_settings.scene_actions_v2
+                          and not public_settings.allow_insecure_dev)
+    # Accounts stay out of the process entirely while the switch is off.
+    account_gate = account_runtime = None
+    if public_settings.voice_billing_v1 and not public_settings.accounts_v1:
+        raise RuntimeError("PUBLIC_VOICE_BILLING_V1 needs PUBLIC_ACCOUNTS_V1")
+    if public_settings.accounts_v1:
+        if not public_settings.account_keys or store.engine is None:
+            raise RuntimeError("PUBLIC_ACCOUNTS_V1 needs PUBLIC_ACCOUNT_KEYS and the public database")
+        from .accounts.keys import KeyRing
+        from .accounts.routes import AccountGate, install_account_routes
+        from .accounts.runtime import AccountRuntime
+        from .accounts.store import AccountStore
+
+        account_runtime = AccountRuntime(async_store, public_settings.database_url)
+        account_keys = KeyRing(public_settings.account_keys)
+        account_gate = AccountGate(public_settings, AccountStore(account_runtime.engine, account_keys), account_runtime)
+    app.state.account_gate = account_gate
+
     async def open_request_credential(request: Request, token: str, expected_provider: str):
+        if not token.strip() or token == "snow-local-demo-session-credential" and not public_settings.allow_insecure_dev:
+            raise _error("credential_invalid", 401, retryable=False)
+        if account_gate is not None and token.startswith("acct1."):
+            return await account_gate.open_line(request, token, expected_provider)
+        if token.startswith("site1."):
+            # Reserved for the site's own vendor accounts, paid 1:1 from the wallet. Closed: nothing issues this
+            # handle. Opening it means returning the vendor key here and settling the reply's usage on completion.
+            raise _error("line_unavailable", 404, retryable=False)
         revoked_before = await async_store.call(
             "credential_revoked_before", request.state.subject_hash
         )
@@ -846,7 +914,7 @@ def create_app(
             owner = active_subject_requests.get(subject)
             if owner and owner != operation_id:
                 summary = background_summaries.get(subject)
-                if summary and summary["operation_id"] == owner and not operation_id.startswith("chat-summary:"):
+                if summary and summary["operation_id"] == owner and not operation_id.startswith(("chat-summary:", "group-summary:")):
                     # Foreground actions take priority even if the old browser
                     # disconnect has not yet reached the summary route.
                     summary["cancel"].set()
@@ -911,18 +979,36 @@ def create_app(
             anonymous_id = new_anonymous_id()
         request.state.anonymous_id = anonymous_id
         request.state.subject_hash = subject_hash(anonymous_id)
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        writing = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        session_ended = False
+        if account_gate is not None and path.startswith("/public/"):
+            try:
+                session_ended = not await account_gate.identify(request)
+            except PublicStoreUnavailable:
+                # Never carry on as somebody else: scene state and limits belong to the account.
+                return _error_response(request, "public_database_unavailable", 503,
+                                       headers={"Retry-After": str(PUBLIC_DATABASE_RETRY_AFTER_SECONDS)},
+                                       retry_after_seconds=PUBLIC_DATABASE_RETRY_AFTER_SECONDS)
+            if session_ended and writing and path not in ACCOUNT_ENTRY_PATHS:
+                response = _error_response(request, "session_expired", 401)
+                account_gate.forget(response)
+                return response
+        account_session = getattr(request.state, "account", None)
+        if writing:
             origin = str(request.headers.get("Origin") or "").rstrip("/")
             if origin not in public_settings.allowed_origins:
                 return _error_response(request, "origin_rejected", 403)
             content_type = str(request.headers.get("Content-Type") or "").split(";", 1)[0].casefold()
             if content_type != "application/json":
                 return _error_response(request, "json_required", 415)
+            body_limit = GROUP_V2_MAX_BYTES if path in GROUP_PATHS else MAX_BODY_BYTES
+            if account_session is not None:
+                body_limit = RECORD_LIMITS.get(path, body_limit)
             try:
                 content_length = int(request.headers.get("Content-Length") or 0)
             except ValueError:
-                content_length = MAX_BODY_BYTES + 1
-            if content_length > MAX_BODY_BYTES:
+                content_length = body_limit + 1
+            if content_length > body_limit:
                 return _error_response(request, "request_too_large", 413)
             chunks: list[bytes] = []
             received = 0
@@ -930,7 +1016,7 @@ def create_app(
                 async with asyncio.timeout(REQUEST_BODY_TIMEOUT_SECONDS):
                     async for chunk in request.stream():
                         received += len(chunk)
-                        if received > MAX_BODY_BYTES:
+                        if received > body_limit:
                             return _error_response(request, "request_too_large", 413)
                         chunks.append(chunk)
             except TimeoutError:
@@ -960,6 +1046,12 @@ def create_app(
             elif path.startswith("/public/v1/subscription/"):
                 ip_limits = [("subscription_setup_ip_hour", "hour", 60),
                              ("subscription_setup_ip_day", "day", 300)]
+            elif path.startswith("/public/v2/account"):
+                ip_limits = [("account_ip_hour", "hour", 120), ("account_ip_day", "day", 600)]
+            elif path.startswith("/public/v2/records"):
+                ip_limits = [("records_ip_hour", "hour", 1800), ("records_ip_day", "day", 12000)]
+            elif path.startswith(("/public/v2/credit", "/public/v2/office")):
+                ip_limits = [("credit_ip_hour", "hour", 60), ("credit_ip_day", "day", 300)]
             elif path == "/public/v1/feedback":
                 ip_limits = [("feedback_ip_hour", "hour", 20), ("feedback_ip_day", "day", 50)]
             elif path == "/public/v1/voice-survey":
@@ -983,9 +1075,12 @@ def create_app(
         response = await call_next(request)
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"
-        if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey")):
+        if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
+                            "/public/v2/account", "/public/v2/records", "/public/v2/credit", "/public/v2/office")):
             response.headers["Cache-Control"] = "no-store"
-        if new_cookie and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if session_ended:
+            account_gate.forget(response)
+        if new_cookie and writing and account_session is None and cookie_name not in response.headers.get("set-cookie", ""):
             response.set_cookie(
                 cookie_name,
                 anonymous_id,
@@ -1128,6 +1223,19 @@ def create_app(
                              "effort": SUBSCRIPTION_EFFORT, "protocol_version": SUBSCRIPTION_PROTOCOL_VERSION},
             "proactive_messages": proactive_config(public_settings),
             "voice_survey": voice_survey_config(public_settings),
+            **({"accounts": {"enabled": True, "email": bool(public_settings.account_email_from) or public_settings.allow_insecure_dev,
+                             "cloud_records": public_settings.cloud_records_v1,
+                             "voice_credit": public_settings.voice_billing_v1}} if account_gate else {}),
+            **({"voice": voices} if (speech := getattr(app.state, "speech", None)) and (voices := speech.describe()) else {}),
+            **({"voice_draw": {"model": library.model, "characters": drawn, "price_url": "https://help.aliyun.com/zh/model-studio/model-pricing",
+                               **({"local_test": True} if library.local_test else {})}}
+               if (library := getattr(app.state, "voice_library", None)) and (drawn := library.describe()) else {}),
+            "group_chat": {**group_config(public_settings),
+                           "features": {**dict.fromkeys(public_settings.group_features, True),
+                                        "spine": public_settings.spine_stage_v1,
+                                        **({"activities": True} if activities_enabled else {})}},
+            **({"scene_art": scene_art.config()} if scene_art else {}),
+            **({"wardrobe": wardrobe.config} if wardrobe else {}),
             "turnstile_site_key": public_settings.turnstile_site_key,
             "limits": {
                 "input_characters": 2000,
@@ -1163,6 +1271,7 @@ def create_app(
                 "retention": ({
                     "enabled": True,
                     "notice_version": BYOK_RETENTION_NOTICE_VERSION,
+                    "default": "30d",
                     "options": [value for value in BYOK_RETENTION_HOURS if value != "tab"],
                     "storage": "localStorage",
                 } if public_settings.byok_retention_enabled else {"enabled": False}),
@@ -1188,6 +1297,7 @@ def create_app(
             "state_schedule": {
                 "scope": "subject_daily",
                 "timezone": "Asia/Hong_Kong",
+                "site_day": site_now().date().isoformat(),
                 "update": "00:00",
             },
             "arrival_reaction_probability": public_settings.arrival_probability,
@@ -1312,7 +1422,8 @@ def create_app(
             [("byok_session_hour", "hour", 10), ("byok_session_day", "day", 30)],
         )
         verification_required = await async_store.call("verification_required", request.state.subject_hash, "byok")
-        if verification_required:
+        preview_verification = public_settings.allow_insecure_dev and getattr(request.state, "local_preview_byok", False)
+        if verification_required and not preview_verification:
             verified = await verify_turnstile(
                 public_settings,
                 payload.turnstile_token,
@@ -1322,6 +1433,31 @@ def create_app(
             if not verified:
                 raise _error("turnstile_required", 403)
             await async_store.call("mark_verified", request.state.subject_hash, "byok")
+        if payload.purpose == "voice" and (spec.provider_id != "dashscope" or not public_settings.voice_draw_v1):
+            raise _error("voice_unavailable", 404)
+        if payload.store == "account":
+            if account_gate is None:
+                raise _error("accounts_unavailable", 404)
+            from .accounts.routes import check_documents, line_view, signed_in
+
+            account_id = signed_in(request).account_id
+            accepted = check_documents({"key_hosting": payload.accepted_key_hosting}, ("key_hosting",))
+            await account_runtime.run(account_gate.accounts.accept, account_id, accepted)
+            hours = (public_settings.byok_lifetime_hours if payload.retention == "tab"
+                     else BYOK_RETENTION_HOURS[payload.retention])
+            if payload.purpose == "voice":
+                collection = await account_runtime.run(account_gate.accounts.put_voice, account_id,
+                                                       api_key=payload.api_key, lifetime_ms=hours * 3_600_000)
+                return {"provider": spec.provider_id, "credential": collection["credential"], "stored": True,
+                        "expires_at": datetime.fromtimestamp(collection["expires_ms"] / 1000, UTC).isoformat(),
+                        "retention": payload.retention, "collection": collection}
+            line = line_view(await account_runtime.run(
+                account_gate.accounts.save_line, account_id, provider=spec.provider_id, retention=payload.retention,
+                secret={"api_key": payload.api_key, "relay_base": relay_base}, lifetime_ms=hours * 3_600_000))
+            result = {"provider": spec.provider_id, "credential": line["credential"], "stored": True,
+                      "expires_at": datetime.fromtimestamp(line["expires_ms"] / 1000, UTC).isoformat(),
+                      "retention": payload.retention}
+            return {**result, "relay_host": relay_host} if spec.provider_id == "relay" else result
         credential_kwargs = {"retention": payload.retention}
         if payload.retention == "tab":
             # Preserve the pre-retention deployment knob for the legacy
@@ -1351,6 +1487,8 @@ def create_app(
     async def byok_revoke(request: Request) -> dict[str, Any]:
         await async_store.call("consume_limits", request.state.subject_hash,
             [("byok_revoke_hour", "hour", 10), ("byok_revoke_day", "day", 30)])
+        if getattr(request.state, "account", None) is not None:
+            await account_runtime.run(account_gate.accounts.drop_line, request.state.account.account_id)
         revoked_before = await async_store.call("revoke_credentials", request.state.subject_hash)
         return {"revoked": True, "revoked_before": revoked_before.isoformat()}
 
@@ -1359,16 +1497,17 @@ def create_app(
         spec = provider_spec(payload.provider, public_settings.enabled_providers)
         claims = await open_request_credential(request, payload.credential, spec.provider_id)
         spec = relay_aware_spec(spec, claims)
-        await async_store.call("consume_limits", request.state.subject_hash, [("model_discovery_hour", "hour", 20)])
+        async def fetch():
+            await async_store.call("consume_limits", request.state.subject_hash, [("model_discovery_hour", "hour", 20)])
+            return await discover_model_catalogue(spec, str(claims["api_key"]), client=provider_http)
+
         try:
-            discovered = await discover_models(
-                spec,
-                str(claims["api_key"]),
-                client=provider_http,
-            )
+            # Subscription connections have a live, revocable broker catalogue.
+            discovered = (await fetch() if spec.provider_id == SUBSCRIPTION_PROVIDER
+                          else await model_cache.get_or_fetch(payload.credential, fetch))
         except ProviderRequestError as exc:
             raise _error(exc.code, exc.status_code) from exc
-        return {"provider": spec.provider_id, "models": discovered,
+        return {"provider": spec.provider_id, **discovered,
                 "manual_model_allowed": spec.provider_id != SUBSCRIPTION_PROVIDER}
 
     @app.post("/public/v1/presence/resolve")
@@ -1485,6 +1624,7 @@ def create_app(
                         # The gate rejects before starting the provider thread.
                         generation_started = False
                         raise
+            result["usage"] = response_usage(result, payload, "arrival")
             change = authority_change(public_settings, subject, result, payload.state_package, payload.character_id)
             await complete_owned_request(cache_id, result, rendezvous_change=change)
             return result
@@ -1524,10 +1664,84 @@ def create_app(
             raise _error("invalid_request", 422, retryable=False)
         return value == "1"
 
+    def install_activities():
+        from .local_activities import install
+        install(app, public_settings, chat_service, async_store, open_credential=open_request_credential,
+                relay_spec=relay_aware_spec, acquire=acquire_subject_generation, release=release_subject_generation,
+                claim=claim_owned_request, complete=complete_owned_request, drop=release_owned_request,
+                production=activities_enabled)
+
+    if activities_enabled:
+        install_activities()
+    elif public_settings.allow_insecure_dev:
+        app.state.install_preview_activities = install_activities
+
     install_voice_survey_routes(app, public_settings, async_store)
+    install_manual_memory(app, public_settings, async_store)
     install_proactive_routes(app, public_settings, async_store, chat_service, get_dialogue_v2_service,
         provider_http, subscription_broker, acquire_subject_generation, release_subject_generation,
-        active_request_leases)
+        active_request_leases, open_request_credential)
+    if account_gate is not None:
+        install_account_routes(app, public_settings, account_gate, async_store, client_ip=_client_ip,
+                               verify_human=verify_turnstile, anonymous_cookie=_anonymous_cookie_name(public_settings))
+        upkeep = [account_gate.accounts.cleanup]
+        # Each clears what it keeps for an account before the account row itself goes.
+        app.state.before_account_purge = []
+        if public_settings.cloud_records_v1:
+            if public_settings.cloud_object_root is None:
+                raise RuntimeError("PUBLIC_CLOUD_RECORDS_V1 needs PUBLIC_CLOUD_OBJECT_ROOT")
+            from .chat_sync.objects import DirectoryObjectStore
+            from .chat_sync.routes import install_record_routes
+            from .chat_sync.store import SyncStore
+
+            records = SyncStore(account_runtime.engine, DirectoryObjectStore(public_settings.cloud_object_root), account_keys)
+            install_record_routes(app, account_gate, records, async_store)
+            app.state.before_account_purge.append(records.forget)
+            upkeep.append(records.maintain)
+        if public_settings.voice_billing_v1:
+            from .voice_pay.routes import install_credit_routes
+
+            finance = install_credit_routes(app, public_settings, account_gate, async_store, client_ip=_client_ip)
+            # Books first: while a day does not add up, no more money is moved here.
+            upkeep += [finance.close_finished_days, finance.settle_lost_speech,
+                       lambda: finance.return_credit_of_closing_accounts(account_gate.accounts.now_ms())]
+        upkeep.insert(1, lambda: account_gate.accounts.purge_due(*app.state.before_account_purge))
+
+        def account_upkeep() -> None:
+            """Every job gets its turn. A failure is reported once all of them had it."""
+            problem = None
+            for work in upkeep:
+                try:
+                    work()
+                except Exception as exc:  # noqa: BLE001 - raised again below
+                    problem = exc
+            if problem:
+                raise problem
+
+        app.state.account_upkeep = account_upkeep
+
+    if public_settings.voice_draw_v1:
+        if public_settings.voice_library_root is None:
+            raise RuntimeError("PUBLIC_VOICE_DRAW_V1 needs PUBLIC_VOICE_LIBRARY_ROOT")
+        if "dashscope" not in public_settings.enabled_providers:
+            raise RuntimeError("PUBLIC_VOICE_DRAW_V1 needs dashscope in PUBLIC_ENABLED_PROVIDERS")
+        from .voice_draw.library import load_library
+        from .voice_draw.routes import install_voice_draw_routes
+
+        # Read once: a changed clip or agreement on disk takes effect with the next start, a changed clip at once.
+        # Placeholder agreements count only on a development site on its own computer.
+        app.state.voice_library = load_library(public_settings.voice_library_root,
+                                               local_test_rights=public_settings.allow_insecure_dev)
+        # Who has a voice, and who was left out for missing or changed agreements: character ids only.
+        LOGGER.info("voice library: %d characters, left out: %s", len(app.state.voice_library.characters),
+                    ",".join(app.state.voice_library.left_out) or "none")
+        install_voice_draw_routes(app, public_settings, app.state.voice_library, async_store, provider_http, open_request_credential)
+
+    install_group_routes(app, public_settings, async_store, chat_service, subscription_broker,
+        open_credential=open_request_credential, relay_spec=relay_aware_spec,
+        acquire_subject=acquire_subject_generation, release_subject=release_subject_generation,
+        claim=claim_owned_request, complete=complete_owned_request, release=release_owned_request,
+        chat_jobs=chat_jobs, background_summaries=background_summaries)
 
     @app.post("/public/v2/presence/arrival")
     async def presence_arrival_v2(request: Request, payload: PresenceArrivalV2Request):
@@ -1545,7 +1759,7 @@ def create_app(
                     "reaction": None, "model_called": value.get("terminal_error") == "generation_interrupted",
                     "terminal_error": "", **{key: value[key] for key in (
                         "reaction", "model_called", "terminal_error", "error", "diagnostics", "usage",
-                    ) if key in value}}
+                    ) if key in value}, "usage": response_usage(value, payload, "arrival")}
 
         # Lookup precedes credentials, feature switches and ticket expiry. It
         # never claims a missing/expired UUID, even after a lost first response.
@@ -1608,6 +1822,10 @@ def create_app(
                     generation_started = False
                     raise
             result = response(result)
+            if speaking(public_settings):
+                from .voice_marks import mark_reply
+
+                mark_reply(public_settings, subject, payload.character_id, payload.arrival_id, result["reaction"])
             await complete_owned_request(cache_id, result)
             return result
         except (Exception, asyncio.CancelledError):
@@ -2185,6 +2403,7 @@ def create_app(
                 )
                 return
             result_payload = resolved
+            usage_kind = "in_person" if payload.communication_channel == "in_person" else "chat"
             if result_payload.get("terminal_error"):
                 terminal_error = str(result_payload["terminal_error"])
                 internal_diagnostics = (
@@ -2211,6 +2430,7 @@ def create_app(
                     "error",
                     {
                         "code": terminal_error,
+                        "usage": response_usage(result_payload, payload, usage_kind),
                         "retryable": retryable,
                         "request_id": request_id,
                         "stage": error_stage,
@@ -2301,35 +2521,7 @@ def create_app(
                 if isinstance(result_payload.get("diagnostics"), dict)
                 else {}
             )
-            raw_usage = (
-                result_payload.get("usage")
-                if isinstance(result_payload.get("usage"), dict)
-                else {}
-            )
-            safe_usage: dict[str, int] = {}
-            for key in (
-                "input_tokens",
-                "output_tokens",
-                "total_tokens",
-                "prompt_tokens",
-                "completion_tokens",
-            ):
-                value = raw_usage.get(key)
-                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                    safe_usage[key] = value
-            timings = internal_diagnostics.get("timings_ms")
-            provider_calls = (
-                timings.get("provider_http_calls")
-                if isinstance(timings, dict)
-                else 0
-            )
-            safe_usage["provider_calls"] = (
-                provider_calls
-                if isinstance(provider_calls, int)
-                and not isinstance(provider_calls, bool)
-                and provider_calls >= 0
-                else 0
-            )
+            safe_usage = response_usage(result_payload, payload, usage_kind)
             yield _sse(
                 "done",
                 {
@@ -2406,6 +2598,7 @@ def create_app(
         owns_subject = await acquire_subject_generation(subject, cache_id)
         request_claimed = False
         summary_control = None
+        failure_usage = None
         if owns_subject:
             summary_control = {"operation_id": cache_id, "cancel": asyncio.Event(), "task": None}
             background_summaries[subject] = summary_control
@@ -2423,7 +2616,8 @@ def create_app(
                 raise _error("request_in_progress", 409)
             if claim_status == "completed" and cached is not None:
                 if cached.get("terminal_error"):
-                    raise _error(str(cached["terminal_error"]), 409)
+                    receipt = cached.get("usage") or response_usage({}, payload, "summary")
+                    raise _error(str(cached["terminal_error"]), 409, extra={"usage": receipt})
                 return {**cached, "idempotent_replay": True}
             if spec.provider_id == SUBSCRIPTION_PROVIDER:
                 payload.reasoning_effort = subscription_broker.preflight(
@@ -2451,10 +2645,12 @@ def create_app(
                         generation.cancel()
                         await asyncio.gather(generation, return_exceptions=True)
                         request_claimed = False
-                        await complete_owned_request(cache_id, {"terminal_error": interrupted_code})
-                        raise _error(interrupted_code, 409)
+                        failure_usage = response_usage({}, payload, "summary")
+                        await complete_owned_request(cache_id, {"terminal_error": interrupted_code, "usage": failure_usage})
+                        raise _error(interrupted_code, 409, extra={"usage": failure_usage})
                     await asyncio.wait({generation}, timeout=0.25)
                 result = await generation
+                result["usage"] = response_usage(result, payload, "summary")
             except BaseException as exc:
                 generation.cancel()
                 await asyncio.gather(generation, return_exceptions=True)
@@ -2464,9 +2660,12 @@ def create_app(
                     if isinstance(exc, SubscriptionError) or (isinstance(exc, ProviderRequestError)
                             and exc.failure and 400 <= exc.failure.http_status < 500):
                         terminal_code = exc.code
-                    await complete_owned_request(cache_id, {"terminal_error": terminal_code})
+                    calls = (int(exc.submitted) if isinstance(exc, SubscriptionError) else
+                             exc.failure.attempts if isinstance(exc, ProviderRequestError) and exc.failure else None)
+                    failure_usage = response_usage({"usage":{"provider_calls":calls}}, payload, "summary")
+                    await complete_owned_request(cache_id, {"terminal_error": terminal_code, "usage": failure_usage})
                 if isinstance(exc, asyncio.CancelledError) and not asyncio.current_task().cancelling():
-                    raise _error(interrupted_code, 409) from exc
+                    raise _error(interrupted_code, 409, extra={"usage": failure_usage}) from exc
                 raise
             request_claimed = False
             await complete_owned_request(cache_id, result)
@@ -2474,7 +2673,7 @@ def create_app(
         except ProviderRequestError as exc:
             if request_claimed:
                 await release_owned_request(cache_id)
-            raise _error(exc.code, exc.status_code) from exc
+            raise _error(exc.code, exc.status_code, extra={"usage":failure_usage} if failure_usage else None) from exc
         except Exception:
             if request_claimed:
                 await release_owned_request(cache_id)
@@ -2497,7 +2696,7 @@ def create_app(
             or risk["subject_attempts"] > 3
             or risk["ip_identities"] > 3
         )
-        if needs_turnstile:
+        if needs_turnstile and not (public_settings.allow_insecure_dev and getattr(request.state, "local_preview_byok", False)):
             verified = await verify_turnstile(
                 public_settings,
                 payload.turnstile_token,
@@ -2764,6 +2963,27 @@ def create_app(
             StaticFiles(directory=public_settings.sticker_root, html=False),
             name="public_sticker_media",
         )
+    if scene_art:
+        @app.get(SCENE_ART_URL + "/" + scene_art.version + "/{place}/{name}", include_in_schema=False)
+        def scene_picture(place: str, name: str) -> FileResponse:
+            if f"{place}/{name}" not in scene_art.files:
+                raise _error("not_found", 404)
+            return FileResponse(scene_art.root / place / name, media_type="image/webp",
+                                headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    if wardrobe:
+        @app.get(wardrobe.config["base"] + "objects/{name}", include_in_schema=False)
+        def costume(name: str) -> FileResponse:
+            path = wardrobe.published(name)
+            if path is None:
+                raise _error("not_found", 404)
+            return FileResponse(path, headers={"Cache-Control": "private, max-age=86400, immutable",
+                                               "Cross-Origin-Resource-Policy": "same-origin",
+                                               "X-Content-Type-Options": "nosniff"})
+
+    spine_root = public_settings.spine_stage_root
+    if public_settings.spine_stage_v1 and spine_root and spine_root.is_dir():
+        app.mount("/spine-stage", StaticFiles(directory=spine_root, html=False), name="spine_stage")
     if shared_design_path.is_dir():
         app.mount(
             "/shared",

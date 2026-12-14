@@ -241,7 +241,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     page.classList.toggle("is-lead", Boolean(lead));
     // 本页用的角落尺寸与分页测量时一致（第一页与后续页的台词区高度不同）。
     if (geometry?.spacers) { const kind = rest ? 1 : 0; shapeReserve(spacer, reserve, geometry.heights[kind], geometry.spacers[kind]); }
-    words.data = lead ? String(state.lead || "").slice(lead.start, lead.end) : state.text.slice(current.start, state.revealedEnd);
+    words.data = state.waitingForSound ? "正在准备声音…" : lead ? String(state.lead || "").slice(lead.start, lead.end) : state.text.slice(current.start, state.revealedEnd);
     const multi = state.pages.length > 1;
     meter.classList.toggle("is-single", !multi);
     count.textContent = multi ? `${state.index + 1} / ${state.pages.length}${readBefore ? " · 已读" : ""}` : "";

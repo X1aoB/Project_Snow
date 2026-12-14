@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>小吉终端 · 动态舞台本机审阅</title><link rel="stylesheet" href="preview.css"></head>
+<body><h1>W3–W5 舞台 · 本机开发审阅</h1><p>使用原始素材和未批准的映射草案。缺少任务 A 保持动画的项目回落平静；此页不表示素材或上线批准。</p>
+<div class="controls"><label>角色 <select id="character"></select></label><label>舞台 <select id="layout"><option value="single">单人 · 2048</option><option value="gathering">三人 · 1024</option><option value="mobile">手机宽度 · 1024 / 30 FPS</option><option value="static">静态回退</option></select></label><button id="restart">重新载入</button><button id="pause">暂停</button><button id="resume">继续</button></div>
+<div class="controls"><label>表情草案 <select id="expression"></select></label><label>动作 <select id="motion"><option>none</option><option>lean_in</option><option>tremble</option><option>recoil</option><option>startle</option></select></label><button id="speak">显示本次回复 · 开嘴</button><button id="close-mouth">文字结束 · 闭嘴</button><button id="next-speaker">下一位</button><button id="inspect">检查当前状态</button></div>
+<div id="host"></div><p id="status" role="status">准备中</p><button id="smoke">运行 22 人双档与释放自检</button><button id="expressions-test">运行 22 × 18 开闭嘴固定帧</button><button id="acceptance">运行降级与手机宽度性能核对</button><details open><summary>技术自检结果</summary><pre id="results"></pre></details>
+<p>舞台不接收触摸事件。可以从舞台上滑动页面，下面按钮仍可操作。</p><button id="touch-target">点击核验：0</button><div class="spacer"></div>
+<script type="module" src="preview.mjs"></script></body></html>

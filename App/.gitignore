@@ -32,3 +32,6 @@ client/release/
 
 # Selected public UI bundles are derived from committed release inputs.
 /.build/
+
+# The optional loopback voice companion lives outside public releases.
+/scripts/local_communicator_voice/

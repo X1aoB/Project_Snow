@@ -50,6 +50,10 @@ CREATE INDEX IF NOT EXISTS public_proactive_attempt_expiry_idx
 """
 
 
+# How long after the first letter of a visit the next visit can begin.
+VISIT = timedelta(hours=4)
+
+
 def _now():
     return datetime.now(UTC)
 
@@ -60,6 +64,21 @@ def _expired(value, now):
 
 
 class ProactiveStoreMixin:
+    @staticmethod
+    def _optout_purpose(channel):
+        if channel not in {"single", "letter", "group"}:
+            raise ValueError("invalid proactive preference")
+        return "proactive_off_" + channel
+
+    def set_proactive_preference(self, subject_hash, channel, enabled):
+        # Reuse an expiring subject marker in a dedicated purpose namespace.
+        # Outlive the anonymous cookie and every outstanding authorization.
+        self.mark_verified(subject_hash, self._optout_purpose(channel),
+                           timedelta(days=38 if not enabled else 0))
+
+    def proactive_allowed(self, subject_hash, channel):
+        return self.verification_required(subject_hash, self._optout_purpose(channel))
+
     def _record_rendezvous(self, connection, change):
         """Called in the same transaction as the committed scene/chat result.
 
@@ -145,17 +164,59 @@ class ProactiveStoreMixin:
                 return "rendezvous_not_active", None
             if count >= 3:
                 return "proactive_daily_limit", None
-            connection.execute(text("""UPDATE public_proactive_day SET reserved=reserved+1
-                WHERE subject_hash=:subject AND schedule_date=:day"""), params)
-            connection.execute(text("""INSERT INTO public_proactive_attempt
-                (request_id,subject_hash,schedule_date,rendezvous_id,character_id,request_hash,status,created_at,expires_at)
-                VALUES (:request_id,:subject,:day,:rid,:character,:hash,'processing',:now,:expires)"""), params)
-            connection.execute(text("""INSERT INTO public_request_cache
-                (request_id,subject_hash,request_hash,status,response_json,created_at,expires_at)
-                VALUES (:request_id,:subject,:hash,'processing',NULL,:now,:cache_expiry)"""), params)
-            connection.execute(text("""INSERT INTO public_request_leases
-                (request_id,owner_token,lease_expires_at) VALUES (:request_id,:owner,:lease)"""), params)
+            self._open_attempt(connection, {**params, "counter": day})
             return "claimed", None
+
+    def claim_letter(self, request_id, subject, request_hash, *, day, character_id, expires, owner_token):
+        """At most three characters write per visit, one after another and each once.
+
+        A visit begins with its first letter and lasts ``VISIT``. Its counter is a row of the day table under a
+        key that is not a date, so the 0-3 check of that table holds here as well.
+        """
+        now = _now()
+        with self.begin() as connection:
+            params = {"request_id": request_id, "subject": subject, "hash": request_hash, "day": day,
+                      "counter": "letters", "character": character_id, "expires": expires, "now": now,
+                      "visit_ends": now + VISIT, "owner": owner_token, "lease": now + timedelta(seconds=45),
+                      "cache_expiry": now + timedelta(days=1)}
+            connection.execute(text("""INSERT INTO public_proactive_day
+                (subject_hash,schedule_date,reserved,expires_at) VALUES (:subject,:counter,0,:visit_ends)
+                ON CONFLICT (subject_hash,schedule_date) DO UPDATE SET reserved=0,expires_at=EXCLUDED.expires_at
+                WHERE public_proactive_day.expires_at<=:now"""), params)
+            lock = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
+            visit = connection.execute(text("""SELECT reserved,expires_at FROM public_proactive_day
+                WHERE subject_hash=:subject AND schedule_date=:counter""" + lock), params).mappings().one()
+            existing = connection.execute(text("""SELECT subject_hash,request_hash FROM public_proactive_attempt
+                WHERE request_id=:request_id"""), params).mappings().first()
+            if existing:
+                return ("existing" if existing["subject_hash"] == subject and existing["request_hash"] == request_hash
+                        else "conflict"), None
+            if connection.execute(text("""SELECT 1 FROM public_proactive_attempt AS attempt
+                JOIN public_request_leases AS lease ON lease.request_id=attempt.request_id
+                WHERE attempt.subject_hash=:subject AND substr(attempt.rendezvous_id,1,7)='letter:'
+                  AND lease.lease_expires_at>:now LIMIT 1"""), params).first():
+                return "letter_in_progress", None
+            if visit["reserved"] >= 3:
+                return "letter_visit_limit", None
+            params["rid"] = f"letter:{visit['expires_at']}:{character_id}"
+            if connection.execute(text("""SELECT 1 FROM public_proactive_attempt
+                WHERE subject_hash=:subject AND rendezvous_id=:rid"""), params).first():
+                return "letter_already_sent", None
+            self._open_attempt(connection, params)
+            return "claimed", None
+
+    @staticmethod
+    def _open_attempt(connection, params):
+        connection.execute(text("""UPDATE public_proactive_day SET reserved=reserved+1
+            WHERE subject_hash=:subject AND schedule_date=:counter"""), params)
+        connection.execute(text("""INSERT INTO public_proactive_attempt
+            (request_id,subject_hash,schedule_date,rendezvous_id,character_id,request_hash,status,created_at,expires_at)
+            VALUES (:request_id,:subject,:day,:rid,:character,:hash,'processing',:now,:expires)"""), params)
+        connection.execute(text("""INSERT INTO public_request_cache
+            (request_id,subject_hash,request_hash,status,response_json,created_at,expires_at)
+            VALUES (:request_id,:subject,:hash,'processing',NULL,:now,:cache_expiry)"""), params)
+        connection.execute(text("""INSERT INTO public_request_leases
+            (request_id,owner_token,lease_expires_at) VALUES (:request_id,:owner,:lease)"""), params)
 
     def complete_proactive(self, request_id, result, *, owner_token):
         now = _now()

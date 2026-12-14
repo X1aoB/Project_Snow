@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
@@ -39,13 +40,16 @@ class AsyncPublicStore:
         self._closed = False
 
     async def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        if method in {"claim_request", "commit_request_blocks", "checkpoint_group", "complete_request", "release_request",
+                      "claim_proactive", "claim_letter", "complete_proactive"}:
+            kwargs.setdefault("owner_token", self.owner_token)
+        return await self.run(getattr(self.store, method), *args, **kwargs)
+
+    async def run(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         if self._closed or not self._capacity.acquire(blocking=False):
             raise PublicStoreUnavailable("public database capacity exhausted")
-        if method in {"claim_request", "commit_request_blocks", "complete_request", "release_request",
-                      "claim_proactive", "complete_proactive"}:
-            kwargs.setdefault("owner_token", self.owner_token)
         try:
-            future = self._executor.submit(partial(getattr(self.store, method), *args, **kwargs))
+            future = self._executor.submit(partial(function, *args, **kwargs))
         except BaseException:
             self._capacity.release()
             raise

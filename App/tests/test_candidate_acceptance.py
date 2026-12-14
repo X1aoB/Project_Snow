@@ -585,3 +585,93 @@ def test_acceptance_directory_rejects_symlink_and_writable_parent(tmp_path):
     # receipts use /srv/project-snow, never system temporary storage.
     with pytest.raises(maintenance.MaintenanceError, match="root-controlled"):
         acceptance.directory(tmp_path)
+
+
+def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(staged, monkeypatch):
+    paths, execute, runtime, build, evidence, calls, write = staged
+    flags, release_pin = acceptance.communicator_settings()
+    assert acceptance.HASH.fullmatch(release_pin)
+    seal = acceptance.sha256(b"sealed-fixture")
+    monkeypatch.setattr(acceptance, "communicator_settings", lambda: (flags, seal))
+    pinned = "/srv/project-snow/media/spine/releases/" + CANDIDATE + "/public"
+    def verify_assets(root, expected):
+        assert root == Path(pinned).parent and expected == seal
+
+    monkeypatch.setattr(acceptance, "verify_spine_release", verify_assets)
+    monkeypatch.setattr(acceptance, "verify_wardrobe", lambda root: "d" * 64)
+    scenes, scene_seal, checked = "/srv/project-snow/media/scene-art/releases/" + CANDIDATE, acceptance.scene_art_seal(), []
+    assert flags["PUBLIC_SCENE_ART_V1"] == "true" and acceptance.HASH.fullmatch(scene_seal)
+    monkeypatch.setattr(acceptance, "verify_scene_art_release", lambda root, expected: checked.append((root, expected)))
+    manifest_file = "releases/colours/green-manifest.json"
+    manifest = json.loads((paths.root / manifest_file).read_text(encoding="utf-8"))
+    manifest.update(app_version="2.0.0", data_version="fixture.story")
+    write(manifest_file, acceptance.encoded(manifest).decode())
+    pending_file = "releases/pending-candidate.json"
+    pending = json.loads((paths.root / pending_file).read_text(encoding="utf-8"))
+    pending["manifest_sha256"] = acceptance.sha256((paths.root / manifest_file).read_bytes())
+    write(pending_file, json.dumps(pending))
+    build.update(app_version="2.0.0", data_version=manifest["data_version"])
+    assert flags["PUBLIC_ACCOUNTS_V1"] == flags["PUBLIC_CLOUD_RECORDS_V1"] == "true"
+    saved = dict(flags, PUBLIC_SPINE_STAGE_ROOT=pinned, PUBLIC_SCENE_ART_ROOT=scenes, PUBLIC_ACCOUNT_EMAIL_FROM="admin@xiaob.dev",
+                 PUBLIC_CLOUD_OBJECT_ROOT="/srv/project-snow/cloud-records", PUBLIC_DATA_VERSION=manifest["data_version"])
+    public_file = "runtime/public-candidate.env"
+    write(public_file, "".join(f"{k}={v}\n" for k, v in saved.items()))
+    for key, value in saved.items():
+        monkeypatch.setenv(key, value)
+    evidence["rollout_features"] = dict.fromkeys(acceptance.DIALOGUE_FLAGS.values(), True)
+    evidence["interface_features"] = {name: flags[key] == "true" for key, name in acceptance.INTERFACE_FLAGS.items()}
+    evidence["communicator_release"] = {"flags_sha256": acceptance.sha256(acceptance.encoded(flags)), "spine_sha256": seal,
+                                        "wardrobe_sha256": "d" * 64, "scene_art_sha256": scene_seal}
+    evidence["story_release"] = {"data_version": manifest["data_version"],
+                                 **dict.fromkeys(acceptance.STORY_FLAGS.values(), True)}
+
+    def probe(command):
+        if command[1] != "exec":
+            return execute(command)
+        payload = {"characters": dict.fromkeys([str(i) for i in range(22)]),
+                   "approvals": "44ff60d3297408c9480545a1db0b3bd3ecdc1020ecd218676677445e5631adfe"}
+        def urlopen(url, *, timeout):
+            assert timeout == 10 and url.startswith("http://127.0.0.1:8000/")
+            return BytesIO(acceptance.encoded(payload if url.endswith("index.json") else build))
+        with patch("urllib.request.urlopen", side_effect=urlopen), patch("pathlib.Path.read_bytes", return_value=b'sealed-fixture'), redirect_stdout(StringIO()) as out:
+            exec(command[-1], {})
+        doc = json.loads(out.getvalue())
+        assert doc["communicator"][1] == acceptance.sha256(b'sealed-fixture')
+        return json.dumps(doc)
+
+    args = (paths, "green", CANDIDATE, CURRENT, evidence)
+    acceptance.prepare(*args, now=NOW, execute=probe)
+    build["data_version"] = "stale.story"
+    with pytest.raises(maintenance.MaintenanceError, match="data version"):
+        acceptance.prepare(*args, now=NOW, execute=probe)
+    build["data_version"] = manifest["data_version"]
+    monkeypatch.setenv("PUBLIC_GROUP_TOPIC_V1", "false")
+    with pytest.raises(maintenance.MaintenanceError, match="Running communicator settings"):
+        acceptance.prepare(*args, now=NOW, execute=probe)
+    monkeypatch.setenv("PUBLIC_GROUP_TOPIC_V1", "true")
+    write(public_file, "".join(f"{k}={v}\n" for k,v in saved.items() if k != "PUBLIC_SPINE_STAGE_ROOT"))
+    with pytest.raises(maintenance.MaintenanceError, match="Saved communicator settings"):
+        acceptance.prepare(*args, now=NOW, execute=probe)
+    def changed_art(root, expected):
+        raise ValueError("modified object")
+
+    monkeypatch.setattr(acceptance, "verify_spine_release", changed_art)
+    with pytest.raises(maintenance.MaintenanceError, match="Spine distribution"):
+        acceptance.prepare(*args, now=NOW, execute=probe)
+    # The painted backgrounds: their folder is checked file by file, and the colour must point at it.
+    monkeypatch.setattr(acceptance, "verify_spine_release", verify_assets)
+    assert checked and set(checked) == {(Path(scenes), scene_seal)}
+    write(public_file, "".join(f"{k}={v}\n" for k, v in saved.items()))
+    monkeypatch.setenv("PUBLIC_SCENE_ART_ROOT", "/srv/project-snow/media/scene-art/releases/" + CURRENT)  # last release's folder
+    with pytest.raises(maintenance.MaintenanceError, match="Running communicator settings"):
+        acceptance.prepare(*args, now=NOW, execute=probe)
+    monkeypatch.setenv("PUBLIC_SCENE_ART_ROOT", scenes)
+    # Accounts: a colour that sends from another address, or keeps records elsewhere, is not this release.
+    for key, other in (("PUBLIC_ACCOUNT_EMAIL_FROM", "someone@example.test"), ("PUBLIC_CLOUD_OBJECT_ROOT", "/srv/elsewhere")):
+        monkeypatch.setenv(key, other)
+        with pytest.raises(maintenance.MaintenanceError, match="Running communicator settings"):
+            acceptance.prepare(*args, now=NOW, execute=probe)
+        monkeypatch.setenv(key, saved[key])
+    monkeypatch.setattr(acceptance, "verify_scene_art_release", changed_art)
+    with pytest.raises(maintenance.MaintenanceError, match="scene art differs"):
+        acceptance.prepare(*args, now=NOW, execute=probe)

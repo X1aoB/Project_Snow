@@ -38,7 +38,7 @@ class PublicSecurityError(ValueError):
     pass
 
 
-BYOK_RETENTION_HOURS = {"tab": 12, "2h": 2, "24h": 24, "3d": 72, "7d": 168}
+BYOK_RETENTION_HOURS = {"tab": 12, "2h": 2, "24h": 24, "3d": 72, "7d": 168, "30d": 720}
 BYOK_RETENTION_NOTICE_VERSION = "credential-retention-1"
 
 # Per-version AEAD associated data. v1 (tab) and v2 (retained) stay byte-stable

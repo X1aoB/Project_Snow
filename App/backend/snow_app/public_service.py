@@ -45,6 +45,7 @@ from .public_contracts import (
     StateUpdateProposal,
     SummarizeRequest,
 )
+from .public_knowledge import CharacterIdentityCatalog, PublicKnowledgeError
 from .public_media import PublicMediaCatalog
 from .public_providers import ProviderHTTPPool, ProviderSpec, simple_completion
 from .public_repository import PublicRuntimeRepository
@@ -862,9 +863,20 @@ class PublicChatService:
         diagnostics.pop("sticker_rejected_reason", None)
         return candidates
 
+    def _identity_cards(self) -> CharacterIdentityCatalog | None:
+        """The reviewed facts each character knows about herself; shown on her profile card too."""
+        if not hasattr(self, "_identity_catalog"):
+            try:
+                self._identity_catalog = CharacterIdentityCatalog()
+            except PublicKnowledgeError:
+                self._identity_catalog = None
+        return self._identity_catalog
+
     def characters(self) -> list[dict[str, Any]]:
         result = []
+        cards = self._identity_cards()
         for character in MVP_CHARACTERS:
+            card = cards.card(character.character_id) if cards else None
             # Never synthesize a URL for an unverified package.  The client
             # can render its neutral placeholder while readiness blocks the
             # candidate from promotion.
@@ -886,6 +898,23 @@ class PublicChatService:
                             "expression_manifest_sha256": expression_manifest["sha256"],
                         }
                         if expression_manifest
+                        else {}
+                    ),
+                    # Facts from her reviewed identity card, never chat: full name, birthday, height, armours.
+                    **(
+                        {
+                            "profile": {
+                                key: value
+                                for key, value in {
+                                    "full_name": str(card.get("full_name") or ""),
+                                    "birthday": {"month": int(card["birthday"]["month"]), "day": int(card["birthday"]["day"])},
+                                    "height": str(card.get("height") or ""),
+                                    "armors": [str(item) for item in card.get("armors") or []][:12],
+                                }.items()
+                                if value
+                            }
+                        }
+                        if card
                         else {}
                     ),
                 }
@@ -1922,13 +1951,12 @@ class PublicChatService:
                     result = self.engine.generate(
                         DialogueContext(request.character_id, "", "in_person", WorldState(prepared["state"])),
                         budget, generate).payload
-                if typed_arrival:
-                    result["usage"] = {**(result.get("usage") or {}), "provider_calls": budget.provider_calls}
+                result["usage"] = {**(result.get("usage") or {}), "provider_calls": budget.provider_calls}
             except SubscriptionError as exc:
                 return self.failed_presence_arrival(
                     prepared, exc.code, model_called=exc.submitted,
                     diagnostics=self._diagnostics(total_started, generation_class="rejected", error_stage="provider"),
-                    usage={"provider_calls": budget.provider_calls} if typed_arrival else None,
+                    usage={"provider_calls": budget.provider_calls},
                 )
             except Exception as exc:
                 from .mvp_service import MVPProviderError
@@ -1939,7 +1967,7 @@ class PublicChatService:
                     prepared,
                     exc.code,
                     model_called=True,
-                    usage={"provider_calls": budget.provider_calls} if typed_arrival else None,
+                    usage={"provider_calls": budget.provider_calls},
                     diagnostics=self._diagnostics(
                         total_started,
                         generation_class="rejected",
@@ -1961,7 +1989,7 @@ class PublicChatService:
                 "role_guard_rejected",
                 model_called=True,
                 diagnostics=diagnostics,
-                usage=result.get("usage") if typed_arrival else None,
+                usage=result.get("usage"),
             )
         # A proactive arrival is not a user-authored chat turn. Do not invent
         # one from a local empty-output fallback; keep the already-applied
@@ -1971,7 +1999,7 @@ class PublicChatService:
                 prepared,
                 "upstream_invalid_response",
                 model_called=True,
-                usage=result.get("usage") if typed_arrival else None,
+                usage=result.get("usage"),
                 diagnostics=self._diagnostics(
                     total_started,
                     result,
@@ -2002,11 +2030,12 @@ class PublicChatService:
                 code,
                 model_called=True,
                 diagnostics=diagnostics,
-                usage=result.get("usage") if typed_arrival else None,
+                usage=result.get("usage"),
             )
         blocks, answer, truncated, safety_category = self._public_generation_content(
             result,
             "in_person",
+            speaking_character=request.character_id,
             response_adjustments=adjustments,
         )
         if not any(block.get("type") == "speech" for block in blocks):
@@ -2014,7 +2043,7 @@ class PublicChatService:
                 prepared,
                 "role_guard_rejected",
                 model_called=True,
-                usage=result.get("usage") if typed_arrival else None,
+                usage=result.get("usage"),
                 diagnostics=self._diagnostics(
                     total_started,
                     result,
@@ -2052,7 +2081,7 @@ class PublicChatService:
                 "reaction": reaction,
                 "model_called": True,
                 "terminal_error": "",
-                **({"usage": result.get("usage") or {}} if typed_arrival else {}),
+                "usage": result.get("usage") or {},
                 "diagnostics": self._diagnostics(
                     total_started,
                     result,
@@ -2146,6 +2175,7 @@ class PublicChatService:
                     return False
                 safe_blocks, _answer, truncated, safety = self._public_generation_content(
                     {"content_blocks": blocks}, request.communication_channel, sticker_candidates=[],
+                    speaking_character=request.character_id,
                 )
                 if safety or truncated or safe_blocks != blocks:
                     return False
@@ -2258,6 +2288,7 @@ class PublicChatService:
             "sticker_gate": "closed",
             "sticker_rejected_reason": "unsupported_channel",
         }
+        voice_message = request.reply_as == "voice" and request.communication_channel == "text"
         sticker_candidates = (
             self.sticker_candidates(
                 request_id=str(request.request_id),
@@ -2266,7 +2297,7 @@ class PublicChatService:
                 recent_history=request.recent_history,
                 diagnostics=sticker_diagnostics,
             )
-            if request.communication_channel == "text"
+            if request.communication_channel == "text" and not voice_message
             else []
         )
         with self._request_state(request, subject_hash) as (session_id, world_id, prior_state):
@@ -2323,6 +2354,7 @@ class PublicChatService:
                         remember_session=False,
                         allow_dialogue_channel_transition=False,
                         public_sticker_candidates=sticker_candidates,
+                        voice_message=voice_message,
                         public_performance_candidates=self.media.performance_catalog(request.character_id),
                         # Do not ask the model to invent movement. The catalog is
                         # exposed only after the server has resolved an eligible
@@ -2402,6 +2434,7 @@ class PublicChatService:
             content_blocks, answer, truncated, safety_category = self._public_generation_content(
                 result,
                 request.communication_channel,
+                speaking_character=request.character_id,
                 sticker_candidates=sticker_candidates,
                 explicit_sticker=_contains_any(request.message, _STICKER_EXPLICIT_TERMS),
                 sticker_diagnostics=sticker_diagnostics,
@@ -2627,6 +2660,7 @@ class PublicChatService:
         result: dict[str, Any],
         communication_channel: str,
         *,
+        speaking_character: str = "",
         sticker_candidates: list[dict[str, Any]] | None = None,
         explicit_sticker: bool = False,
         sticker_diagnostics: dict[str, Any] | None = None,
@@ -2723,6 +2757,10 @@ class PublicChatService:
         if safety_category:
             default_type = "message" if communication_channel == "text" else "speech"
             raw_blocks = [{"type": default_type, "text": safe_answer}]
+        if speaking_character and not safety_category:
+            from .relationship_address import spoken_block
+            raw_blocks = [{**block, "text": spoken_block(speaking_character, block["text"])}
+                          if block["type"] in ("message", "speech") else block for block in raw_blocks]
         trimmed, truncated = _trim_content_blocks(raw_blocks)
         # Normalize only final public display prose. Structured parsing and
         # output security run against the provider's original bytes; trimming
@@ -2925,5 +2963,5 @@ class PublicChatService:
             "request_id": str(request.request_id),
             "summary": summary[:6000],
             "pending_topics": pending_topics,
-            "usage": usage,
+            "usage": {**usage, "provider_calls": usage.get("provider_calls", 1)},
         }

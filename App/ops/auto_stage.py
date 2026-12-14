@@ -89,6 +89,9 @@ def publish_inbox(paths: Paths, name: str, payload: bytes) -> None:
 
 def auto_stage(paths: Paths, *, retry: bool = False, fetch: Callable = fetch_json_bytes,
                execute: Callable = run, publish: Callable = publish_inbox) -> dict:
+    freeze = paths.root / "releases" / "forward-freeze-2.0.0"
+    if freeze.exists() or freeze.is_symlink():
+        return {"status": "frozen", "version": "2.0.0"}
     document = json.loads(fetch(MAIN_URL))
     commit = str((document.get("object") or {}).get("sha", ""))
     if document.get("ref") != "refs/heads/main" or not SHA.fullmatch(commit):

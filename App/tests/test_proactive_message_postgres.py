@@ -61,6 +61,22 @@ def test_concurrent_daily_quota_and_same_rendezvous_are_atomic(database):
         assert connection.execute(text("SELECT count(*) FROM public_proactive_attempt")).scalar_one() == 3
 
 
+def test_letters_asked_for_at_once_are_written_one_by_one_and_stop_at_three(database):
+    migrate(database)
+    store = PublicStore("", engine=database)
+    later = datetime.now(UTC) + timedelta(days=3)
+    written = []
+    for turn in range(5):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(lambda index: store.claim_letter(f"letter:{turn}:{index}", "synthetic-subject", "hash",
+                day="2026-10-19", character_id=f"synthetic-character-{turn}-{index}", expires=later, owner_token="worker")[0], range(8)))
+        written.append(statuses.count("claimed"))
+        assert set(statuses) <= {"claimed", "letter_in_progress", "letter_visit_limit"}
+        if "claimed" in statuses:
+            store.complete_proactive(f"letter:{turn}:{statuses.index('claimed')}", {"status": "completed"}, owner_token="worker")
+    assert written == [1, 1, 1, 0, 0]
+
+
 def test_concurrent_same_rendezvous_and_permanent_close_cannot_reopen(database):
     migrate(database)
     store = PublicStore("", engine=database)

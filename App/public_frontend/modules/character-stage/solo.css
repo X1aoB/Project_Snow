@@ -1,0 +1,2 @@
+.single-spine { position:absolute; inset:0; z-index:4; pointer-events:none; }
+[data-spine-ready="true"] .stage-character-art { opacity:0; }

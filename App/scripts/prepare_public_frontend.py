@@ -382,7 +382,12 @@ def prepare(app_root: Path, output: Path) -> dict:
         (bundle / IDENTITY_FILE).write_bytes(_canonical(identity) + b"\n")
         (bundle / MANIFEST_FILE).write_bytes(_canonical(manifest) + b"\n")
         verify_bundle(bundle, expected_source_commit=source_commit)
-        bundle.rename(output)
+        # The verification-only image carries this single script, without build tools.
+        if __package__:
+            from .build_output import finish_directory
+        else:
+            from build_output import finish_directory
+        finish_directory(bundle, output)
     return identity
 
 

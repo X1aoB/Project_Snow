@@ -1,0 +1,43 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #e6ebf1; background: #141820; }
+* { box-sizing: border-box; }
+body, h1, figure { margin: 0; }
+main { max-width: 1420px; margin: auto; padding: clamp(14px, 2vw, 32px); }
+header, nav, fieldset, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+header { justify-content: space-between; margin-bottom: 1.4rem; }
+header p { color: #abc3c8; margin: 0 0 .1rem; }
+h1 { font-size: clamp(1.45rem, 2.5vw, 2.1rem); font-weight: 650; }
+fieldset { min-width: 0; margin: .75rem 0; padding: .65rem .95rem .85rem; border: 1px solid #3c4858; border-radius: 7px; }
+legend { color: #c1d9db; padding: 0 .4rem; }
+label { display: inline-flex; align-items: center; gap: .5rem; }
+button, select, textarea { color: inherit; background: #242d39; font: inherit; border: 1px solid #546477; border-radius: 5px; padding: .32rem .65rem; }
+button { cursor: pointer; }
+button:hover:enabled, select:hover:enabled { border-color: #9dbbbd; background: #33424e; }
+:focus-visible { outline: 2px solid #a3ddd5; outline-offset: 2px; }
+:disabled { opacity: .65; cursor: default; }
+#progress, small, #status, details { color: #bac4d0; }
+.stages { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(3px,.85vw,12px); margin-top: 1rem; }
+figure { overflow: hidden; border-radius: 6px; background: #25303c; }
+figcaption { padding: .4rem; background: #303c4a; text-align: center; }
+canvas { width: 100%; height: clamp(230px, 52vh, 680px); display: block; }
+main[data-stage="empty"] canvas { visibility: hidden; }
+.tour { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin: .75rem 0; }
+#tour { background: #2e5650; }
+#playing { font-size: 1.1rem; }
+#status { margin: .6rem 0; }
+.seek { flex: 1 1 140px; }
+#seek { width: 100%; min-width: 60px; }
+input { accent-color: #8ed3c8; }
+#clock { font-variant-numeric: tabular-nums; min-width: 9em; }
+.notes { flex-wrap: wrap; width: 100%; }
+textarea { flex: 1 1 250px; resize: vertical; }
+small { width: 100%; }
+#approve { background: #2e5650; }
+button[aria-pressed="true"] { outline: 2px solid #9ad9cf; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  main { padding: 10px; }
+  fieldset, nav { gap: .5rem; }
+  button, select { min-height: 36px; }
+  figcaption { padding: .35rem .1rem; font-size: .78rem; }
+  canvas { height: clamp(190px,38vh,330px); }
+}

@@ -67,7 +67,7 @@ def test_reasoning_model_accepts_all_public_generation_paths(monkeypatch, enable
             else:
                 service = SimpleNamespace(http=client, chat=Mock(), _tone_reference=lambda _: "")
                 service.chat._public_generation_content.return_value = ([{"text": "OK"}], "OK", False, False)
-                generate = ProactiveMessageService.generate(service, request, SimpleNamespace(location_name="test"),
+                generate = ProactiveMessageService.generate(service, request, ("", "", "test"),
                     SPEC, "fake", on_publication=lambda: None)
             if enabled:
                 result = await generate
@@ -259,7 +259,7 @@ def test_discovery_prioritizes_reviewed_account_models():
 
 
 
-def test_relay_with_official_looking_model_is_never_retried_or_classified():
+def test_relay_gets_only_a_local_correction_even_with_official_name():
     from backend.snow_app.public_providers import relay_provider_spec, simple_completion
     calls = []
     def handler(request):
@@ -267,11 +267,14 @@ def test_relay_with_official_looking_model_is_never_retried_or_classified():
         return rejected("temperature")
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            with pytest.raises(ProviderRequestError, match="provider_request_failed"):
-                await simple_completion(relay_provider_spec(ENDPOINT), "fixture", "gpt-6.2-sol",
-                    system_prompt="synthetic", user_prompt="synthetic", client=client)
+            for _ in range(2):
+                with pytest.raises(ProviderRequestError, match="provider_parameter_rejected"):
+                    await simple_completion(relay_provider_spec(ENDPOINT), "fixture", "gpt-6.2-sol",
+                        system_prompt="synthetic", user_prompt="synthetic", client=client)
     asyncio.run(run())
-    assert len(calls) == 1 and "max_tokens" in calls[0] and "temperature" in calls[0]
+    assert len(calls) == 4
+    assert all("max_tokens" in body and "reasoning_effort" not in body for body in calls)
+    assert ["temperature" in body for body in calls] == [True, False, True, False]
 
 
 def test_discovery_cap_keeps_reviewed_model_and_only_valid_wire_ids():

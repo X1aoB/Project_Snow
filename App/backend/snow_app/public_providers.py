@@ -6,6 +6,7 @@ A custom base URL is only ever the relay's base, opened from its credential.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import httpx
 
 from .config import openai_parameter_adapter_enabled
-from .model_capabilities import public_model_profiles
+from .model_catalogue import model_catalogue
 from .openai_completion import CompletionRequest, ProviderFailure
 
 
@@ -58,6 +59,10 @@ class ProviderHTTPPool:
                         # safe because no request is shared across loops.
                         pass
             return self._client
+
+    async def client(self) -> httpx.AsyncClient:
+        """The pooled client, for callers that need more than ``get``."""
+        return await self._for_current_loop()
 
     async def get(self, url: str, **kwargs: Any) -> httpx.Response:
         if str(url).startswith("https://codex-subscription.invalid"):
@@ -310,6 +315,13 @@ async def discover_models(
     *,
     client: ProviderHTTPPool | None = None,
 ) -> list[str]:
+    catalogue = await discover_model_catalogue(spec, api_key, timeout, client=client)
+    return catalogue["models"]
+
+
+async def discover_model_catalogue(
+    spec: ProviderSpec, api_key: str, timeout: float = 30, *, client: ProviderHTTPPool | None = None,
+) -> dict[str, Any]:
     if spec.provider_id == "codex_subscription" and client is None:
         raise ProviderRequestError("subscription_not_connected", 409)
     try:
@@ -349,22 +361,8 @@ async def discover_models(
     except ValueError as exc:
         raise ProviderRequestError("provider_invalid_response") from exc
     records = payload.get("data") if isinstance(payload, dict) else None
-    if not isinstance(records, list):
-        return []
-    identifiers = {
-        record["id"].strip()
-        for record in records
-        if isinstance(record, dict) and isinstance(record.get("id"), str)
-        and 0 < len(record["id"].strip()) <= 200
-    }
-    if spec.provider_id == "gemini":
-        # Gemini's OpenAI-compatible list returns native "models/<id>" names;
-        # chat accepts the bare id, which is also what the reviewed profiles use.
-        identifiers = {identifier.removeprefix("models/") for identifier in identifiers}
-    if spec.provider_id == "openai" and openai_parameter_adapter_enabled():
-        reviewed = set(public_model_profiles()["openai"])
-        return sorted(identifiers, key=lambda name: (name not in reviewed, name))[:500]
-    return sorted(identifiers)[:500]
+    return model_catalogue(spec.provider_id, records,
+                           reviewed_first=spec.provider_id == "openai" and openai_parameter_adapter_enabled())
 
 
 async def simple_completion(
@@ -379,6 +377,7 @@ async def simple_completion(
     client: ProviderHTTPPool | None = None,
     reasoning_effort: str | None = None,
     max_provider_http_calls: int = 2,
+    on_provider_response: Callable[[httpx.Response], Awaitable[None]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     if spec.provider_id == "codex_subscription" and client is None:
         raise ProviderRequestError("subscription_not_connected", 409)
@@ -394,7 +393,7 @@ async def simple_completion(
     if spec.provider_id == "codex_subscription" and reasoning_effort is not None:
         body["reasoning_effort"] = reasoning_effort
     endpoint = _official_url(spec, "chat/completions")
-    request = CompletionRequest(endpoint, body, relay=spec.kind == "relay")
+    request = CompletionRequest(endpoint, body, relay=spec.kind == "relay", provider=spec.provider_id)
 
     async def send():
         if spec.kind == "relay":
@@ -413,10 +412,16 @@ async def simple_completion(
             return await request_client.post(endpoint, headers=_auth_headers(spec, api_key, json_body=True),
                                              json=request.body)
 
-    try:
+    async def send_and_record():
         response = await send()
+        if on_provider_response is not None:
+            await on_provider_response(response)
+        return response
+
+    try:
+        response = await send_and_record()
         if request.retry_validation(response, budget_available=max_provider_http_calls >= 2):
-            response = await send()
+            response = await send_and_record()
     except httpx.TimeoutException as exc:
         raise ProviderRequestError("provider_timeout", 504) from exc
     except httpx.HTTPError as exc:
@@ -440,6 +445,6 @@ async def simple_completion(
     if not isinstance(content, str) or not content.strip():
         raise ProviderRequestError("provider_empty_response")
     usage = dict(payload.get("usage") or {})
-    if request.active:
+    if (request.openai and request.active) or request.attempts > 1:
         usage["provider_calls"] = request.attempts
     return content.strip(), usage

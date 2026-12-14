@@ -1,0 +1,121 @@
+// Keep the pressed surface and moving selection independent of routing and
+// keyboard focus. All enhancement is optional. A real button commits a choice.
+const fewer = () => document.hidden || document.documentElement.dataset.motionLevel === "off" ||
+  matchMedia("(prefers-reduced-motion: reduce)").matches;
+const light = () => document.documentElement.dataset.motionLevel === "light";
+const sliding = new WeakMap();
+
+export function slideSelection(group, from, to) {
+  const running = sliding.get(group);
+  running?.cancel();
+  if (!from || !to || from === to || !group.isConnected || fewer() || !to.animate) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+  if (!a.width || !b.width || !b.height) return;
+  const dx = a.left + a.width / 2 - b.left - b.width / 2;
+  const dy = a.top + a.height / 2 - b.top - b.height / 2;
+  const scale = a.width / b.width;
+  const stretch = Math.min(.35, Math.abs(dx) / b.width * .16);
+  const soft = light() || Math.abs(dy) >= b.height;
+  // Only animate the pill under the new label. The label does not move or stretch.
+  const frames = soft ? [{opacity:.5}, {opacity:1}] : [
+    { transform:`translate(${dx}px,${dy}px) scaleX(${scale})`, offset:0 },
+    { transform:`translate(${dx * .55}px,${dy * .55}px) scale(${(1 + scale) / 2 + stretch},.93)`, offset:.24 },
+    { transform:`translate(${Math.sign(dx) * -2}px,0) scale(.97,1.045)`, offset:.72 },
+    { transform:"none", offset:1 },
+  ];
+  try {
+    const animation = to.animate(frames, { pseudoElement:"::before", duration:soft ? 115 : 335, easing:"cubic-bezier(.22,.65,.29,1)" });
+    sliding.set(group, animation);
+    animation.onfinish = animation.oncancel = () => { if (sliding.get(group) === animation) sliding.delete(group); };
+  } catch { /* Older engines keep the static CSS selection. */ }
+}
+
+export function installDock(nav) {
+  if (!nav) return;
+  let pointer = null, swallowed = null;
+  const buttons = [...nav.querySelectorAll("[data-tab]")];
+  const clamp = x => Math.max(0, Math.min(buttons.length - 1, x));
+  function reset() {
+    pointer = null;
+    delete nav.dataset.dragging;
+    nav.style.removeProperty("--finger");
+    for (const button of buttons) delete button.dataset.touching;
+  }
+  nav.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || fewer() || light()) return;
+    const active = event.target.closest("[data-tab]");
+    if (!active || buttons.length < 2 || !active.offsetWidth) return;
+    const cell = buttons[0].getBoundingClientRect();
+    pointer = {id:event.pointerId, x:event.clientX, y:event.clientY, left:cell.left, width:cell.width, drag:false};
+    swallowed = null;
+  }, { passive:true });
+  nav.addEventListener("pointermove", event => {
+    if (!pointer || event.pointerId !== pointer.id) return;
+    const x = Math.abs(event.clientX - pointer.x), y = Math.abs(event.clientY - pointer.y);
+    if (!pointer.drag && y > 7 && y > x) return reset();
+    if (!pointer.drag && x < 7) return;
+    if (!pointer.drag) {
+      pointer.drag = true;
+      nav.dataset.dragging = "true";
+      try { nav.setPointerCapture(event.pointerId); } catch { return reset(); }
+    }
+    const at = clamp((event.clientX - pointer.left) / pointer.width - .5);
+    nav.style.setProperty("--finger", String(at));
+    buttons.forEach((button,i) => { button.dataset.touching = String(Math.round(at) === i); });
+  }, { passive:true });
+  nav.addEventListener("pointerup", event => {
+    if (event.pointerId !== pointer?.id) return;
+    const {drag, left, width} = pointer, rect = nav.getBoundingClientRect();
+    reset();
+    if (!drag) return;
+    swallowed = {id:event.pointerId, time:performance.now()};
+    // Dragging away cancels. The chosen button follows its normal navigation path.
+    if (event.clientY < rect.top - 20 || event.clientY > rect.bottom + 20 ||
+        event.clientX < rect.left - 20 || event.clientX > rect.right + 20) return;
+    const index = clamp(Math.floor((event.clientX - left) / width));
+    if (!buttons[index].hasAttribute("aria-current")) buttons[index].click();
+  });
+  nav.addEventListener("click", event => {
+    if (event.isTrusted && event.detail && swallowed && performance.now()-swallowed.time < 500 &&
+        (event.pointerId === undefined || event.pointerId === swallowed.id)) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      swallowed = null;
+    }
+  }, true);
+  for (const type of ["pointercancel", "lostpointercapture", "pointerleave"]) nav.addEventListener(type, event => {
+    if (event.pointerId === pointer?.id && (type !== "pointerleave" || !pointer.drag)) reset();
+  });
+  window.addEventListener("blur", reset);
+  window.addEventListener("resize", reset, { passive:true });
+  document.addEventListener("visibilitychange", reset);
+}
+
+// A short highlight at the exact contact point. No frame loop or global move listener.
+export function installPressLight() {
+  const selector = ".btn,.ib,.pill,.tile,.access-point,.spot,.chip,.outfit,.cbtn,.csend,.glass-action";
+  const pulses = new WeakMap();
+  document.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary || fewer() || light()) return;
+    const button = event.target.closest?.(selector);
+    if (!button || button.disabled || !button.animate || button.closest("[inert]")) return;
+    const box = button.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    button.style.setProperty("--glint-x", `${Math.round(event.clientX - box.left)}px`);
+    button.style.setProperty("--glint-y", `${Math.round(event.clientY - box.top)}px`);
+    pulses.get(button)?.cancel();
+    button.classList.add("pressed-light");
+    try {
+      const motion = button.animate([{opacity:.12}, {opacity:1, offset:.18}, {opacity:0}],
+        {pseudoElement:"::after", duration:410, easing:"ease-out"});
+      pulses.set(button,motion);
+      motion.onfinish = motion.oncancel = () => {
+        if (pulses.get(button) !== motion) return;
+        pulses.delete(button);
+        button.classList.remove("pressed-light");
+        button.style.removeProperty("--glint-x");
+        button.style.removeProperty("--glint-y");
+      };
+    } catch { button.classList.remove("pressed-light"); }
+  }, {passive:true, capture:true});
+}

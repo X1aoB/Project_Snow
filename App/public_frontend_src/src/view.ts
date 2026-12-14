@@ -10,6 +10,31 @@ export function historyWindow<T extends { id: string }>(messages: T[], endId = "
 const renderedNodes = new WeakMap<HTMLElement, Map<string, { node: Element; markup: string }>>();
 const renderedMarkup = new WeakMap<HTMLElement, { markup: string; children: ChildNode[] }>();
 
+/** Take over what differs between the previous and the next markup. Everything else keeps its node. */
+function settle(live: Element[], prior: Element[], next: Element[], add: (item: Element) => void): void {
+  const before = prior.map(item => item.outerHTML);
+  next.forEach((item, index) => {
+    const current = live[index];
+    if (current && before[index] === item.outerHTML) return;
+    if (!current) return add(item);
+    const focused = current.contains(current.ownerDocument.activeElement);
+    current.replaceWith(item);
+    if (focused) (item as HTMLElement).focus({ preventScroll: true });
+  });
+  for (const extra of live.slice(next.length)) extra.remove();
+}
+
+/** The same for the siblings before and after a node that stays, such as the buttons beside a message. */
+function settleAround(live: Element, prior: Element, next: Element): void {
+  const sides = (middle: Element) => {
+    const all = Array.from(middle.parentElement!.children), at = all.indexOf(middle);
+    return [all.slice(0, at), all.slice(at + 1)] as const;
+  };
+  const now = sides(live), had = sides(prior), wanted = sides(next);
+  settle(now[0], had[0], wanted[0], item => live.before(item));
+  settle(now[1], had[1], wanted[1], item => live.parentElement!.append(item));
+}
+
 /** Reuse unchanged rows so streaming elsewhere preserves focus, images and selection. */
 export function reconcileMarkup(root: HTMLElement, markup: string): void {
   const previousMarkup = renderedMarkup.get(root);
@@ -31,25 +56,14 @@ export function reconcileMarkup(root: HTMLElement, markup: string): void {
     if (cached && node === candidate && cached.node.parentNode === root && candidate.hasAttribute("data-message-id")) {
       const previousTemplate = root.ownerDocument.createElement("template");
       previousTemplate.innerHTML = cached.markup;
-      const prior = previousTemplate.content.querySelector(".message-content-stack");
-      const live = cached.node.querySelector(".message-content-stack");
-      const incoming = candidate.querySelector(".message-content-stack");
-      // Append-only committed replies retain existing text selections, image decodes
-      // and focus. Complex card structure changes still use the normal row replacement.
-      if (prior && live && incoming && cached.node.querySelector(".message-body")?.childElementCount === candidate.querySelector(".message-body")?.childElementCount) {
-        const oldMarkup = Array.from(prior.children).map(item => item.outerHTML);
-        const existing = Array.from(live.children) as Element[];
-        const incomingChildren = Array.from(incoming.children);
-        incomingChildren.forEach((item, index) => {
-          if (existing[index] && oldMarkup[index] === item.outerHTML) return;
-          if (existing[index]) existing[index]!.replaceWith(item); else live.append(item);
-        });
-        for (let index = incomingChildren.length; index < existing.length; index += 1) existing[index]?.remove();
+      const row = previousTemplate.content.firstElementChild!;
+      const [live, prior, incoming] = [cached.node, row, candidate].map(item => item.querySelector(".message-body > .message-content-stack"));
+      // Committed replies retain existing text selections, image decodes and focus.
+      if (live && prior && incoming) {
+        settle(Array.from(live.children), Array.from(prior.children), Array.from(incoming.children), item => live.append(item));
+        settleAround(live, prior, incoming);
+        settleAround(live.parentElement!, prior.parentElement!, incoming.parentElement!);
         cached.node.setAttribute("class", candidate.getAttribute("class") || "");
-        for (const selector of [".meta", ".message-tools", ".rendezvous-card"]) {
-          const nextPart = candidate.querySelector(selector), previousPart = cached.node.querySelector(selector);
-          if (nextPart && previousPart && nextPart.outerHTML !== previousPart.outerHTML) previousPart.replaceWith(nextPart);
-        }
         node = cached.node;
       }
     }

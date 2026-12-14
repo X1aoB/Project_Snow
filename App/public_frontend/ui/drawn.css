@@ -1,0 +1,4 @@
+/* 手绘场景的图层。地点有了画好的背景就用不到。 */
+.scene-stage .snow-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } .scene-stage .snow-layer svg { display: block; width: 100%; height: 100%; }
+.scene-stage .snow-layer-far { z-index: 0; } .scene-stage .snow-canvas-far { z-index: 1; } .scene-stage .snow-layer-room { z-index: 2; } .scene-stage .snow-canvas-near { z-index: 4; }
+.scene-stage[data-backdrop="art"] .snow-layer { display: none; }

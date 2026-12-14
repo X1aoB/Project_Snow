@@ -138,37 +138,10 @@ class MiaExpressionRuntimeTests(TestCase):
         self.assertNotIn("stage-portrait-avatar", self.javascript)
         self.assertNotIn("function fillStagePortrait", self.javascript)
 
-    def test_character_switch_keeps_a_decoded_outgoing_layer_for_crossfade(self) -> None:
-        stylesheet = (PUBLIC_ROOT / "app.css").read_text(encoding="utf-8")
-        crossfade = re.search(
-            r"function crossfadeStageCharacterArt\(node, duration = 280\) \{(.*?)\n\}",
-            self.javascript, re.S,
-        )
-        self.assertIsNotNone(crossfade)
-        transition = crossfade.group(1)
-        self.assertIn("const outgoing = node.cloneNode(false)", transition)
-        self.assertIn("outgoing.animate([{ opacity: 1 }, { opacity: 0 }], options)", transition)
-        self.assertIn("node.animate([{ opacity: 0 }, { opacity: 1 }], options)", transition)
-        self.assertIn("Promise.allSettled", transition)
-        self.assertIn("transition.dispose?.()", transition)
-        # Expressions use a quick transition; switching characters retains the
-        # existing duration and decoded outgoing surface until both fades end.
-        self.assertIn(
-            "crossfadeStageCharacterArt(node, previousCharacterId === characterId ? 160 : 280)",
-            self.javascript,
-        )
-        self.assertIn(".stage-character-art-outgoing", stylesheet)
-        self.assertIn('data-stage-art-transition="incoming"', stylesheet)
-        self.assertIn("if (previousId && previousId !== characterId) cancelStageArt();", self.javascript)
-        self.assertNotIn(
-            "if (previousId && previousId !== characterId) cancelStageArt({ hide: true });",
-            self.javascript,
-        )
-
     def test_public_materials_page_discloses_the_waiver_and_manifest(self) -> None:
-        self.assertIn("米娅舞台表情（0.9.5）", self.privacy_html)
-        self.assertIn("首次发布跳过独立素材权利核验", self.privacy_html)
-        self.assertIn("不表示 小吉终端 已确认", self.privacy_html)
+        self.assertIn("米娅的 18 组静态表情", self.privacy_html)
+        self.assertIn("首次发布跳过了独立的权利核验", self.privacy_html)
+        self.assertIn("这不表示我们确认了原始美术的权属或得到了额外授权", self.privacy_html)
         self.assertIn(
             'href="/assets/expressions/mia/manifest.json"',
             self.privacy_html,

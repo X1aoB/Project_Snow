@@ -1,0 +1,839 @@
+{
+  "$defs": {
+    "Block": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "message",
+            "speech",
+            "action"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "title": "Block",
+      "type": "object"
+    },
+    "ChatEnvelopeV2": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "$ref": "#/$defs/ChatV2"
+        },
+        "protocol": {
+          "const": "public-group-chat-v2",
+          "title": "Protocol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "chat"
+      ],
+      "title": "ChatEnvelopeV2",
+      "type": "object"
+    },
+    "ChatV2": {
+      "additionalProperties": false,
+      "properties": {
+        "communication_channel": {
+          "enum": [
+            "text",
+            "in_person"
+          ],
+          "title": "Communication Channel",
+          "type": "string"
+        },
+        "content_blocks": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Block"
+              },
+              {
+                "$ref": "#/$defs/Sticker"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Content Blocks",
+          "type": "array"
+        },
+        "continuity_decision": {
+          "anyOf": [
+            {
+              "enum": [
+                "start_today",
+                "continue_previous",
+                ""
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Continuity Decision"
+        },
+        "continuity_nonce": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Continuity Nonce"
+        },
+        "credential": {
+          "default": "",
+          "maxLength": 8192,
+          "title": "Credential",
+          "type": "string"
+        },
+        "expected_site_day": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Site Day"
+        },
+        "former_members": {
+          "items": {
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 22,
+          "title": "Former Members",
+          "type": "array"
+        },
+        "gathering_id": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "minLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gathering Id"
+        },
+        "group_id": {
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Group Id",
+          "type": "string"
+        },
+        "history_summary": {
+          "maxLength": 6000,
+          "title": "History Summary",
+          "type": "string"
+        },
+        "local_day_key": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "Local Day Key",
+          "type": "string"
+        },
+        "location": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Location",
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 22,
+          "minItems": 2,
+          "title": "Members",
+          "type": "array"
+        },
+        "memories": {
+          "maxProperties": 22,
+          "patternProperties": {
+            "^[0-9a-f]{12}$": {
+              "items": {
+                "$ref": "#/$defs/SessionMemoryCandidate"
+              },
+              "maxItems": 12,
+              "type": "array"
+            }
+          },
+          "title": "Memories",
+          "type": "object"
+        },
+        "mention": {
+          "pattern": "^(?:[0-9a-f]{12})?$",
+          "title": "Mention",
+          "type": "string"
+        },
+        "mentions": {
+          "items": {
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 22,
+          "title": "Mentions",
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "participants": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "maxItems": 22,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Participants"
+        },
+        "previous_segment_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Previous Segment Id"
+        },
+        "provider": {
+          "maxLength": 24,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuotedLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        },
+        "recent_history": {
+          "items": {
+            "$ref": "#/$defs/RoundV2"
+          },
+          "maxItems": 12,
+          "title": "Recent History",
+          "type": "array"
+        },
+        "request_id": {
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "round_seq": {
+          "minimum": 1,
+          "title": "Round Seq",
+          "type": "integer"
+        },
+        "state_package": {
+          "maxLength": 32768,
+          "title": "State Package",
+          "type": "string"
+        },
+        "summary_through_seq": {
+          "minimum": 0,
+          "title": "Summary Through Seq",
+          "type": "integer"
+        },
+        "topic": {
+          "default": "",
+          "maxLength": 100,
+          "title": "Topic",
+          "type": "string"
+        },
+        "trigger": {
+          "default": "user",
+          "enum": [
+            "user",
+            "proactive",
+            "continue"
+          ],
+          "title": "Trigger",
+          "type": "string"
+        },
+        "turn_style": {
+          "anyOf": [
+            {
+              "const": "natural",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Style"
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "history_summary",
+        "summary_through_seq",
+        "round_seq",
+        "communication_channel",
+        "mention",
+        "content_blocks",
+        "recent_history",
+        "state_package",
+        "local_day_key"
+      ],
+      "title": "ChatV2",
+      "type": "object"
+    },
+    "QuotedLine": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Character Id"
+        },
+        "text": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character_id",
+        "text"
+      ],
+      "title": "QuotedLine",
+      "type": "object"
+    },
+    "RoundV2": {
+      "additionalProperties": false,
+      "properties": {
+        "communication_channel": {
+          "enum": [
+            "text",
+            "in_person"
+          ],
+          "title": "Communication Channel",
+          "type": "string"
+        },
+        "round_id": {
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Round Id",
+          "type": "string"
+        },
+        "round_seq": {
+          "minimum": 1,
+          "title": "Round Seq",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "stopped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "trigger": {
+          "default": "user",
+          "enum": [
+            "user",
+            "proactive",
+            "continue"
+          ],
+          "title": "Trigger",
+          "type": "string"
+        },
+        "user": {
+          "$ref": "#/$defs/UserV2"
+        },
+        "utterances": {
+          "items": {
+            "$ref": "#/$defs/UtteranceV2"
+          },
+          "maxItems": 22,
+          "title": "Utterances",
+          "type": "array"
+        }
+      },
+      "required": [
+        "round_id",
+        "round_seq",
+        "communication_channel",
+        "status",
+        "user",
+        "utterances"
+      ],
+      "title": "RoundV2",
+      "type": "object"
+    },
+    "SessionMemory": {
+      "additionalProperties": false,
+      "description": "A bounded session observation; its source never becomes canon evidence.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "user_statement",
+            "assistant_commitment",
+            "shared_scene_event",
+            "communicator_topic"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "location_id": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Location Id",
+          "type": "string"
+        },
+        "memory_id": {
+          "maxLength": 80,
+          "minLength": 8,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "occurred_at": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Occurred At",
+          "type": "string"
+        },
+        "scene_epoch": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Scene Epoch",
+          "type": "integer"
+        },
+        "segment_id": {
+          "format": "uuid",
+          "title": "Segment Id",
+          "type": "string"
+        },
+        "source_message_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "title": "Source Message Ids",
+          "type": "array"
+        },
+        "source_request_id": {
+          "format": "uuid",
+          "title": "Source Request Id",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory_id",
+        "kind",
+        "value",
+        "source_request_id",
+        "segment_id"
+      ],
+      "title": "SessionMemory",
+      "type": "object"
+    },
+    "SessionMemoryCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "memory": {
+          "$ref": "#/$defs/SessionMemory"
+        },
+        "proof": {
+          "default": "",
+          "maxLength": 1536,
+          "title": "Proof",
+          "type": "string"
+        }
+      },
+      "required": [
+        "memory"
+      ],
+      "title": "SessionMemoryCandidate",
+      "type": "object"
+    },
+    "Sticker": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "caption": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Caption",
+          "type": "string"
+        },
+        "type": {
+          "const": "sticker",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "asset_id"
+      ],
+      "title": "Sticker",
+      "type": "object"
+    },
+    "SummaryEnvelopeV2": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "public-group-summary-v2",
+          "title": "Protocol",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/SummaryV2"
+        }
+      },
+      "required": [
+        "protocol",
+        "summary"
+      ],
+      "title": "SummaryEnvelopeV2",
+      "type": "object"
+    },
+    "SummaryV2": {
+      "additionalProperties": false,
+      "properties": {
+        "continuity_decision": {
+          "anyOf": [
+            {
+              "enum": [
+                "start_today",
+                "continue_previous",
+                ""
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Continuity Decision"
+        },
+        "continuity_nonce": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Continuity Nonce"
+        },
+        "credential": {
+          "default": "",
+          "maxLength": 8192,
+          "title": "Credential",
+          "type": "string"
+        },
+        "expected_site_day": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Site Day"
+        },
+        "former_members": {
+          "items": {
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 22,
+          "title": "Former Members",
+          "type": "array"
+        },
+        "group_id": {
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Group Id",
+          "type": "string"
+        },
+        "history_summary": {
+          "maxLength": 6000,
+          "title": "History Summary",
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "pattern": "^[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 22,
+          "minItems": 2,
+          "title": "Members",
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "previous_segment_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Previous Segment Id"
+        },
+        "provider": {
+          "maxLength": 24,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        },
+        "recent_history": {
+          "items": {
+            "$ref": "#/$defs/RoundV2"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Recent History",
+          "type": "array"
+        },
+        "request_id": {
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "summary_through_seq": {
+          "minimum": 0,
+          "title": "Summary Through Seq",
+          "type": "integer"
+        },
+        "target_through_seq": {
+          "minimum": 1,
+          "title": "Target Through Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id",
+        "provider",
+        "model",
+        "group_id",
+        "members",
+        "former_members",
+        "history_summary",
+        "summary_through_seq",
+        "target_through_seq",
+        "recent_history"
+      ],
+      "title": "SummaryV2",
+      "type": "object"
+    },
+    "UserV2": {
+      "additionalProperties": false,
+      "properties": {
+        "content_blocks": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Block"
+              },
+              {
+                "$ref": "#/$defs/Sticker"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Content Blocks",
+          "type": "array"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content_blocks",
+        "created_at"
+      ],
+      "title": "UserV2",
+      "type": "object"
+    },
+    "UtteranceV2": {
+      "additionalProperties": false,
+      "properties": {
+        "content_blocks": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Block"
+              },
+              {
+                "$ref": "#/$defs/Sticker"
+              }
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "title": "Content Blocks",
+          "type": "array"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "speaker": {
+          "pattern": "^[0-9a-f]{12}$",
+          "title": "Speaker",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content_blocks",
+        "created_at",
+        "speaker"
+      ],
+      "title": "UtteranceV2",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/ChatEnvelopeV2"
+    },
+    {
+      "$ref": "#/$defs/SummaryEnvelopeV2"
+    }
+  ]
+}

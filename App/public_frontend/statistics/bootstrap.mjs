@@ -7,7 +7,7 @@ const COPY = {
     web: "允许后，仅记录允许页面的访问和试玩入口点击，用于改进本站。不会读取工具输入、聊天内容或密钥。",
     snow: "记录页面访问、角色选择和请求编号，帮助改进体验。不收集聊天内容或密钥。",
     quality: "另行统计已记录生成请求的结果和耗时，不含聊天内容，不受此开关影响。",
-    retention: "可随时在“设置 → 隐私”中关闭；拒绝不影响聊天。",
+    retention: "可随时在“设置 → 隐私与关于”中关闭；拒绝不影响聊天。",
     blocked: "浏览器隐私信号已阻止访问统计。", unavailable: "浏览器无法保存统计偏好，访问统计保持关闭。",
   },
   en: {
@@ -122,7 +122,6 @@ export function installAnalytics(config, env = globalThis) {
     }
     render();
     (settingsHost || document.querySelector("footer") || document.body).append(settings);
-    if (settingsHost) document.getElementById("snow-statistics-disabled").hidden = true;
     document.body.append(panel);
     return Object.freeze({ stop: () => choose(false) });
   } catch { /* Missing DOM/storage must never break the host application. */ }

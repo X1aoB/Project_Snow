@@ -1,6 +1,7 @@
 {
 	admin 127.0.0.1:2019
 	auto_https off
+	persist_config off
 	servers {
 		timeouts {
 			read_body 10s
@@ -10,13 +11,17 @@
 
 :8080 {
 	encode zstd gzip
-	request_body {
+	@large_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
+	@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
+	request_body @large_calls {
+		max_size 2097152
+	}
+	request_body @other_calls {
 		max_size 65536
 	}
 	@invalid_host {
 		not host snow.xiaob.dev
 	}
-	respond @invalid_host 421
 	@invalid_write_origin {
 		method POST PUT PATCH DELETE
 		not header Origin https://snow.xiaob.dev
@@ -28,14 +33,13 @@
 	}
 	respond @invalid_write_content_type 415
 	@private_health path /public/v1/health/ready /public/v1/health/full
-	respond @private_health 404
 	@frontend_assets path / /index.html /app.js /app.css /dialogue-context.js /announcements.json /statistics/*
 	header @frontend_assets Cache-Control "no-store, max-age=0"
 	@privacy_document path /privacy/ /privacy/index.html
 	header @privacy_document Cache-Control "no-store, max-age=0"
 	@scene_assets path_regexp unversioned_scene `^/assets/immersive/scenes/[A-Za-z0-9_-]+\.svg$`
 	header @scene_assets Cache-Control "no-store, max-age=0"
-	@content_hashed path_regexp immutable `\.[0-9a-f]{8,}\.(css|js|webp|png|svg|ico|woff2)$`
+	@content_hashed path_regexp immutable `\.[0-9a-f]{8,}\.(css|js|mjs|webp|png|svg|ico|woff2)$`
 	header @content_hashed Cache-Control "public, max-age=31536000, immutable"
 	@versioned_media path /media/*
 	header @versioned_media Cache-Control "public, max-age=31536000, immutable"
@@ -48,8 +52,8 @@
 		Content-Disposition "attachment; filename=snow-codex-connector.mjs"
 		Cache-Control "no-store, max-age=0"
 	}
+	header -Server
 	header {
-		-Server
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -58,6 +62,13 @@
 		X-Permitted-Cross-Domain-Policies none
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://stats.xiaob.dev https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+	}
+	# Mandatory during the 2.0.0 private release. A missing policy must not
+	# silently open the site on reload, recreation or a host restart.
+	route {
+		respond @invalid_host 421
+		respond @private_health 404
+		import /etc/project-snow-routing/owner/access.caddy
 	}
 	reverse_proxy {
 		import /etc/project-snow-routing/upstream.caddy
