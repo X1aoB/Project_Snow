@@ -198,6 +198,7 @@ class PublicMediaCatalog:
         self._lock = threading.RLock()
         self._cached_status: dict[str, Any] | None = None
         self._cached_manifest: dict[str, Any] | None = None
+        self._faces: dict[str, str] = {}
 
     @property
     def manifest_path(self) -> Path:
@@ -944,8 +945,12 @@ class PublicMediaCatalog:
         if not isinstance(item, dict):
             return None
         prefix = f"/media/{self.version}/"
+        face = self._neutral_face(item)
         return {
             "src": prefix + str(item["stage_path"]).lstrip("/"),
+            # The 384-pixel neutral face from her approved stage art. Sharper than the 200-pixel wiki
+            # head icon, so avatars and polaroids use it when the package has one (12-09).
+            **({"face_src": prefix + face} if face else {}),
             "thumbnail_src": prefix + str(item["thumbnail_path"]).lstrip("/"),
             "portrait_kind": str(item.get("portrait_kind") or "headshot"),
             "portrait_scale": float(item.get("portrait_scale") or 1.0),
@@ -961,6 +966,28 @@ class PublicMediaCatalog:
             "source_revision_id": str(item.get("source_revision_id") or ""),
             "source_uploader": str(item.get("source_uploader") or item.get("source_author") or ""),
         }
+
+    def _neutral_face(self, item: dict[str, Any]) -> str:
+        """Path of her neutral face in a verified expression manifest, or ""."""
+        character_id = str(item.get("character_id") or "")
+        with self._lock:
+            if character_id in self._faces:
+                return self._faces[character_id]
+        face = ""
+        if item.get("expression_manifest_path") and item.get("expression_manifest_sha256"):
+            try:
+                payload = (self.root / str(item["expression_manifest_path"])).read_bytes()
+                if sha256(payload).hexdigest() == item["expression_manifest_sha256"]:
+                    path = str(((json.loads(payload).get("expressions") or {}).get("neutral") or {}).get("face_asset_path") or "")
+                    # Only a plain file inside this package that the checksum list covered.
+                    if (re.fullmatch(r"expressions/[0-9a-f]{12}/faces/[A-Za-z0-9_.-]+\.webp", path)
+                            and (self.root / path).is_file()):
+                        face = path
+            except (OSError, ValueError, AttributeError):
+                face = ""
+        with self._lock:
+            self._faces[character_id] = face
+        return face
 
     def expression_manifest(self, character_id: str) -> dict[str, Any] | None:
         """Expose only a fully verified, public expression manifest URL."""

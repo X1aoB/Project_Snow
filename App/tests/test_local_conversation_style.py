@@ -1,0 +1,93 @@
+"""No network, recordings, user content or private voice ids."""
+from backend.snow_app.conversation_style import DIRECTION, direction
+from backend.snow_app.group_conversation import speaker_prompt
+from scripts.communicator_demo_round import GUIDE_LINES, MOMENTS, local_conversation
+from scripts.serve_communicator_200 import OFFLINE_MOMENTS, OFFLINE_OPENERS, offline_turn
+
+
+def test_local_direction_preserves_the_speaker_and_never_elevates_dialogue_to_system_text():
+    assert DIRECTION.keys() == MOMENTS.keys() == OFFLINE_MOMENTS.keys() == GUIDE_LINES.keys()
+    for opening in OFFLINE_OPENERS:
+        assert len({offline_turn(name, opening, "text")[0] for name in DIRECTION}) == 22
+    cue = "今天有点累，陪我坐一会儿吧。"
+    assert len({offline_turn(name, cue, "text")[0] for name in DIRECTION}) == 22
+    assert len({direction(name, cue) for name in DIRECTION}) == 22
+    assert "不追问" in direction("里芙", cue)
+    assert "好好道别" in direction("里芙", "晚安")
+    assert "需要展开" in direction("里芙", "详细解释")
+    assert "需要展开" in direction("里芙", "为什么安静的时候反而睡不着？")
+    assert "好好道别" not in direction("里芙", "「引用 晚安」那句话是哪天说的？")
+    assert "客套话" in direction("芬妮", "好", ["听起来不错", "我能理解你"])
+    assert "动作和话" in direction("芬妮", "走吧", scene="in_person")
+    prior = ["保密甲？", "保密甲？？"]
+    hint = direction("芬妮", "保密乙", prior)
+    assert "连问" in hint and "开头相同" in hint and "保密" not in hint
+    assert "连问" not in direction("芬妮", "好", prior[:1])
+    assert "保密" not in direction("保密丙", "保密丁")
+
+
+def test_opening_passes_the_turn_without_faking_input_or_repeating_a_speaker():
+    registry = {cid: {"name": name} for cid, name in zip("abc", ["里芙", "芬妮", "肴"])}
+    data = {"topic":"小聚开场，和刚到的大家打声招呼","trigger":"continue","communication_channel":"in_person",
+            "mention":"", "mentions":[], "round_seq":1,"recent_history":[],"content_blocks":[]}
+    result = local_conversation(data, list(registry), registry, {})
+    assert [r["character_id"] for r in result] == list(registry)
+    assert not data["content_blocks"]
+    for line in result:
+        cid = line["character_id"]
+        prompt, _ = speaker_prompt(data, cid, registry, list(registry), [])
+        assert "主动招呼" in prompt and DIRECTION[registry[cid]["name"]] in prompt
+        assert line["content_blocks"][0]["text"] == MOMENTS[registry[cid]["name"]][0]
+def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tmp_path, monkeypatch):
+    """Run the real prompt, adapter and validation with an in-memory HTTP transport."""
+    import json
+    from dataclasses import replace
+    import httpx
+    from backend.snow_app.config import Settings
+    from backend.snow_app.mvp_service import MVPService
+    from backend.snow_app.public_providers import provider_spec
+    from backend.snow_app.public_service import _public_immersive_thinking_decision
+    from backend.snow_app.repository import RuntimeRepository
+    from scripts.prepare_ci_runtime import load_registry, write_character_views
+
+    monkeypatch.setattr("backend.snow_app.mvp_service._load_local_environment", lambda: None)
+    monkeypatch.setenv("APP_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("MVP_CHAT_DATABASE_PATH", raising=False)
+    write_character_views(load_registry(), tmp_path / "mvp/character_views.jsonl")
+    settings=replace(Settings.from_environment(),runtime_root=tmp_path, data_root=tmp_path)
+    mvp=MVPService(settings,RuntimeRepository(settings),force_chat_enabled=True)
+    calls=[]
+    def reply(request):
+        assert request.url.host=="127.0.0.1"
+        body=json.loads(request.content)
+        calls.append(body)
+        text="来，肩膀借你。"
+        response={"answer":text,"content_blocks":[{"type":"message","text":text}],
+                  "confidence":"medium","used_document_ids":[],"used_relation_candidate_ids":[],"state_updates":[]}
+        return httpx.Response(200,json={"choices":[{"message":{"content":json.dumps(response,ensure_ascii=False)},
+                                  "finish_reason":"stop"}],"usage":{"total_tokens":20}})
+    mvp._model_http_client.close()
+    mvp._model_http_client=httpx.Client(transport=httpx.MockTransport(reply), trust_env=False)
+    providers={"deepseek":"deepseek-chat","openai":"gpt-4o-mini","dashscope":"qwen-plus"}
+    try:
+        for kind,model in providers.items():
+            spec=provider_spec(kind,tuple(providers))
+            policy=_public_immersive_thinking_decision(spec,model=model)
+            for active in (False, True):
+                calls.clear()
+                mvp.reset_generation_diagnostics()
+                mvp.local_conversation_style=active
+                response=mvp.chat("芬妮","今天有点累，陪我坐一会儿吧。",
+                    session_id="fixture-"+kind+str(active),communication_channel="text",
+                    model_settings=("http://127.0.0.1:1","fixture",model),
+                    thinking_decision=policy,remember_session=False,persist_exchange=False)
+                assert len(calls)==1 and response["answer"]=="来，肩膀借你。"
+                system=calls[0]["messages"][0]
+                assert system["role"]=="system"
+                assert (DIRECTION["芬妮"] in system["content"])==active
+                assert ("陪伴可以只是一句回应" in system["content"])==active
+                assert DIRECTION["里芙"] not in system["content"]
+                assert calls[0]["model"]==model
+    finally:
+        mvp.close()

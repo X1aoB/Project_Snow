@@ -846,7 +846,7 @@ _EVIDENCE_USE_GUIDANCE = (
     "先回答分析员真正问的对象，再决定是否用一句相关背景作补充；如果背景与问题不直接相关，就不要提及。"
     "不得把检索片段拼接成原文没有出现的事实、共同经历或对话记忆；尤其不要使用‘你知道的’、‘你总说’、‘我们刚才一起……’等暗示共同记忆的套话，除非证据原文明确写出了这件事。"
     "这条限制的是事实，不是措辞：回应当下的话时要用她自己的话说，不要为了“有出处”而把原文句子整句搬进回答。"
-    "不要为了显得像角色而重复同一个故事、地点或场景；同一故事最多作为一次简短背景，答案通常只需 1—3 句。"
+    "不要为了显得像角色而重复同一个故事、地点或场景；同一故事最多作为一次简短背景。回复随话题和人物习惯自然变化，轻松应答可以只接几个字，复杂的事可以停下来多说一些。不要每轮都按相同句数或以反问收尾。"
 )
 
 
@@ -1925,8 +1925,8 @@ class MVPService:
         return limit is None or self.generation_diagnostics().get("provider_http_calls", 0) < limit
 
     def _stream_model(self, endpoint: str, *, body: dict[str, Any], headers: dict[str, str],
-                      timeout: float, max_provider_http_calls: int | None) -> tuple[str, dict[str, Any]]:
-        request = CompletionRequest(endpoint, body, relay=bool(_UNTRUSTED_MODEL_HOST.get()))
+                      timeout: float, max_provider_http_calls: int | None, provider: str = "") -> tuple[str, dict[str, Any]]:
+        request = CompletionRequest(endpoint, body, relay=bool(_UNTRUSTED_MODEL_HOST.get()), provider=provider)
 
         def open_stream(payload):
             self._reserve_model_call(max_provider_http_calls)
@@ -6849,6 +6849,27 @@ class MVPService:
         )
         return identity + _TODAY_CONTEXT_RULE
 
+    def _character_voice_rule(self, character: Any) -> str:
+        character_voice_rule = (
+            _FENNY_DAILY_VOICE_GUIDANCE
+            if self.style_settings.register_prompt == "fenny_legacy" and str(getattr(character, "character_id", "")) == "1b0a6b35719a"
+            else ""
+        )
+        if self.style_settings.register_prompt == "data_driven":
+            rows = dialogue_style.reviewed_rows(self.style_root, "register_terms", character.character_id)
+            if rows:
+                character_voice_rule += "\n【场景语气】\n这些表达只适合战斗或危机场合：" + "、".join(row["term"] for row in rows) + "。\n"
+        character_voice_rule += "\n【人物形象与对话主动性】\n" + EXPRESSION_RULE + "\n"
+        if self.style_settings.signature_prompt == "data_driven":
+            rows = dialogue_style.reviewed_rows(self.style_root, "signature_terms", character.character_id)
+            character_voice_rule += dialogue_style.signature_guidance(rows)
+        elif self.style_settings.signature_prompt == "bubu_legacy" and str(getattr(character, "character_id", "")) == "6455a5dcff6a":
+            character_voice_rule += """
+【卜卜的标志性表达频率】
+算卦、卦象、运势和“本天师”是可用的角色特点，不是每轮必加的口癖。只有分析员主动问占卜，或最近三轮尚未使用且它确实能推进当前话题时才提一次；普通问候、连续点餐和闲聊优先表现她的活泼、好奇与亲近，不要反复用算卦作为句尾。
+"""
+        return character_voice_rule
+
     def _system_prompt(
         self,
         character: Any,
@@ -7131,24 +7152,7 @@ expression_state 必须返回 "neutral"；文字通讯不显示或推断立绘�
 如果本轮“分析员输入块”含 type=action，那是分析员已经明确写下的动作；可以自然回应这一动作，但仍不能补写分析员没有声明的反应、感受或后续动作。
 不要因为历史剧情出现通讯，就把当前回答写成消息；历史剧情中的通讯或见面只能作为回忆，不能改变当前媒介。当前可见空间状态：{json.dumps(scene_for_rules, ensure_ascii=False)}。
 """
-        character_voice_rule = (
-            _FENNY_DAILY_VOICE_GUIDANCE
-            if self.style_settings.register_prompt == "fenny_legacy" and str(getattr(character, "character_id", "")) == "1b0a6b35719a"
-            else ""
-        )
-        if self.style_settings.register_prompt == "data_driven":
-            rows = dialogue_style.reviewed_rows(self.style_root, "register_terms", character.character_id)
-            if rows:
-                character_voice_rule += "\n【场景语气】\n这些表达只适合战斗或危机场合：" + "、".join(row["term"] for row in rows) + "。\n"
-        character_voice_rule += "\n【人物形象与对话主动性】\n" + EXPRESSION_RULE + "\n"
-        if self.style_settings.signature_prompt == "data_driven":
-            rows = dialogue_style.reviewed_rows(self.style_root, "signature_terms", character.character_id)
-            character_voice_rule += dialogue_style.signature_guidance(rows)
-        elif self.style_settings.signature_prompt == "bubu_legacy" and str(getattr(character, "character_id", "")) == "6455a5dcff6a":
-            character_voice_rule += """
-【卜卜的标志性表达频率】
-算卦、卦象、运势和“本天师”是可用的角色特点，不是每轮必加的口癖。只有分析员主动问占卜，或最近三轮尚未使用且它确实能推进当前话题时才提一次；普通问候、连续点餐和闲聊优先表现她的活泼、好奇与亲近，不要反复用算卦作为句尾。
-"""
+        character_voice_rule = self._character_voice_rule(character)
         dual_persona_rule = (
             f"\n【琴诺／莫尔索语境】\n{dual_persona_context.get('guidance') or _MORSO_GUIDANCE}\n"
             if dual_persona_context.get("active")
@@ -7557,8 +7561,10 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             return self._stream_model(
                 endpoint, body=body, headers=headers, timeout=timeout,
                 max_provider_http_calls=max_provider_http_calls,
+                provider=provider_kind if max_provider_http_calls is not None else "",
             )
-        request = CompletionRequest(endpoint, body, relay=bool(_UNTRUSTED_MODEL_HOST.get()))
+        request = CompletionRequest(endpoint, body, relay=bool(_UNTRUSTED_MODEL_HOST.get()),
+                                    provider=provider_kind if max_provider_http_calls is not None else "")
         body = request.body
         max_attempts = (
             1
@@ -10045,19 +10051,9 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         if not preferred or not answer:
             return answer, False
 
-        # Keep “分析员” when it is the subject of a factual sentence.  Replace
-        # it only where punctuation or sentence boundaries make it a direct
-        # vocative, e.g. “早安，分析员” or “分析员，过来坐”。
-        # Character dialogue frequently uses a trailing ``~``/``～`` as a
-        # warm vocative separator (for example ``分析员~今天还好吗``).  Treat
-        # those marks like punctuation so the evidence-backed relationship
-        # address is applied consistently without replacing the noun when it
-        # appears inside a factual sentence.
-        pattern = re.compile(
-            r"(^|[。！？!?；;，,、：:\s~～])分析员(?=[，,、：:。！？!?；;\s~～呀啊呢哦哟喂]|$)"
-        )
-        normalized, count = pattern.subn(lambda match: f"{match.group(1)}{preferred}", answer)
-        return normalized, bool(count)
+        from .relationship_address import direct_address
+        normalized = direct_address(answer, preferred)
+        return normalized, normalized != answer
 
     @staticmethod
     def _strip_unsupported_quote_marks(answer: str, spans: list[str]) -> str:
@@ -10432,6 +10428,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         system_arrival: bool = False,
         max_tokens_override: int | None = None,
         public_sticker_candidates: list[dict[str, Any]] | None = None,
+        voice_message: bool = False,
         public_state_update_catalog: list[dict[str, Any]] | None = None,
         public_performance_candidates: list[dict[str, Any]] | None = None,
         allow_dialogue_channel_transition: bool = True,
@@ -10733,6 +10730,14 @@ turn_frame 只描述本轮分句的意图，不是事实。原作事实只能来
 memory_candidates 是普通当前互动的候选，最多四条，可为空；仅返回 {"event_type":"ordinary_interaction","source_clause_ids":["c0"],"response_block_indices":[0]}。只关联本轮分析员真正完成的普通动作分句和本轮独立 action 块的对应低风险互动；不能自称已确认，不能把原作、假设、约定、对白中的计划或杜撰的过去经历当作双方完成事件。摘要和来源由服务端从这些块确定。
 interaction_decision、memory_candidates 等元数据必须先于 content_blocks；content_blocks 始终为 JSON 对象最后一个字段，正文仍只写其中，不输出判别过程。
 """
+        if active_channel == "text" and voice_message:
+            # The visitor asked for a voice message; the page reads these words out in her drawn voice.
+            system_prompt += """
+
+【语音消息｜本轮】
+分析员请你发一条语音。这一轮你按住通讯器说话，回复就是这条语音：只写说出口的话，放在 message 块里，口语、自然，像平时开口那样。
+不写动作、神态、旁白，不用括号和表情符号，不发表情图。不要提到“语音”“录音”这些词本身，直接说你想说的。不超过 80 个字。
+"""
         if active_channel == "text" and public_sticker_candidates:
             # The public facade supplies a small deterministic, role-filtered
             # candidate set after applying the context probability and
@@ -10779,6 +10784,12 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
 """
             if frame is not None:
                 system_prompt += "\n上面的旧 state_updates 格式仅供兼容说明；本轮只使用 interaction_decision，state_updates=[]，正文最后输出 content_blocks。\n"
+        if (getattr(self, "local_conversation_style", False) and mode == "immersive"
+                and not _is_source_line_request(message) and not (context.get("dual_persona_context") or {}).get("active")):
+            from .conversation_style import direction
+            turns = list((context.get("session_context") or {}).get("turns") or [])
+            recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
+            system_prompt += "\n" + direction(character.display_name, message, recent, scene=active_channel)
         user_prompt = self._prompt(character, message.strip(), context)
         self._record_generation_duration("prompt_build_ms", prompt_started)
         self._record_generation_duration("context_build_ms", context_started)

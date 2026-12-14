@@ -156,6 +156,13 @@ class GenerationGate:
             async with self._lock:
                 self._waiting = max(0, self._waiting - 1)
 
+    async def acquire_spare(self) -> None:
+        """A slot for work nobody is waiting on: taken only while half of them are free, never queued for."""
+        if self.semaphore.locked() or self._active >= self.active_limit // 2:
+            raise GenerationBusy("generation_queue_full")
+        await self.semaphore.acquire()
+        self._active += 1
+
     def release(self) -> None:
         self._active = max(0, self._active - 1)
         self.semaphore.release()

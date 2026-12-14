@@ -21,8 +21,9 @@ from backend.snow_app.mvp_policy import MVP_CHARACTERS
 from backend.snow_app.mvp_service import MVPService
 from backend.snow_app.proactive_message import authority_change, proactive_config, request_hash
 from backend.snow_app.public_knowledge import PublicKnowledge
-from backend.snow_app.public_contracts import (ProactiveConsentRequest, ProactiveMessageRequest,
-                                             PresenceTransitionRequest, SceneActionRequest)
+from backend.snow_app.dialogue_core import GenerationBusy
+from backend.snow_app.public_contracts import (LetterRequest, PresenceTransitionRequest, ProactiveConsentRequest,
+                                             ProactiveMessageRequest, ProactivePreferenceRequest, SceneActionRequest)
 from backend.snow_app.public_main import create_app
 from backend.snow_app.public_security import sign_state, verify_state
 from backend.snow_app.public_store import PublicStore, PublicStoreUnavailable
@@ -61,7 +62,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.routes = {route.path: route.endpoint for route in self.app.routes if hasattr(route, "endpoint")}
         self.request = self.make_request()
         self.endpoint = self.routes["/public/v2/rendezvous/message"]
-        self.open_credential = patch("backend.snow_app.proactive_message.open_byok_credential",
+        self.open_credential = patch("backend.snow_app.public_main.open_byok_credential",
             return_value={"api_key": "synthetic", "exp": int((datetime.now(UTC) + timedelta(hours=2)).timestamp())})
         self.open_credential.start()
         self.completion = patch("backend.snow_app.proactive_message.simple_completion",
@@ -110,6 +111,131 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         with self.store.engine.connect() as connection:
             return connection.execute(text("SELECT coalesce(sum(reserved),0) FROM public_proactive_day")).scalar_one()
 
+    async def letter(self, character=None, **changes):
+        """Ask for one letter, with a consent that describes letters."""
+        consent = await self.routes["/public/v2/rendezvous/consent"](self.request,
+            self.consent_payload.model_copy(update={"notice_version": "proactive-cost-3"}))
+        values = {"request_id": uuid4(), "character_id": (character or self.scene.other).character_id,
+            "state_package": self.accepted["state_package"], "provider": "openai", "model": "synthetic",
+            "model_session_id": self.model_session, "notice_version": "proactive-cost-3",
+            "credential": "synthetic-credential-value", "consent_token": consent["consent_token"], **changes}
+        payload = LetterRequest.model_validate(values)
+        return payload, self.routes["/public/v2/letters"](self.request, payload)
+
+    async def refuse_letter(self, code, character=None, **changes):
+        _payload, sending = await self.letter(character, **changes)
+        with self.assertRaises(HTTPException) as error:
+            await sending
+        self.assertEqual(error.exception.detail["code"], code)
+        return error.exception.status_code
+
+    async def test_a_letter_is_one_call_about_this_moment_and_replays_exactly(self):
+        self.provider.return_value = ("观景区的雪刚停，你要不要过来看看？", {"total_tokens": 30})
+        payload, sending = await self.letter(recent_history=[{"role": "user", "content": "昨天那本书看完了吗？"},
+                                                             {"role": "assistant", "content": "还差最后一章。"}])
+        first = await sending
+        self.assertEqual((first["status"], first["source"], first["usage"]["kind"]), ("completed", "letter", "proactive"))
+        self.assertEqual(first["content_blocks"], [{"type": "message", "text": "观景区的雪刚停，你要不要过来看看？"}])
+        self.assertFalse({"state_package", "session_context_package"} & set(first))
+        call = self.provider.call_args.kwargs
+        for words in ("观景区", "正在休息", "他：昨天那本书看完了吗？", "你：还差最后一章。"):
+            self.assertIn(words, call["user_prompt"])
+        self.assertRegex(call["user_prompt"], "现在是(清晨|上午|午后|黄昏|夜晚|深夜)")
+        self.assertIn("主动找他聊天", call["system_prompt"])
+        self.assertNotIn("当天约定", call["system_prompt"])
+        self.assertEqual(call["max_provider_http_calls"], 1)
+        bare = payload.model_copy(update={"credential": "", "consent_token": ""})
+        for recovery in (False, True):
+            replay = await self.routes["/public/v2/letters"](self.make_request(recovery), bare)
+            self.assertTrue(replay["idempotent_replay"])
+            self.assertEqual(replay["content_blocks"], first["content_blocks"])
+        self.assertEqual(self.provider.await_count, 1)
+        self.assertEqual((await self.endpoint(self.request, self.payload))["status"], "completed")  # reminders are separate
+
+    async def test_a_visit_brings_at_most_three_letters_each_from_someone_else(self):
+        writers = MVP_CHARACTERS[1:6]
+        for character in writers[:3]:
+            self.assertEqual((await (await self.letter(character))[1])["status"], "completed")
+            if character is writers[0]:
+                self.assertEqual(await self.refuse_letter("letter_already_sent", character), 409)
+        self.assertEqual(await self.refuse_letter("letter_visit_limit", writers[3]), 429)
+        self.assertEqual(self.provider.await_count, 3)
+        from backend.snow_app import proactive_store
+        now = proactive_store._now()
+        with patch.object(proactive_store, "_now", return_value=now + timedelta(hours=3, minutes=59)):
+            await self.refuse_letter("letter_visit_limit", writers[3])
+        with patch.object(proactive_store, "_now", return_value=now + timedelta(hours=4, minutes=1)):
+            claims = [self.store.claim_letter(f"later-{index}", self.scene.subject, "hash", day=self.scene.day,
+                character_id=character.character_id, expires=now + timedelta(days=3), owner_token="synthetic")[0]
+                for index, character in enumerate(writers[:2])]
+        self.assertEqual(claims, ["claimed", "letter_in_progress"])  # the same people may write again, one at a time
+
+    async def test_letters_give_way_to_conversations(self):
+        gate = self.legacy.gate
+        await gate.acquire()
+        await gate.acquire()
+        _payload, sending = await self.letter()
+        with self.assertRaises(GenerationBusy):
+            await sending
+        self.assertEqual(self.quota(), 0)
+        gate.release()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_args, **_kwargs):
+            if not started.is_set():
+                started.set()
+                await finish.wait()
+            return "雪停了，要不要聊聊？", {"total_tokens": 9}
+
+        self.provider.side_effect = slow
+        _payload, sending = await self.letter()
+        writing = asyncio.create_task(sending)
+        await started.wait()
+        self.assertNotIn(self.scene.subject, self.app.state.active_subject_requests)  # the visitor can talk meanwhile
+        gate.release()
+        await self.refuse_letter("letter_in_progress", MVP_CHARACTERS[2])
+        finish.set()
+        self.assertEqual((await writing)["status"], "completed")
+        self.assertEqual(gate.snapshot()["active"], 0)
+        self.assertEqual(self.provider.await_count, 1)
+
+    async def test_letters_need_their_own_notice_and_can_be_turned_off(self):
+        await self.refuse_letter("invalid_proactive_authorization", consent_token=self.consent["consent_token"])
+        prefer = self.routes["/public/v2/proactive/preference"]
+        await prefer(self.request, ProactivePreferenceRequest(channel="letter", enabled=False))
+        self.assertEqual(await self.refuse_letter("proactive_messages_disabled"), 403)
+        self.assertEqual((await self.endpoint(self.request, self.payload))["status"], "completed")
+        await prefer(self.request, ProactivePreferenceRequest(channel="single", enabled=False))
+        with self.assertRaises(HTTPException):  # nothing left to agree to
+            await self.letter()
+        await prefer(self.request, ProactivePreferenceRequest(channel="letter", enabled=True))
+        self.assertEqual((await (await self.letter())[1])["status"], "completed")
+        self.assertEqual(proactive_config(self.settings)["letters"], {"enabled": True, "notice_version": "proactive-cost-3",
+                                                                      "max_per_visit": 3, "hours_between_visits": 4})
+        self.assertFalse(proactive_config(replace(self.settings, proactive_messages_enabled=False))["letters"]["enabled"])
+
+    async def test_a_letter_fits_the_hour_of_the_visitor_not_of_the_server(self):
+        for character, hour, word in zip(MVP_CHARACTERS[1:4], (6, 15, 0), ("清晨", "午后", "深夜")):
+            await (await self.letter(character, local_hour=hour))[1]
+            self.assertIn(f"现在是{word}", self.provider.await_args.kwargs["user_prompt"])
+        for wrong in (24, -1, "8", True):
+            with self.assertRaises(ValueError):
+                await self.letter(local_hour=wrong)
+
+    async def test_nobody_writes_at_the_wrong_moment_or_for_someone_else(self):
+        world = verify_state(self.settings, self.accepted["state_package"])
+        other = self.scene.other.character_id
+        together = {**world, "analyst_location": world["presence"][other]["location"]}
+        yesterday = {**world, "schedule_date": "2026-01-01"}
+        stranger = {**world, "subject_binding": "somebody-else"}
+        absent = {**world, "presence": {key: value for key, value in world["presence"].items() if key != other}}
+        for state in (together, yesterday, stranger, absent):
+            await self.refuse_letter("invalid_proactive_authorization", state_package=sign_state(self.settings, state))
+        await self.refuse_letter("invalid_proactive_authorization", state_package="forged." + self.accepted["state_package"])
+        await self.refuse_letter("invalid_proactive_authorization", self.scene.character)  # she is already waiting at the park
+        self.provider.assert_not_awaited()
+        self.assertEqual(self.quota(), 0)
+
     async def assert_code(self, code, payload=None, request=None):
         with self.assertRaises(HTTPException) as error:
             await self.endpoint(request or self.request, payload or self.payload)
@@ -121,7 +247,8 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(first["status"], "completed")
         self.assertEqual(first["source"], "proactive_reminder")
         self.assertEqual(first["usage"], {"provider_calls": 1, "prompt_tokens": None,
-                                         "completion_tokens": None, "total_tokens": 12})
+                                         "completion_tokens": None, "total_tokens": 12, "input_tokens": None, "output_tokens": None,
+                                         "provider": self.payload.provider, "model": self.payload.model, "kind": "proactive"})
         self.assertTrue(all(block["type"] == "message" for block in first["content_blocks"]))
         self.assertNotIn("state_package", first)
         self.assertNotIn("session_context_package", first)
@@ -140,7 +267,8 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
     async def test_prompt_carries_her_own_facts_and_the_date(self):
         service = self.app.state.proactive_message_service
         pending = service.prepare(self.payload, self.scene.subject)
-        await service.generate(self.payload, pending, Mock(), "synthetic", on_publication=Mock())
+        await service.generate(self.payload, service.reminder_brief(self.payload, pending), Mock(), "synthetic",
+            on_publication=Mock())
         prompt = self.provider.call_args.kwargs["system_prompt"]
         self.assertIn("生日：", prompt)
         self.assertRegex(prompt, r"\d{4}年\d{1,2}月\d{1,2}日星期")
@@ -164,7 +292,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
                 self.provider.reset_mock()
                 publication = Mock()
                 await service.generate(self.payload.model_copy(update={"character_id": character.character_id}),
-                    pending, Mock(), "synthetic", on_publication=publication)
+                    service.reminder_brief(self.payload, pending), Mock(), "synthetic", on_publication=publication)
                 prompt = self.provider.call_args.kwargs["system_prompt"]
                 reference = json.loads(prompt.split("以下已审阅资料仅供语气参考：", 1)[1].split("\n", 1)[0])
                 main_address = MVPService._relationship_address_memory({
@@ -206,7 +334,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         service = self.app.state.proactive_message_service
         pending = service.prepare(self.payload, self.scene.subject)
         await service.generate(self.payload.model_copy(update={"character_id": character.character_id}),
-            pending, Mock(), "synthetic", on_publication=Mock())
+            service.reminder_brief(self.payload, pending), Mock(), "synthetic", on_publication=Mock())
         prompt = self.provider.call_args.kwargs["system_prompt"]
         reference = json.loads(prompt.split("以下已审阅资料仅供语气参考：", 1)[1].split("\n", 1)[0])
         self.assertIsNone(reference["preferred_address"])
@@ -280,14 +408,26 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(replay["content_blocks"], first["content_blocks"])
         self.assertEqual(self.provider.await_count, 1)
 
+    async def test_old_signed_consent_cannot_generate_after_settings_opt_out(self):
+        set_preference = self.routes["/public/v2/proactive/preference"]
+        self.assertTrue(proactive_config(self.settings)["default_enabled"])
+        await set_preference(self.request, ProactivePreferenceRequest(channel="single", enabled=False))
+        await self.assert_code("proactive_messages_disabled")
+        self.assertEqual(self.quota(), 0)
+        self.provider.assert_not_awaited()
+        self.assertTrue(self.store.proactive_allowed(self.scene.subject, "group"))
+        await set_preference(self.request, ProactivePreferenceRequest(channel="single", enabled=True))
+        self.assertEqual((await self.endpoint(self.request, self.payload))["status"], "completed")
+
     async def test_consent_duration_maps_to_hours_capped_by_credential_and_matches_byok(self):
         from backend.snow_app import proactive_message as proactive
         from backend.snow_app.public_security import BYOK_RETENTION_HOURS
-        # The picker options must equal the credential retention policy exactly.
-        self.assertEqual(proactive.DURATION_HOURS, BYOK_RETENTION_HOURS)
+        # Keeping a credential for a month must not extend consent to automatic calls.
+        self.assertEqual(proactive.DURATION_HOURS, {k: h for k, h in BYOK_RETENTION_HOURS.items() if h <= 168})
+        self.assertEqual(BYOK_RETENTION_HOURS["30d"], 720)
         route = self.routes["/public/v2/rendezvous/consent"]
         far = int((datetime.now(UTC) + timedelta(days=30)).timestamp())
-        with patch("backend.snow_app.proactive_message.open_byok_credential",
+        with patch("backend.snow_app.public_main.open_byok_credential",
                    return_value={"api_key": "synthetic", "exp": far}):
             for duration, hours in proactive.DURATION_HOURS.items():
                 payload = self.consent_payload.model_copy(update={"duration": duration})
@@ -299,7 +439,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
                 self.assertEqual(remaining, hours * 3600)
         # A short credential life clamps every duration down to the credential exp.
         soon = int((datetime.now(UTC) + timedelta(hours=1)).timestamp())
-        with patch("backend.snow_app.proactive_message.open_byok_credential",
+        with patch("backend.snow_app.public_main.open_byok_credential",
                    return_value={"api_key": "synthetic", "exp": soon}):
             issued = await route(self.request, self.consent_payload.model_copy(update={"duration": "7d"}))
             raw = proactive._verify(self.settings, issued["consent_token"], proactive._CONSENT_DOMAIN, 2048)
@@ -502,7 +642,8 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(recovered["status"], "unknown")
         self.assertIsNone(recovered["usage"]["provider_calls"])
         self.assertIsNone(recovered["model_called"])
-        self.assertTrue(all(value is None for value in recovered["usage"].values()))
+        self.assertTrue(all(recovered["usage"][key] is None for key in (
+            "provider_calls", "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens")))
         self.assertEqual(self.provider.await_count, 1)
         self.assertEqual(self.quota(), 1)
 

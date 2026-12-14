@@ -151,7 +151,11 @@ def test_stage_rejects_shared_dependency_changes(release, changed):
 
 def test_stage_never_reconciles_shared_services():
     source = (OPS / "deploy.sh").read_text()
-    assert 'compose run --rm --no-deps "$service" alembic upgrade head' in source
+    # 2.0.0: only the owner migrates, in a one-off run that still starts no dependency.
+    assert ('compose run --rm --no-deps \\\n'
+            '  -v /etc/project-snow/secrets/public_database_url:/run/host-secrets/public_database_url:ro \\\n'
+            '  -e PUBLIC_DATABASE_URL_FILE=/run/project-snow-secrets/public_database_url \\\n'
+            '  "$service" alembic upgrade head') in source
     assert 'compose up -d --no-deps "$service"' in source
     assert 'compose up -d postgres qdrant neo4j embedding egress-proxy' not in source
     assert source.index("shared-dependency-gate") < source.index('compose pull "$service"')

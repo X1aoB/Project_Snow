@@ -258,7 +258,13 @@ def test_scans_actual_old_deployed_ids_and_excludes_dify_and_all_env(tmp_path):
     assert SECRET not in json.dumps(result) and "Env" not in json.dumps(result)
     saves = [command[-1] for command, _ in fake.calls if command[:3] == ["docker", "image", "save"]]
     assert set(saves) == {APP_ID, EDGE_ID}
-    assert not any("main" in " ".join(command) for command, _ in fake.calls)
+    # A checkout or temporary path may contain "main" (for example
+    # snow-group-main). Reject the branch/tag itself, not a path substring.
+    assert not any(
+        argument == "main" or argument.endswith(":main") or ":main@" in argument
+        for command, _ in fake.calls
+        for argument in command
+    )
 
 
 def test_running_digest_manifest_mismatch_refuses_before_download_or_scan(tmp_path):

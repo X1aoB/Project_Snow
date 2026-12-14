@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import TestCase, skipUnless
 
-from tests.test_public_frontend_e2e import _launch_browser
+from tests.browser.site import chromium as _launch_browser
 
 
 PUBLIC = Path(__file__).resolve().parents[1] / "public_frontend"

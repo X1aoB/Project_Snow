@@ -29,6 +29,9 @@ _KEEP_PLAN = re.compile(r"不(?:要|会|想|用|必)?取消|别取消|不是(?:�
 _INVITATION = re.compile(r"一起(?:去|走|逛|散步|出发|来)|陪我(?:去|逛|走)|跟我去|和我去|我们去|去找|去见|来找|来见|(?:要不要|想不想|能不能|可不可以|愿不愿意).*(?:去|走|来)|(?:去|到|来).{0,35}(?:好吗|可以吗|行吗|吧|坐坐|聊聊|逛逛|看看|散步)|来(?:我|你|我的|你的)?(?:房间|宿舍|那里)")
 _ACCEPTANCE = re.compile(r"走吧|出发吧|现在出发|现在走|就这么定|这就过去|我先.*等你|好[呀啊，,].*(?:去|走|来)|我(?:过去|过来|到了)(?:了|啦|[。！!?]|$)")
 _COMPLETED_ORDINARY = re.compile(r"喝(?:了|完|一口)|吃(?:了|完|一口)|端起.{0,12}(?:杯|茶)|拿起.{0,12}(?:杯|茶)|散步.*(?:结束|完)|聊(?:了|完)|玩(?:了|完)|刚完成|刚结束|已经.*(?:喝|吃|聊|散步|玩)")
+# People often leave the question mark out. A question is never something that happened.
+_QUESTION = re.compile(r"[？?]|(?:吗|么|呢|没有|了没)[。！!，,；;~～…]*$|什么(?!都|也)|谁(?!都|也)|哪(?!怕)|怎么|多少|有没有|是不是|"
+                       r"(?:要不要|想不想|能不能|可不可以|可以|能否).*(?:喝|吃|聊|玩)")
 _MAJOR = re.compile(r"主线|剧情|任务|战争|死亡|牺牲|秘密身份|结婚|婚礼|恒约|受伤|伤亡|杀死|击杀")
 
 
@@ -49,11 +52,13 @@ class TurnClause:
                 and self.action in {"movement_invitation", "movement_acceptance"})
 
     @property
+    def ordinary_memory_scope(self) -> bool:
+        return self.domain == "casual" and not self.negated and not self.quoted and not _MAJOR.search(self.text)
+
+    @property
     def completed_ordinary(self) -> bool:
-        return (self.domain == "casual" and self.time_scope == "now"
-                and not self.negated and not self.quoted
-                and bool(_COMPLETED_ORDINARY.search(self.text)) and not _MAJOR.search(self.text)
-                and not re.search(r"(?:要不要|想不想|能不能|可不可以|可以|能否).*(?:喝|吃|聊|玩)|[？?]", self.text))
+        return (self.ordinary_memory_scope and self.time_scope == "now"
+                and bool(_COMPLETED_ORDINARY.search(self.text)) and not _QUESTION.search(self.text))
 
     def as_dict(self) -> dict[str, Any]:
         return {**asdict(self), "actionable": self.actionable}

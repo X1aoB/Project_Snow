@@ -1,4 +1,4 @@
-"""OpenAI Chat Completions compatibility for the exact official endpoint."""
+"""Chat Completions parameter correction with a bounded request budget."""
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +17,7 @@ from .config import openai_parameter_adapter_enabled
 from .model_capabilities import immersive_model_policy
 
 _SAMPLING = {"temperature", "top_p", "logprobs", "top_logprobs"}
-_OPTIONAL = _SAMPLING | {"max_tokens", "reasoning_effort", "response_format", "stream_options"}
+_OPTIONAL = _SAMPLING | {"max_tokens", "reasoning_effort", "thinking", "enable_thinking", "response_format", "stream_options"}
 _CODES = {"unsupported_parameter", "unsupported_value", "insufficient_quota", "model_not_found",
           "rate_limit_exceeded", "invalid_api_key", "permission_denied", "server_error", "unsupported_country_region_territory",
           "credit_balance_exhausted", "project_spend_limit_exceeded", "organization_spend_limit_exceeded",
@@ -70,17 +70,32 @@ def safe_error_fields(details: dict[str, Any]) -> dict[str, str]:
 
 
 class CompletionRequest:
-    def __init__(self, endpoint: str, body: dict[str, Any], *, required_field: str = "", relay: bool = False):
+    def __init__(self, endpoint: str, body: dict[str, Any], *, required_field: str = "",
+                 relay: bool = False, provider: str = ""):
         self.required_field = required_field
-        self.active = not relay and official_chat_endpoint(endpoint) and openai_parameter_adapter_enabled()
+        self.openai = not relay and official_chat_endpoint(endpoint)
+        public_compatible = relay or provider in {"deepseek", "dashscope", "zhipu", "moonshot", "anthropic", "gemini", "xai"}
+        self.active = (self.openai or public_compatible) and openai_parameter_adapter_enabled()
         self.body = dict(body)
         self.attempts = 1
         if not self.active:
             return
         model = str(body["model"])
+        self.profile = "other"
+        # A relay may imitate an official URL or model name. Apply corrections
+        # to this request only. Never let a relay teach an official profile.
+        self.key = None if relay else hashlib.sha256(f"{endpoint}\0{model}".encode()).digest()
+        if self.openai:
+            self._apply_openai_profile(model)
+        with _LOCK:
+            learned = _LEARNED.get(self.key, ())
+        for field in learned:
+            if field != self.required_field:
+                self._omit(field)
+
+    def _apply_openai_profile(self, model: str) -> None:
         self.body.pop("thinking", None)
         self.body.pop("enable_thinking", None)
-        self.key = hashlib.sha256(model.encode("utf-8")).digest()
         policy = immersive_model_policy("openai", model)
         self.profile = model.strip().casefold() if policy["capability_verified"] else "other"
         if "max_tokens" in self.body:
@@ -93,13 +108,14 @@ class CompletionRequest:
         if policy["omit_temperature"] or self.body.get("reasoning_effort") not in {None, "none"}:
             for field in _SAMPLING:
                 self.body.pop(field, None)
-        with _LOCK:
-            learned = _LEARNED.get(self.key, ())
-        for field in learned:
-            if field != self.required_field:
-                self._omit(field)
 
     def _omit(self, field: str) -> None:
+        if field == "max_tokens" and field in self.body:
+            self.body["max_completion_tokens"] = self.body.pop(field)
+            # Strict reasoning models commonly reject both legacy controls.
+            for sampling_field in _SAMPLING:
+                self.body.pop(sampling_field, None)
+            return
         self.body.pop(field, None)
         if field == "reasoning_effort":
             # A model's default effort may enable reasoning again.
@@ -150,14 +166,16 @@ class CompletionRequest:
             return False
         # Store only a digest and an allowlisted field. No user or credential
         # information can reach this bounded, process-local cache.
-        with _LOCK:
-            _LEARNED[self.key] = _LEARNED.get(self.key, frozenset()) | {field}
-            _LEARNED.move_to_end(self.key)
-            if len(_LEARNED) > 256:
-                _LEARNED.popitem(last=False)
+        if self.key is not None:
+            with _LOCK:
+                _LEARNED[self.key] = _LEARNED.get(self.key, frozenset()) | {field}
+                _LEARNED.move_to_end(self.key)
+                if len(_LEARNED) > 256:
+                    _LEARNED.popitem(last=False)
         if not budget_available or field == self.required_field:
             return False
-        failure.log(self.profile)
+        if self.openai:
+            failure.log(self.profile)
         self.body = self.body.copy()
         self._omit(field)
         self.attempts += 1
@@ -165,7 +183,8 @@ class CompletionRequest:
 
     def logged_failure(self, response: httpx.Response) -> ProviderFailure:
         error = self.classify(response, self.attempts)
-        error.log(self.profile)
+        if self.openai:
+            error.log(self.profile)
         return error
 
 

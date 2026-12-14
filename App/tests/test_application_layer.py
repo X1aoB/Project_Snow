@@ -3969,6 +3969,29 @@ class ApplicationLayerTests(unittest.TestCase):
         self.assertEqual(blocks[1]["type"], "sticker")
         self.assertEqual(blocks[1]["asset_id"], "valid_asset_1")
 
+    def test_a_voice_message_is_asked_for_only_when_the_visitor_asked_and_only_in_the_communicator(self) -> None:
+        service = MVPService(self.settings, self.repository)
+        reply = self._communication_model_payload("好，我说给你听。", "message")
+        prompts = []
+
+        def answer(system_prompt, user_prompt, **_kwargs):
+            prompts.append(system_prompt)
+            return reply, {"total_tokens": 3}
+
+        with patch.object(service, "chat_enabled", return_value=True), patch.object(
+            service, "_views", return_value={"ca0144ccd81b": {"character_id": "ca0144ccd81b"}}
+        ), patch.object(service, "_call_model", side_effect=answer):
+            for session, voice in (("voice-message-asked", True), ("voice-message-plain", False)):
+                service.chat("ca0144ccd81b", "给我发条语音吧。", session_id=session, communication_channel="text",
+                             thinking_decision={"max_provider_http_calls": 1}, voice_message=voice)
+            service.chat("ca0144ccd81b", "你好。", session_id="voice-message-in-person", communication_channel="in_person",
+                         thinking_decision={"max_provider_http_calls": 1}, voice_message=True)
+        asked, plain, face_to_face = prompts
+        self.assertIn("【语音消息｜本轮】", asked)
+        self.assertIn("不超过 80 个字", asked)
+        self.assertNotIn("【语音消息｜本轮】", plain)
+        self.assertNotIn("【语音消息｜本轮】", face_to_face)
+
     def test_mvp_successful_empty_response_gets_one_controlled_recovery(self) -> None:
         service = MVPService(self.settings, self.repository)
         empty = json.dumps({"answer": "", "content_blocks": []}, ensure_ascii=False)

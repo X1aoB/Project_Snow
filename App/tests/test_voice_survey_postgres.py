@@ -69,7 +69,7 @@ def test_real_old_binary_works_before_and_after_the_expansion(database, tmp_path
     with database.connect() as connection:
         before = {table: [column["name"] for column in inspect(connection).get_columns(table)]
                   for table in inspect(connection).get_table_names() if table != "alembic_version"}
-    migrate(database)
+    migrate(database, "20261108_0011")
     with database.connect() as connection:
         after = {table: [column["name"] for column in inspect(connection).get_columns(table)]
                  for table in inspect(connection).get_table_names() if table != "alembic_version"}

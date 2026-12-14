@@ -17,6 +17,7 @@ from backend.snow_app.mvp_policy import MVP_CHARACTERS
 from backend.snow_app.public_contracts import ChatRequest, PresenceArrivalRequest, SummarizeRequest
 from backend.snow_app.public_main import create_app
 from backend.snow_app.public_providers import ProviderRequestError
+from backend.snow_app.openai_completion import ProviderFailure
 from backend.snow_app.public_security import PublicSecurityError
 from backend.snow_app.public_service import GenerationBusy, PublicChatService
 from backend.snow_app.public_store import PublicStore, PublicStoreUnavailable
@@ -114,7 +115,9 @@ class RequestDurabilityTests(IsolatedAsyncioTestCase):
             with self.assertRaises(PublicStoreUnavailable):
                 await endpoint(self.request, payload)
             replay = await endpoint(self.request, payload)
-        self.assertEqual(replay, {"model_called": True, "idempotent_replay": True})
+        self.assertEqual(replay, {"model_called": True, "idempotent_replay": True, "usage": {
+            "kind": "arrival", "provider": payload.provider, "model": payload.model, "provider_calls": None,
+            "input_tokens": None, "output_tokens": None, "total_tokens": None}})
         self.assertEqual(self.service.finish_presence_arrival.await_count, 1)
 
     def summary_payload(self) -> SummarizeRequest:
@@ -133,12 +136,28 @@ class RequestDurabilityTests(IsolatedAsyncioTestCase):
         with patch.object(Request, "is_disconnected", return_value=False):
             with self.assertRaises(HTTPException) as original:
                 await endpoint(self.request, payload)
+            self.assertIsNone(original.exception.detail["usage"]["provider_calls"])
             self.assertEqual(original.exception.detail["code"], "upstream_timeout")
             with self.assertRaises(HTTPException) as replay:
                 await endpoint(self.request, payload)
         self.assertEqual(replay.exception.detail["code"], "generation_interrupted")
         self.service.summarize.assert_awaited_once()
         self.assertEqual(self.app.state.active_request_leases, {})
+
+    async def test_summary_failure_retains_only_observed_attempts_across_recovery(self):
+        payload = self.summary_payload()
+        endpoint = self.routes["/public/v1/chat/summarize"]
+        failure = ProviderFailure(400, "", "", "", "provider_parameter_rejected", 2)
+        self.service.summarize = AsyncMock(side_effect=ProviderRequestError(failure.public_code, failure=failure))
+        with patch.object(Request, "is_disconnected", return_value=False):
+            for _ in range(2):
+                with self.assertRaises(HTTPException) as error:
+                    await endpoint(self.request, payload)
+                self.assertEqual(error.exception.detail["code"], failure.public_code)
+                self.assertEqual(error.exception.detail["usage"]["provider_calls"], 2)
+                self.assertEqual(error.exception.detail["usage"]["kind"], "summary")
+                self.assertIsNone(error.exception.detail["usage"]["total_tokens"])
+        self.service.summarize.assert_awaited_once()
 
     async def test_summary_terminal_write_outage_leaves_expiring_claim(self):
         payload = self.summary_payload()

@@ -313,6 +313,9 @@ class PublicMediaCatalogTests(TestCase):
             self.assertEqual(status["expression_character_count"], 1)
             self.assertEqual(status["verified_file_count"], 2 + 1 + 36)
             self.assertEqual(status["expected_file_count"], 2 + 1 + 36)
+            # 12-09: avatars and polaroids use her 384-pixel neutral face, not the small wiki icon.
+            neutral = json.loads((root / "expressions" / character_id / "manifest.json").read_text(encoding="utf-8"))["expressions"]["neutral"]
+            self.assertEqual(catalog.avatar(character_id)["face_src"], f"/media/test-avatar/{neutral['face_asset_path']}")
             self.assertEqual(
                 catalog.expression_manifest(character_id),
                 {

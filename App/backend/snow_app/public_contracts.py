@@ -27,9 +27,13 @@ class ByokSessionRequest(StrictModel):
     accepted_transit_notice: bool
     accepted_cost_notice: bool
     accepted_local_history_notice: bool
-    retention: Literal["tab", "2h", "24h", "3d", "7d"] = "tab"
+    retention: Literal["tab", "2h", "24h", "3d", "7d", "30d"] = "tab"
     retention_notice_version: str = Field(default="", max_length=64)
     accepted_retention_notice: StrictBool = False
+    # Where a signed-in visitor asked to keep the key. "account" needs the hosting agreement.
+    store: Literal["browser", "account"] = "browser"
+    purpose: Literal["chat", "voice"] = "chat"
+    accepted_key_hosting: str = Field(default="", max_length=32)
 
     @model_validator(mode="after")
     def validate_relay_base_url(self) -> "ByokSessionRequest":
@@ -139,6 +143,8 @@ class ChatRequest(StrictModel):
     )
     continuity_decision: Literal["", "continue_previous", "start_today"] = ""
     local_day_key: str = Field(default="", max_length=32)
+    # The visitor asked her for a voice message. Only the words to be spoken come back; the page reads them out.
+    reply_as: Literal["", "voice"] = ""
 
     @field_validator("recent_history")
     @classmethod
@@ -491,13 +497,19 @@ class VoiceSurveySubmit(StrictModel):
         return value
 
 
+class ProactivePreferenceRequest(StrictModel):
+    channel: Literal["single", "letter", "group"]
+    enabled: bool = Field(strict=True)
+
+
 class ProactiveConsentRequest(StrictModel):
     provider: str = Field(min_length=1, max_length=24)
     model: str = Field(min_length=1, max_length=200)
     reasoning_effort: ReasoningEffort | None = None
     credential: str = Field(min_length=20, max_length=8192)
     model_session_id: UUID
-    notice_version: Literal["proactive-cost-2"]
+    # Version 2 describes reminders only, version 3 letters as well.
+    notice_version: Literal["proactive-cost-2", "proactive-cost-3"]
     accepted_cost_notice: bool = Field(strict=True)
     duration: Literal["tab", "2h", "24h", "3d", "7d"] = "tab"
 
@@ -513,8 +525,25 @@ class ProactiveMessageRequest(StrictModel):
     model: str = Field(min_length=1, max_length=200)
     reasoning_effort: ReasoningEffort | None = None
     model_session_id: UUID
-    notice_version: Literal["proactive-cost-2"]
+    notice_version: Literal["proactive-cost-2", "proactive-cost-3"]
     # Authentication can expire while the exact original business request is
     # recovered. Neither bearer token is part of that immutable body hash.
+    credential: str = Field(default="", max_length=8192)
+    consent_token: str = Field(default="", max_length=2048)
+
+
+class LetterRequest(StrictModel):
+    request_id: UUID
+    character_id: str = Field(min_length=12, max_length=32)
+    state_package: str = Field(min_length=1, max_length=32768)
+    # The end of the last conversation with her, so the letter can pick it up.
+    recent_history: list[HistoryTurn] = Field(default_factory=list, max_length=6)
+    # The visitor's own clock: the page shows their sky, so she must not say good night at noon.
+    local_hour: int | None = Field(default=None, ge=0, le=23, strict=True)
+    provider: str = Field(min_length=1, max_length=24)
+    model: str = Field(min_length=1, max_length=200)
+    reasoning_effort: ReasoningEffort | None = None
+    model_session_id: UUID
+    notice_version: Literal["proactive-cost-3"]
     credential: str = Field(default="", max_length=8192)
     consent_token: str = Field(default="", max_length=2048)

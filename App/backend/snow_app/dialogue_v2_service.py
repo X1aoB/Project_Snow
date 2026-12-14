@@ -11,6 +11,7 @@ from typing import Any
 from .arrival_ticket import sign_arrival_ticket, verify_arrival_ticket
 from .dialogue_turn import parse_turn_frame
 from .mvp_policy import scene_visual_key
+from .voice_marks import speaking
 from .public_contracts import (DialogueV2ChatRequest, SceneActionRequest, SessionContext,
                               SessionMemory, SceneOverlay, SceneInvitation, StatePayload,
                               StateEvent, PendingRendezvous)
@@ -175,6 +176,19 @@ class DialogueV2Service:
             overlay.world_revision = world["revision"]
             overlay.schedule_date = world["schedule_date"]
             overlay.communication_channel = result["communication_channel"]
+        if self.settings.session_memory_v2 and hasattr(chat, "content_blocks") and not result.get("terminal_error"):
+            from .manual_memory import source_options
+
+            result["remember_sources"] = source_options(self.settings, subject, request_id=chat.request_id,
+                segment_id=context.segment_id, day=chat.local_day_key or world["schedule_date"],
+                channel=chat.communication_channel, audience=[chat.character_id],
+                user_blocks=[block.model_dump() for block in chat.content_blocks],
+                utterances=[{"character_id": chat.character_id, "content_blocks": result.get("content_blocks") or []}],
+                co_located=chat.communication_channel == "in_person" and self.legacy._scene_state(world, chat.character_id)["co_located"])
+        if speaking(self.settings) and hasattr(chat, "content_blocks") and not result.get("terminal_error"):
+            from .voice_marks import mark_reply
+
+            mark_reply(self.settings, subject, chat.character_id, chat.request_id, result)
         receipts = []
         if self.settings.session_memory_v2:
             for memory in new_memories:
@@ -327,6 +341,11 @@ class DialogueV2Service:
         """Return at most one communicator_topic memory for this text turn."""
         existing_values = {item.value for item in existing}
         existing_values.update(item.value for item in context.memories if item.kind == "communicator_topic")
+        value = self.communicator_topic_value(frame, existing_values)
+        return [self._memory(context, chat.request_id, "communicator_topic", value)] if value else []
+
+    @classmethod
+    def communicator_topic_value(cls, frame, existing_values=()):
         for clause in frame.clauses:
             # Completed, present, everyday, first-person-stated topics only.
             if (clause.domain != "casual" or clause.time_scope != "now"
@@ -334,20 +353,20 @@ class DialogueV2Service:
                     or clause.action in {"movement_invitation", "movement_acceptance"}):
                 continue
             text = clause.text
-            if self._TOPIC_BLOCK.search(text):
+            if cls._TOPIC_BLOCK.search(text):
                 continue
             # The analyst must be the subject (self-report), not the character.
             if not re.search(r"我(?![们们])|我的|咱们?都", text) or re.search(r"^你|^妳|^您", text):
                 continue
-            for pattern, template in self._TOPIC_PATTERNS:
+            for pattern, template in cls._TOPIC_PATTERNS:
                 match = re.search(pattern, text)
                 if not match:
                     continue
                 # A negator immediately before the matched verb kills the topic.
-                if self._TOPIC_NEGATOR.search(text[:match.start() + 1]):
+                if cls._TOPIC_NEGATOR.search(text[:match.start() + 1]):
                     continue
                 detail = (match.group(1).strip() if match.groups() else match.group(0).strip())
-                if match.groups() and self._TOPIC_PERSON.search(detail):
+                if match.groups() and cls._TOPIC_PERSON.search(detail):
                     continue
                 # 「我觉得你工作太累了」说的是她，不是分析员自己的话题。
                 if not match.groups() and re.search(r"你|妳|您|她|他", text):
@@ -356,11 +375,12 @@ class DialogueV2Service:
                 if not value or value in existing_values:
                     continue
                 # Never a shared physical event: keep wording about "talking".
-                return [self._memory(context, chat.request_id, "communicator_topic", value)]
-        return []
+                return value
+        return None
 
-    def _ordinary_experiences(self, context, chat, frame, result, candidates):
-        """A model candidate cannot establish history; both current actions must support it."""
+    @staticmethod
+    def ordinary_action_pair(user_action, action):
+        """Both parties must perform the same ordinary activity in the current scene."""
         ordinary = (r"喝|饮|茶|水|咖啡", r"吃|饭|蛋糕|饼", r"玩|棋|游戏")
         not_completed = re.compile(
             r"如果|假如|打算|想要|准备|计划|提议|将要|将会|等会|稍后|没有|不愿|不要|"
@@ -384,6 +404,16 @@ class DialogueV2Service:
                 for clause in parse_turn_frame(text).clauses
             )
 
+        if not current_action(user_action) or not current_action(action):
+            return False
+        ordinary_pair = any(re.search(pattern, user_action) and re.search(pattern, action) for pattern in ordinary)
+        walked_together = (completed_walk.search(user_action) and completed_walk.search(action)
+                           and not walk_nonordinary.search(user_action) and not walk_nonordinary.search(action)
+                           and not planned_walk.search(user_action) and not planned_walk.search(action))
+        return bool(ordinary_pair or walked_together)
+
+    def _ordinary_experiences(self, context, chat, frame, result, candidates):
+        """A model candidate cannot establish history; both current actions must support it."""
         user_actions = [block.text for block in chat.content_blocks if block.type == "action"]
         response = result.get("content_blocks") or []
         values = []
@@ -404,16 +434,8 @@ class DialogueV2Service:
                 if block.get("type") != "action":
                     continue
                 action = str(block.get("text") or "")
-                if not current_action(action):
-                    continue
                 for user_action in user_actions:
-                    if not current_action(user_action):
-                        continue
-                    ordinary_pair = any(re.search(pattern, user_action) and re.search(pattern, action) for pattern in ordinary)
-                    walked_together = (completed_walk.search(user_action) and completed_walk.search(action)
-                                       and not walk_nonordinary.search(user_action) and not walk_nonordinary.search(action)
-                                       and not planned_walk.search(user_action) and not planned_walk.search(action))
-                    if ordinary_pair or walked_together:
+                    if self.ordinary_action_pair(user_action, action):
                         values.append(self._memory(context, chat.request_id, "shared_scene_event",
                             f"当轮互动：{user_action[:48]}；{action[:48]}"))
                         break

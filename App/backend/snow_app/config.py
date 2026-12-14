@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import base64
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
@@ -69,6 +70,21 @@ def _public_database_url() -> str:
         f"{quote(user, safe='')}:{quote(password, safe='')}@"
         f"{host}:{port}/{quote(database, safe='')}"
     )
+
+
+_VOICE_DRAW_BASE = re.compile(r"https://(dashscope|[a-z0-9-]{1,63}\.cn-beijing\.maas)\.aliyuncs\.com")
+
+
+def _account_keys(value: str) -> dict[str, bytes]:
+    """``id:key,id:key`` with the key that seals new rows first. Anything malformed disables accounts."""
+    keys: dict[str, bytes] = {}
+    for item in filter(None, (part.strip() for part in value.split(","))):
+        key_id, _, encoded = item.partition(":")
+        key = _decode_32_byte_key(encoded)
+        if not key_id or key is None or key_id in keys:
+            return {}
+        keys[key_id] = key
+    return keys
 
 
 def _decode_32_byte_key(value: str) -> bytes | None:
@@ -150,6 +166,26 @@ class Settings:
         )
 
 
+GROUP_FEATURES = (
+    "global_search",
+    "quote",
+    "mentions",
+    "continue_chat",
+    "topic",
+    "group_profile",
+    "member_card",
+    "gathering_tools",
+    "unread_time",
+    "summary_view",
+    "text_export",
+    "lock_screen",
+    "proactive",
+    "stickers",
+    "shared_memory",
+    "invite",
+)
+
+
 @dataclass(frozen=True)
 class PublicSettings:
     app_version: str
@@ -192,8 +228,8 @@ class PublicSettings:
     state_previous_key_id: str = ""
     turnstile_hostname: str = "snow.xiaob.dev"
     turnstile_max_age_seconds: int = 300
-    privacy_policy_version: str = "1.2.0"
-    privacy_effective_at: str = "2026-11-09"
+    privacy_policy_version: str = "2.0.0"
+    privacy_effective_at: str = "2026-12-10"
     attribution_url: str = "/public/v1/attributions"
     max_provider_calls_per_action: int = 2
     byok_lifetime_hours: int = 12
@@ -209,6 +245,36 @@ class PublicSettings:
     voice_survey_v1: bool = False
     # 雪境 ADV interface skin; presentation only, default off.
     ui_snow_adv: bool = False
+    group_chat_v1: bool = False
+    gathering_v1: bool = False
+    group_features: tuple[str, ...] = ()
+    spine_stage_v1: bool = False
+    spine_stage_root: Path | None = None
+    # Painted scene backgrounds, a separate media release. Without it every place uses its drawn scene.
+    scene_art_root: Path | None = None
+    voice_v1: bool = False
+    voice_billing_v1: bool = False
+    # Which voice belongs to whom with its two authorisations, and the key file of the separate Bailian account.
+    voice_registry: Path | None = None
+    voice_secret: Path | None = field(default=None, repr=False)
+    # Optional accounts, and the sealed server copy of a signed-in visitor's records.
+    accounts_v1: bool = False
+    account_keys: dict[str, bytes] = field(default_factory=dict, repr=False)
+    # Where sign-in codes come from. Without an address nobody is offered a code, except a loopback preview that shows it.
+    # The other four are only read by the mail worker.
+    account_email_from: str = ""
+    account_smtp_host: str = ""
+    account_smtp_port: int = 465
+    account_smtp_username: str = ""
+    account_smtp_password: str = field(default="", repr=False)
+    cloud_records_v1: bool = False
+    cloud_object_root: Path | None = None
+    # Voices a visitor draws in their own Bailian account from the recorded lines of a character whose voice actor
+    # and game operator agreed in writing. Without both agreements a character is left out entirely.
+    voice_draw_v1: bool = False
+    voice_library_root: Path | None = None
+    voice_draw_base: str = "https://dashscope.aliyuncs.com"
+
     @classmethod
     def from_environment(cls) -> "PublicSettings":
         if load_dotenv is not None:
@@ -254,7 +320,7 @@ class PublicSettings:
             byok_lifetime_hours = 12
         byok_retention_enabled = os.getenv("PUBLIC_BYOK_RETENTION_ENABLED", "false") == "true"
         return cls(
-            app_version=os.getenv("PUBLIC_APP_VERSION", "1.4.1"),
+            app_version=os.getenv("PUBLIC_APP_VERSION", "2.0.0"),
             data_version=os.getenv("PUBLIC_DATA_VERSION", "local-development"),
             database_url=_public_database_url(),
             public_origin=os.getenv("PUBLIC_ORIGIN", "https://snow.xiaob.dev").rstrip("/"),
@@ -302,9 +368,9 @@ class PublicSettings:
             state_previous_key_id=os.getenv("PUBLIC_STATE_PREVIOUS_KEY_ID", "").strip(),
             turnstile_hostname=os.getenv("PUBLIC_TURNSTILE_HOSTNAME", "snow.xiaob.dev").strip(),
             turnstile_max_age_seconds=max(60, min(600, turnstile_max_age_seconds)),
-            privacy_policy_version=os.getenv("PUBLIC_PRIVACY_POLICY_VERSION", "1.2.0").strip(),
+            privacy_policy_version=os.getenv("PUBLIC_PRIVACY_POLICY_VERSION", "2.0.0").strip(),
             privacy_effective_at=os.getenv(
-                "PUBLIC_PRIVACY_EFFECTIVE_AT", "2026-11-09"
+                "PUBLIC_PRIVACY_EFFECTIVE_AT", "2026-12-10"
             ).strip(),
             attribution_url=os.getenv(
                 "PUBLIC_ATTRIBUTION_URL", "/public/v1/attributions"
@@ -326,7 +392,35 @@ class PublicSettings:
             # written by deploy.sh.
             proactive_messages_enabled=os.getenv("PUBLIC_PROACTIVE_MESSAGES_ENABLED", "false") == "true",
             voice_survey_v1=os.getenv("PUBLIC_VOICE_SURVEY_V1", "false") == "true",
+            voice_v1=os.getenv("PUBLIC_VOICE_V1", "false") == "true",
+            voice_billing_v1=os.getenv("PUBLIC_VOICE_BILLING_V1", "false") == "true",
+            voice_registry=Path(os.environ["PUBLIC_VOICE_REGISTRY"]) if os.getenv("PUBLIC_VOICE_REGISTRY") else None,
+            voice_secret=Path(os.environ["PUBLIC_VOICE_SECRET"]) if os.getenv("PUBLIC_VOICE_SECRET") else None,
+            accounts_v1=os.getenv("PUBLIC_ACCOUNTS_V1", "false") == "true",
+            account_keys=_account_keys(_secret_value("PUBLIC_ACCOUNT_KEYS")),
+            account_email_from=os.getenv("PUBLIC_ACCOUNT_EMAIL_FROM", "").strip(),
+            account_smtp_host=os.getenv("PUBLIC_ACCOUNT_SMTP_HOST", "").strip(),
+            account_smtp_port=int(os.getenv("PUBLIC_ACCOUNT_SMTP_PORT") or 465),
+            account_smtp_username=os.getenv("PUBLIC_ACCOUNT_SMTP_USERNAME", "").strip(),
+            account_smtp_password=_secret_value("PUBLIC_ACCOUNT_SMTP_PASSWORD"),
+            cloud_records_v1=os.getenv("PUBLIC_CLOUD_RECORDS_V1", "false") == "true",
+            voice_draw_v1=os.getenv("PUBLIC_VOICE_DRAW_V1", "false") == "true",
+            voice_library_root=Path(os.environ["PUBLIC_VOICE_LIBRARY_ROOT"]).resolve()
+                if os.getenv("PUBLIC_VOICE_LIBRARY_ROOT") else None,
+            # The classic Beijing domain, or a Beijing workspace domain like the private test of 2026-10-21 used.
+            voice_draw_base=base if _VOICE_DRAW_BASE.fullmatch(base := os.getenv("PUBLIC_VOICE_DRAW_BASE", "").strip())
+                else "https://dashscope.aliyuncs.com",
+            cloud_object_root=Path(os.environ["PUBLIC_CLOUD_OBJECT_ROOT"]).resolve()
+                if os.getenv("PUBLIC_CLOUD_OBJECT_ROOT") else None,
             ui_snow_adv=os.getenv("PUBLIC_UI_SNOW_ADV", "false").casefold() == "true",
+            group_features=tuple(name for name in GROUP_FEATURES
+                                 if os.getenv(f"PUBLIC_GROUP_{name.upper()}_V1") == "true"),
+            spine_stage_v1=os.getenv("PUBLIC_SPINE_STAGE_V1") == "true",
+            scene_art_root=Path(os.environ["PUBLIC_SCENE_ART_ROOT"]) if os.getenv("PUBLIC_SCENE_ART_ROOT") else None,
+            spine_stage_root=Path(os.environ["PUBLIC_SPINE_STAGE_ROOT"]).resolve()
+                if os.getenv("PUBLIC_SPINE_STAGE_ROOT") else None,
+            group_chat_v1=os.getenv("PUBLIC_GROUP_CHAT_V1", "false") == "true",
+            gathering_v1=os.getenv("PUBLIC_GATHERING_V1", "false") == "true",
         )
 
     @property

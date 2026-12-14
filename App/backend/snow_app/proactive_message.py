@@ -1,26 +1,37 @@
-"""Opt-in rendezvous messages: one paid attempt, immutable recovery, no scene writes."""
+"""Messages characters send first: one paid attempt each, immutable recovery, no scene writes.
+
+A reminder belongs to a rendezvous that is already standing. A letter invites the visitor to chat when they come back.
+"""
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import hmac
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request
 
+from .public_usage import response_usage
 from .mvp_policy import MVP_CHARACTERS
-from .public_contracts import ProactiveConsentRequest, ProactiveMessageRequest, StatePayload
+from .voice_marks import speaking
+from .public_contracts import (LetterRequest, ProactiveConsentRequest, ProactiveMessageRequest,
+                               ProactivePreferenceRequest, StatePayload)
 from .public_knowledge import CharacterIdentityCatalog
 from .public_providers import ProviderRequestError, provider_spec, relay_provider_spec, simple_completion
-from .public_security import PublicSecurityError, open_byok_credential, verify_state
+from .public_security import PublicSecurityError, verify_state
+from .proactive_store import VISIT
 from .public_store import PublicStoreUnavailable
 from .public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER, SubscriptionError
 from .session_context import (_sign, _verify, verify_session_context,
                               session_context_transfer_size, CONTEXT_TRANSFER_LIMIT)
 
-NOTICE_VERSION = "proactive-cost-2"
+NOTICE_VERSION, LETTER_NOTICE_VERSION = "proactive-cost-2", "proactive-cost-3"
+SITE_TIME = ZoneInfo("Asia/Hong_Kong")
+PERIODS = ((23, "深夜"), (19, "夜晚"), (17, "黄昏"), (11, "午后"), (8, "上午"), (5, "清晨"), (0, "深夜"))
 _CONSENT_DOMAIN = b"project-snow-proactive-cost-consent-1\x00"
 _CHARACTER_IDENTITY = CharacterIdentityCatalog()
 # Durations the user may pick for how long one cost confirmation stays valid.
@@ -29,9 +40,12 @@ DURATION_HOURS = {"tab": 12, "2h": 2, "24h": 24, "3d": 72, "7d": 168}
 
 
 def proactive_config(settings):
-    return {"enabled": bool(settings.proactive_messages_enabled and settings.scene_actions_v2),
+    enabled = bool(settings.proactive_messages_enabled and settings.scene_actions_v2)
+    return {"enabled": enabled, "default_enabled": enabled,
             "notice_version": NOTICE_VERSION, "max_per_day": 3, "max_per_rendezvous": 1,
-            "recovery_only": True}
+            "recovery_only": True,
+            "letters": {"enabled": enabled, "notice_version": LETTER_NOTICE_VERSION, "max_per_visit": 3,
+                        "hours_between_visits": VISIT // timedelta(hours=1)}}
 
 
 def _error(code, status=422):
@@ -39,13 +53,13 @@ def _error(code, status=422):
 
 
 def _day():
-    return datetime.now(ZoneInfo("Asia/Hong_Kong")).date().isoformat()
+    return datetime.now(SITE_TIME).date().isoformat()
 
 
 def _retention(day):
     # Day-end + 48 hours; unlike response text, these rows contain only safe
     # public IDs, irreversible subject identity, hashes and outcome states.
-    return datetime.fromisoformat(day).replace(tzinfo=ZoneInfo("Asia/Hong_Kong")) + timedelta(days=3)
+    return datetime.fromisoformat(day).replace(tzinfo=SITE_TIME) + timedelta(days=3)
 
 
 def _digest(value):
@@ -84,34 +98,77 @@ def authority_change(settings, subject, result, previous_token, character_id):
             "closed_ids": closed, "expires": _retention(day)}
 
 
+@dataclass(frozen=True)
+class Kind:
+    """What differs between a reminder and a letter. Everything about paying once is shared."""
+    source: str
+    channel: str
+    prepare: Callable   # (payload, subject) -> what the prompt is about; raises when the moment is wrong
+    claim: Callable     # (cache_id, subject, digest, payload, prepared) -> awaitable store answer
+    brief: Callable     # (payload, prepared) -> (what this is, how to write it, the event)
+    # A reminder takes its turn in the conversation. Nobody waits for a letter, so it never holds up a chat.
+    background: bool = False
+
+
 class ProactiveMessageService:
     def __init__(self, settings, chat_service, dialogue_service, provider_http):
         self.settings, self.chat = settings, chat_service
         self.dialogue_service, self.http = dialogue_service, provider_http
 
+    def _world(self, payload, subject):
+        """This visitor's own signed world, as it stands today."""
+        self.chat.ensure_character_available(payload.character_id)
+        world = StatePayload.model_validate(verify_state(self.settings, payload.state_package))
+        expiry = datetime.fromisoformat(world.expires_at)
+        if (world.subject_binding != subject or world.data_version != self.settings.data_version
+                or world.schedule_date != _day() or not expiry.tzinfo or expiry <= datetime.now(UTC)):
+            raise PublicSecurityError("Proactive world package is not current")
+        return world
+
     def prepare(self, payload, subject):
         if session_context_transfer_size(segment_id=payload.segment_id,
                 session_context_package=payload.session_context_package) > CONTEXT_TRANSFER_LIMIT:
             raise PublicSecurityError("Proactive context transfer exceeds its size limit")
-        self.chat.ensure_character_available(payload.character_id)
-        world = StatePayload.model_validate(verify_state(self.settings, payload.state_package))
+        world = self._world(payload, subject)
         context = verify_session_context(self.settings, payload.session_context_package,
             subject_hash=subject, character_id=payload.character_id, segment_id=payload.segment_id,
             catalog_version=self.dialogue_service().catalog_version)
-        day = _day()
         pending = world.pending_rendezvous.get(payload.character_id)
-        if (world.subject_binding != subject or world.data_version != self.settings.data_version
-                or world.schedule_date != day or not pending or pending.schedule_date != day
+        if (not pending or pending.schedule_date != world.schedule_date
                 or pending.rendezvous_id != payload.rendezvous_id or not context
-                or not context.scene_overlay or context.scene_overlay.schedule_date != day
+                or not context.scene_overlay or context.scene_overlay.schedule_date != world.schedule_date
                 or context.scene_overlay.pending_rendezvous != pending
                 or context.scene_overlay.communication_channel != "text"
                 or context.scene_overlay.world_revision > world.revision):
             raise PublicSecurityError("Rendezvous package scope mismatch")
-        expiry = datetime.fromisoformat(world.expires_at)
-        if not expiry.tzinfo or expiry <= datetime.now(UTC):
-            raise PublicSecurityError("Rendezvous package expired")
         return pending
+
+    def prepare_letter(self, payload, subject):
+        """She is free, somewhere else than the visitor, and not already waiting for them."""
+        world = self._world(payload, subject)
+        presence = world.presence.get(payload.character_id)
+        if (presence is None or presence.location == world.analyst_location
+                or payload.character_id in world.pending_rendezvous):
+            raise PublicSecurityError("Nobody to write this letter now")
+        return presence
+
+    @staticmethod
+    def reminder_brief(payload, pending):
+        return ("这是提醒，不是用户说过的话。", "只温和提醒已经成立的当天约定，不催促、不施压。",
+                f"系统提醒事件：你今天已在{pending.location_name}等待约定。请发一条自然、简短的提醒。")
+
+    @staticmethod
+    def letter_brief(payload, presence):
+        hour = datetime.now(SITE_TIME).hour if payload.local_hour is None else payload.local_hour
+        period = next(name for start, name in PERIODS if hour >= start)
+        past = "\n".join(("他：" if turn.role == "user" else "你：") + turn.content[:200]
+                         for turn in payload.recent_history if turn.content)
+        return ("这是你主动找他聊天，不是回复他的某句话。",
+                "一到两句，不超过六十个字。从你此刻在做的事、所在的地方或这个时段里挑一件具体的小事说起，"
+                "让他愿意回你。给了最近的对话时可以自然接上，不复述，也不补充没说过的内容。"
+                "不说他很久没来，不责怪，不催促。",
+                f"系统事件：现在是{period}，你在{presence.location}。此刻：{presence.activity}。\n"
+                + (f"你们最近的对话：\n{past}" if past else "你们还没有聊过。") + "\n请给他发这条消息。")
 
     def _tone_reference(self, character_id):
         mvp = self.chat.mvp
@@ -131,30 +188,31 @@ class ProactiveMessageService:
         # excerpt, including when that persona is absent or still under review.
         return json.dumps(address, ensure_ascii=False) + "\n" + profile
 
-    async def generate(self, payload, pending, spec, api_key, *, on_publication):
+    async def generate(self, payload, brief, spec, api_key, *, on_publication):
+        what, how, event = brief
         character = next(item for item in MVP_CHARACTERS if item.character_id == payload.character_id)
         profile = await asyncio.to_thread(self._tone_reference, payload.character_id)
         on_publication()
-        today = _CHARACTER_IDENTITY.today(payload.character_id, datetime.now(ZoneInfo("Asia/Hong_Kong")))
+        today = _CHARACTER_IDENTITY.today(payload.character_id, datetime.now(SITE_TIME))
         occasion = "，也是你的生日" if today["own_birthday_today"] else ""
         content, raw_usage = await simple_completion(spec, api_key, payload.model,
             system_prompt=(f"你是《尘白禁区》的{character.display_name}。对方的身份是分析员，此处仅作第三人称身份说明。"
                 "只输出你通过通讯器主动发送的一条简短中文消息。称呼他时用你平时的称呼。语气参考已给出"
                 "preferred_address时，直接称呼只用该称呼；未提供时参考address_terms和已审阅语气，"
                 "也可以省略称呼，不另取昵称。"
-                "这是提醒，不是用户说过的话。不要代写他的台词，不要行动描写，不移动任何人，不创建新约定、"
+                f"{what}不要代写他的台词，不要行动描写，不移动任何人，不创建新约定、"
                 "共同经历或原作事实。不声称他已到场。不输出JSON、标签或角色名前缀。"
-                "只温和提醒已经成立的当天约定，不催促、不施压。"
+                f"{how}"
                 f"你的基本情况（{_CHARACTER_IDENTITY.facts_text(payload.character_id)}）和今天的日期"
                 f"（{today['date']}{today['weekday']}{occasion}）只用来避免说错，不必提起。"
                 "以下已审阅资料仅供语气参考：" + profile),
-            user_prompt=f"系统提醒事件：你今天已在{pending.location_name}等待约定。请发一条自然、简短的提醒。",
+            user_prompt=event,
             max_tokens=400, timeout=120, client=self.http, reasoning_effort=payload.reasoning_effort,
             max_provider_http_calls=1)
         blocks, _answer, _truncated, safety = self.chat._public_generation_content(
             {"content_blocks": [{"type": "message", "text": content[:1200]}]}, "text")
         usage = {"provider_calls": raw_usage.get("provider_calls", 1), **{key: value for key, value in raw_usage.items()
-            if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
+            if key in {"input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens"}
             and isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000000}}
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             usage.setdefault(key, None)
@@ -167,7 +225,7 @@ class ProactiveMessageService:
 
 def install_proactive_routes(app, settings, async_store, chat_service, get_dialogue_service,
                              provider_http, broker, acquire_subject, release_subject,
-                             active_leases):
+                             active_leases, open_credential):
     service = ProactiveMessageService(settings, chat_service, get_dialogue_service, provider_http)
     app.state.proactive_message_service = service
 
@@ -175,9 +233,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
         spec = provider_spec(payload.provider, settings.enabled_providers)
         if spec.provider_id != SUBSCRIPTION_PROVIDER and payload.reasoning_effort is not None:
             raise _error("reasoning_effort_not_supported")
-        claims = open_byok_credential(settings, anonymous_id=request.state.anonymous_id,
-            token=payload.credential, expected_provider=spec.provider_id,
-            revoked_before=await async_store.call("credential_revoked_before", request.state.subject_hash))
+        claims = await open_credential(request, payload.credential, spec.provider_id)
         if spec.provider_id == "relay":
             sealed = str((claims or {}).get("relay_base") or "")
             if not sealed:
@@ -187,6 +243,30 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
         if spec.provider_id == SUBSCRIPTION_PROVIDER:
             effort = broker.preflight(str(claims["api_key"]), payload.model, payload.reasoning_effort)
         return spec, claims, effort
+
+    @app.post("/public/v2/proactive/preference")
+    async def proactive_preference(request: Request, payload: ProactivePreferenceRequest):
+        await async_store.call("set_proactive_preference", request.state.subject_hash, payload.channel, payload.enabled)
+        return {"channel": payload.channel, "enabled": payload.enabled}
+
+    async def require_enabled(subject, *channels):
+        for channel in channels:
+            if await async_store.call("proactive_allowed", subject, channel):
+                return
+        raise _error("proactive_messages_disabled", 403)
+
+    async def claim_reminder(cache_id, subject, digest, payload, pending):
+        return await async_store.call("claim_proactive", cache_id, subject, digest,
+            day=pending.schedule_date, rendezvous_id=payload.rendezvous_id,
+            character_id=payload.character_id, expires=_retention(pending.schedule_date))
+
+    async def claim_letter(cache_id, subject, digest, payload, _presence):
+        day = _day()
+        return await async_store.call("claim_letter", cache_id, subject, digest, day=day,
+            character_id=payload.character_id, expires=_retention(day))
+
+    reminder = Kind("proactive_reminder", "single", service.prepare, claim_reminder, service.reminder_brief)
+    letter = Kind("letter", "letter", service.prepare_letter, claim_letter, service.letter_brief, background=True)
 
     def consent_scope(payload, subject):
         return {"subject_binding": subject, "credential_sha256": _digest(payload.credential),
@@ -200,6 +280,9 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             raise _error("proactive_messages_disabled", 503)
         if payload.accepted_cost_notice is not True:
             raise _error("proactive_cost_notice_required")
+        # One consent covers whatever its notice describes, so one of those being wanted is enough.
+        await require_enabled(request.state.subject_hash, "single",
+                              *(["letter"] if payload.notice_version == LETTER_NOTICE_VERSION else []))
         _spec, claims, effort = await session(payload, request)
         now = int(datetime.now(UTC).timestamp())
         expires = min(now + DURATION_HOURS[payload.duration] * 3600, int(claims["exp"]))
@@ -207,27 +290,35 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             **consent_scope(payload, request.state.subject_hash), "effective_effort": effort,
             "issued_at": now, "expires_at": expires},
             _CONSENT_DOMAIN, 2048)
-        return {"consent_token": token, "notice_version": NOTICE_VERSION,
+        return {"consent_token": token, "notice_version": payload.notice_version,
                 "model_session_id": str(payload.model_session_id), "duration": payload.duration,
                 "expires_at": datetime.fromtimestamp(expires, UTC).isoformat()}
 
     def response(payload, value=None, *, code="", replay=False):
         base = {"request_id": str(payload.request_id), "character_id": payload.character_id,
-            "source": "proactive_reminder", "status": "unknown", "message_id": "",
+            "source": (letter if isinstance(payload, LetterRequest) else reminder).source, "status": "unknown", "message_id": "",
             "content_blocks": [], "usage": {"provider_calls": None, "prompt_tokens": None,
                 "completion_tokens": None, "total_tokens": None}, "model_called": None,
             "terminal_error": code or "proactive_result_unknown", "idempotent_replay": replay}
         if value:
-            base.update({key: value[key] for key in base if key in value})
+            base.update({key: value[key] for key in (*base, "voice_proof") if key in value})
             if value.get("terminal_error") == "generation_interrupted":
                 base.update(status="unknown", terminal_error="proactive_result_unknown")
         for key in ("provider_calls", "prompt_tokens", "completion_tokens", "total_tokens"):
             base["usage"].setdefault(key, None)
+        base["usage"] = response_usage(base, payload, "proactive")
         base["idempotent_replay"] = replay
         return base
 
     @app.post("/public/v2/rendezvous/message")
     async def proactive_message(request: Request, payload: ProactiveMessageRequest):
+        return await deliver(request, payload, reminder)
+
+    @app.post("/public/v2/letters")
+    async def send_letter(request: Request, payload: LetterRequest):
+        return await deliver(request, payload, letter)
+
+    async def deliver(request, payload, kind):
         recovery = request.headers.get("X-Snow-Recovery-Only")
         if recovery not in {None, "1"}:
             raise _error("invalid_request")
@@ -264,15 +355,15 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                            for key, value in scope.items())
                     or type(raw.get("expires_at")) is not int or raw["expires_at"] <= int(datetime.now(UTC).timestamp())):
                 raise PublicSecurityError("Proactive consent scope mismatch")
-            pending = service.prepare(payload, subject)
+            prepared = kind.prepare(payload, subject)
         except (PublicSecurityError, ValueError) as exc:
             raise _error("invalid_proactive_authorization") from exc
-        owns_subject = await acquire_subject(subject, cache_id)
+        owns_subject = not kind.background and await acquire_subject(subject, cache_id)
         reserved = False
         gate_reserved = False
         task = asyncio.current_task()
         try:
-            await chat_service.gate.acquire()
+            await (chat_service.gate.acquire_spare() if kind.background else chat_service.gate.acquire())
             gate_reserved = True
             # Queueing can cross midnight or credential/consent expiry. Check
             # the exact same signed scope again immediately before admission.
@@ -280,12 +371,11 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 spec, claims, effort = await session(payload, request)
                 if raw["expires_at"] <= int(datetime.now(UTC).timestamp()) or raw.get("effective_effort") != effort:
                     raise PublicSecurityError("Proactive consent expired while queued")
-                pending = service.prepare(payload, subject)
+                prepared = kind.prepare(payload, subject)
             except (PublicSecurityError, ValueError) as exc:
                 raise _error("invalid_proactive_authorization") from exc
-            status, _ = await async_store.call("claim_proactive", cache_id, subject, digest,
-                day=pending.schedule_date, rendezvous_id=payload.rendezvous_id,
-                character_id=payload.character_id, expires=_retention(pending.schedule_date))
+            await require_enabled(subject, kind.channel)
+            status, _ = await kind.claim(cache_id, subject, digest, payload, prepared)
             if status == "existing":
                 existing = await lookup()
                 if existing is not None:
@@ -293,7 +383,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 raise _error("request_in_progress", 409)
             if status != "claimed":
                 raise _error("request_id_conflict" if status == "conflict" else status,
-                             429 if status == "proactive_daily_limit" else 409)
+                             429 if status in {"proactive_daily_limit", "letter_visit_limit"} else 409)
             reserved = True
             active_leases[cache_id] = task
             publication_started = False
@@ -302,7 +392,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 publication_started = True
             try:
                 generated = await service.generate(payload.model_copy(update={"reasoning_effort": effort}),
-                    pending, spec, str(claims["api_key"]), on_publication=mark_publication)
+                    kind.brief(payload, prepared), spec, str(claims["api_key"]), on_publication=mark_publication)
             except SubscriptionError as exc:
                 generated = {"status": "unknown" if exc.submitted else "failed", "content_blocks": [],
                     "usage": {"provider_calls": 1 if exc.submitted else 0, "total_tokens": None},
@@ -325,6 +415,10 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             result = response(payload, generated)
             if result["status"] == "completed":
                 result["message_id"] = "proactive:" + str(payload.request_id)
+                if speaking(settings):
+                    from .voice_marks import mark_reply
+
+                    mark_reply(settings, subject, payload.character_id, payload.request_id, result)
             try:
                 await async_store.call("complete_proactive", cache_id, result)
             except PublicStoreUnavailable:

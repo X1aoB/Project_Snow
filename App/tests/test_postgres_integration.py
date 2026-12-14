@@ -74,8 +74,9 @@ def test_empty_database_upgrade_and_repeated_upgrade(database):
         assert "public_proactive_attempt" in tables
         assert "public_proactive_day" in tables
         assert "public_rendezvous_authority" in tables
+        assert "public_voice_operation_v1" in tables
         assert "public_voice_survey_response" in tables
-        assert schema.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261108_0011"
+        assert schema.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0018"
     finally:
         schema.close()
 
@@ -401,7 +402,7 @@ def test_failed_migration_rolls_back_ddl_and_revision_atomically(database, tmp_p
     (tmp_path / "failed_revision.py").write_text(
         "from alembic import op\n"
         "revision = 'synthetic_failure'\n"
-        "down_revision = '20261108_0011'\n"
+        "down_revision = '20261213_0018'\n"
         "branch_labels = None\n"
         "depends_on = None\n"
         "def upgrade():\n"
@@ -425,7 +426,7 @@ def test_failed_migration_rolls_back_ddl_and_revision_atomically(database, tmp_p
         assert "failed_migration_probe" not in inspect(connection).get_table_names()
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "20261108_0011"
+            == "20261213_0018"
         )
     assert PublicStore("", engine=database).claim_request("after-failure", "subject", "hash")[0] == "claimed"
 
