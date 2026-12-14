@@ -108,7 +108,7 @@ test('asset URL and byte verifier reject traversal, remote paths, bad sizes/hash
   const root = 'http://localhost:1234/assets/', bytes = new TextEncoder().encode('synthetic');
   const file = { path: 'characters/test.json', bytes: bytes.length, sha256: await sha256(bytes) };
   for (const path of ['../a', '/a', 'https://elsewhere/a', 'a/%2e%2e/b', 'a\\b', 'a//b']) assert.throws(() => assetURL(root, path));
-  const fetcher = async (url, options) => { assert.equal(options.credentials, 'omit'); assert.equal(options.redirect, 'error'); return new Response(bytes); };
+  const fetcher = async (url, options) => { assert.equal(options.credentials, 'same-origin'); assert.equal(options.redirect, 'error'); return new Response(bytes); };
   assert.deepEqual(await verifiedBytes(root, file, null, { fetcher }), bytes);
   await assert.rejects(verifiedBytes(root, { ...file, sha256: '0'.repeat(64) }, null, { fetcher }));
   await assert.rejects(verifiedBytes(root, { ...file, bytes: 2 }, null, { fetcher }));

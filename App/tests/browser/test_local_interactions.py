@@ -195,6 +195,27 @@ def test_local_map_shortcut_opens_once_without_starting_a_chat(visitor, site):
     assert not site.spent
 
 
+def test_private_stage_index_is_same_origin_and_still_checks_approval(visitor, site):
+    me = visitor()
+    seen = []
+    me.context.add_cookies([dict(name="test_gate", value="synthetic", url=site.origin,
+                                 httpOnly=True, sameSite="Strict")])
+
+    def index(route):
+        seen.append("test_gate=synthetic" in route.request.all_headers().get("cookie", ""))
+        route.fulfill(json={"schema": "unapproved"})
+
+    me.page.route("**/spine-stage/index.json", index)
+    assert me.run("""const {createApprovedSource}=await import('/modules/character-stage/approved-source.mjs');
+        try { createApprovedSource('https://unrelated.invalid/stage/'); return false; }
+        catch(e) { if (e.message!=='stage_origin') return false; }
+        const source=createApprovedSource();
+        try { await source.loadAssets('a'.repeat(12),2048,new AbortController().signal); return false; }
+        catch(e) { return e.message==='stage_approval_set'; }
+        finally { source.dispose(); }""")
+    assert seen == [True] and not site.spent
+
+
 @pytest.mark.parametrize("released", [False, True])
 def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, released):
     import hashlib
@@ -208,10 +229,22 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     version = "2026.12.12.1"
     base = ("/wardrobe/" if released else "/_local/wardrobe/") + version + "/"
 
+    # A private release serves the same inventory, but the gateway admits
+    # only requests carrying its HttpOnly host cookie. No JS token access.
+    received = []
+    if released:
+        page.context.add_cookies([dict(name="test_gate", value="synthetic", url=site.origin,
+                                       httpOnly=True, sameSite="Strict")])
+
     def asset(data, suffix, mime):
         digest = hashlib.sha256(data).hexdigest()
         path = f"objects/{digest}.{suffix}"
-        page.route("**" + base + path, lambda route: route.fulfill(content_type=mime, body=data))
+        def serve(route):
+            if released:
+                received.append((path, "test_gate=synthetic" in route.request.all_headers().get("cookie", "")))
+            route.fulfill(content_type=mime, body=data)
+
+        page.route("**" + base + path, serve)
         return dict(path=path, sha256=digest, bytes=len(data))
 
     raw = BytesIO()
@@ -240,6 +273,9 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     me.until(settled)
     page.reload()
     me.until(settled + " && !!host.wardrobe?.()")
+    if released:
+        assert (manifest["path"], True) in received
+        assert "test_gate=" not in page.evaluate("document.cookie")
     me.run("await host.openCharacter(value)", FENNI)
     page.locator("#message-input").fill("草稿留着")
     me.run("""await host.saveDraftNow(); host.go("home");
@@ -259,6 +295,8 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     assert me.run("return !host.wardrobe().current(value)", LIFU)
     closet.get_by_role("button", name="穿戴这套").click()
     assert outfit.get_attribute("aria-current") == "true"
+    if released:
+        assert all(sent for _, sent in received)
     closet.get_by_role("button", name="返回", exact=True).click()
     if not released:
         assert guide.get_by_role("combobox", name="选择角色").input_value() == LIFU
