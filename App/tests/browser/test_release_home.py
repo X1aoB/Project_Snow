@@ -1,4 +1,6 @@
 """Public home entries and the production line boundary, with a synthetic site."""
+import json
+
 import pytest
 
 from tests.browser.site import FENNI
@@ -49,29 +51,41 @@ def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
     assert not sent and not site.spent
 
 
-@pytest.mark.parametrize("save_data", [False, True])
-def test_home_warms_only_code_and_respects_data_saver(visitor, site, save_data):
+@pytest.mark.parametrize(("link", "warm"), [
+    ({"effectiveType": "4g"}, True),
+    ({"effectiveType": "4g", "saveData": True}, False),
+    ({"effectiveType": "3g", "rtt": 400, "downlink": 1.4}, True),
+    ({"effectiveType": "3g", "rtt": 600, "downlink": 1}, True),
+    ({"effectiveType": "3g", "rtt": 400, "downlink": 1.4, "saveData": True}, False),
+    ({"effectiveType": "3g", "rtt": 400, "downlink": .8}, False),
+    ({"effectiveType": "3g", "rtt": 900, "downlink": 1.4}, False),
+    ({"effectiveType": "3g"}, False),
+    ({"effectiveType": "2g", "rtt": 400, "downlink": 1.4}, False),
+    ({"effectiveType": "slow-2g"}, False),
+])
+def test_home_warms_only_code_and_respects_data_saver(visitor, site, link, warm):
     me = visitor()
     page = me.page
     requests = []
     me.scene_settled()
-    page.add_init_script("Object.defineProperty(navigator,'connection',{value:{effectiveType:'4g',saveData:" +
-                         ("true" if save_data else "false") + "}})")
-    page.on("request", lambda request: requests.append(request.url) if request.url.endswith("/ui/feedback.js") else None)
+    page.add_init_script("Object.defineProperty(navigator,'connection',{value:" + json.dumps(link) + "})")
+    page.on("request", lambda r: requests.append(r.url.rsplit("/", 1)[-1])
+            if r.url.endswith(("/ui/map.js", "/ui/feedback.js")) else None)
     page.reload()
     feedback = page.locator(".terminal-links").get_by_text("写反馈", exact=True)
     feedback.wait_for()
-    if save_data:
+    if warm:
+        me.until("return performance.getEntriesByType('resource').some(r=>r.name.endsWith('/ui/feedback.js'))")
+        assert sorted(requests) == ["feedback.js", "map.js"]
+    else:
         feedback.hover()
         page.locator(".map-key").focus()
+        me.scene_settled()
         assert not requests
-    else:
-        me.until("return performance.getEntriesByType('resource').some(r=>r.name.endsWith('/ui/feedback.js'))")
-        assert len(requests) == 1
     assert not page.locator("dialog[open]").count() and not site.spent
     feedback.click()
     page.locator("#feedback-form").wait_for()
-    assert len(requests) == 1
+    assert requests.count("feedback.js") == 1
     assert not site.spent
 
 
