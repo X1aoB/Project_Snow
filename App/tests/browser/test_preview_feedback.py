@@ -612,7 +612,10 @@ def test_multiple_groups_and_old_gathering_rows_do_not_cross_the_indexed_history
     click(panel,"看完了")
     me.run("""const client=host.groups().client, begin=client.store.state.bind(client.store);
         window.groupReads=[];
-        client.store.state=(id)=>{window.groupReads.push(id);return begin(id);};""")
+        client.store.state=(id)=>{window.groupReads.push(id);return begin(id);};
+        // The idle callback for a short previous chat can run after a switch.
+        client.scheduleSummary(value);
+        await client.flushSummary();""",primary)
     say(me,"大家一起去散步，各自挑一处想去的地方吧。")
     p.locator(".group-surface .message.assistant").nth(1).wait_for()
     me.until("return !host.groups().busy")

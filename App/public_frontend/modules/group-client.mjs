@@ -1,4 +1,4 @@
-import {capability,clone,completeRounds,chatSnapshot,summarySnapshot,freezeDaySnapshot,wire,pending,errorPhase,GroupAssembler,bytes,requestByteLimit} from './group-protocol.mjs';
+import {capability,clone,completeRounds,chatSnapshot,summarySnapshot,MIN_SUMMARY_ROUNDS,freezeDaySnapshot,wire,pending,errorPhase,GroupAssembler,bytes,requestByteLimit} from './group-protocol.mjs';
 import {GroupStore} from './group-store.mjs';
 
 function safeError(value,fallback='invalid_response') {
@@ -217,7 +217,12 @@ export class GroupClient {
     }finally{if(this.active?.controller===controller)this.active=null;await this.refresh(record);}
   }
   scheduleSummary(groupId) {
-    if(this.closed)return;this.summaryIntents.add(groupId);this.armSummary();
+    if(this.closed)return;
+    // The just-committed state bounds the number of eligible rounds. No
+    // background history read is needed if even that upper bound is too low.
+    const group=this.lastState?.groups.find(item=>item.groupId===groupId);
+    if(group && group.nextRoundSeq-1-group.summaryThroughSeq<MIN_SUMMARY_ROUNDS)return;
+    this.summaryIntents.add(groupId);this.armSummary();
   }
   armSummary() {
     if(this.closed||this.summaryTimer!==null||!this.summaryIntents.size)return;

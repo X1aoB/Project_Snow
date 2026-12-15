@@ -902,6 +902,26 @@ class PublicAPITests(TestCase):
             invalid.json()["detail"]["code"], "invalid_sticker_candidate_scope"
         )
 
+    def test_sticker_route_passes_group_members_only_for_a_group(self) -> None:
+        first, second = (item.character_id for item in MVP_CHARACTERS[:2])
+        with patch.object(self.app.state.chat_service.stickers, "list", return_value={}) as lookup:
+            response = self.client.get(
+                "/public/v1/stickers", params={"member_ids": f"{first},{second}"}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(lookup.call_args.kwargs["member_ids"], [first, second])
+            self.assertEqual(lookup.call_args.kwargs["character_id"], "")
+            for params in (
+                {"member_ids": f"{first},{first}"},
+                {"member_ids": f"{first},{second}", "character_id": first},
+                {"member_ids": f"{first},"},
+            ):
+                with self.subTest(case=tuple(params)):
+                    response = self.client.get("/public/v1/stickers", params=params)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.json()["detail"]["code"], "invalid_group_members")
+            lookup.assert_called_once()
+
     def test_characters_returns_full_registry(self) -> None:
         response = self.client.get("/public/v1/characters")
         self.assertEqual(response.status_code, 200)

@@ -246,10 +246,13 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
     error.textContent = "";
     if (!confirm && !agreed.checked) { error.textContent = "请先阅读并勾选同意《用户协议》和《隐私政策》。"; return agreed.focus(); }
     working(true);
-    let switching = false;
+    let finishLogin;
     try {
       const proof = await prove(), registering = view === "register", path = registering ? "/account/register" : "/account/sign-in";
-      if (!confirm) { switching = true; host.state.changingAccount += 1; }
+      if (!confirm) {
+        host.state.changingAccount += 1;
+        host.state.accountReady = new Promise(resolve => { finishLogin = resolve; });
+      }
       const accepted = confirm ? {} : { terms: documents.terms, privacy: documents.privacy };
       const reply = await verified(token => host.v2(path, { method: "POST", signal, body: JSON.stringify({ ...proof, accepted, platform: "web", device: deviceName(), turnstile_token: token,
         ...(confirm ? { confirm: true } : { remember: remember.checked }) }) }));
@@ -272,7 +275,11 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
       }
       error.textContent = accountProblem(host, problem);
     } finally {
-      if (switching) host.state.changingAccount -= 1;
+      if (finishLogin) {
+        host.state.changingAccount -= 1;
+        finishLogin();
+        if (!host.state.changingAccount) host.state.accountReady = null;
+      }
       working(false);
     }
   }

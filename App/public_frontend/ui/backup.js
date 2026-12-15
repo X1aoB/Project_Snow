@@ -169,6 +169,7 @@ export async function importAll(host, text) {
 }
 const syncing = host => host.state.account?.records?.enabled && !host.state.cloud?.paused;
 export function chooseBackup(host, { checkOnly = false } = {}) {
+  const openedFor = host.state.account?.session_id;
   const input = h("input", { type: "file", accept: ".json,.snow,application/json", onchange: async () => {
     const file = input.files?.[0];
     if (!file) return;
@@ -181,6 +182,14 @@ export function chooseBackup(host, { checkOnly = false } = {}) {
       const text = sealed ? await withPassword(false, password => openBackup(bytes, password), checkOnly)
         : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       if (text === null) return;
+      // Sign-in can expose the new account while its initial pull is still
+      // updating the archive. Finish that pull before planning the merge.
+      if (host.state.accountReady) {
+        toast("等首次同步完成后，就可以核对这份备份。");
+        await host.state.accountReady;
+      }
+      if (openedFor !== host.state.account?.session_id || host.state.changingAccount)
+        return toast("登录状态已改变，请确认账号后重新选择文件。");
       if (checkOnly) return await checkBackup(host, await readBackup(host, text), sealed);
       plan = await importAll(host, text);
     } catch (error) { return toast(problem(error)); }

@@ -1352,13 +1352,13 @@ def create_app(
             raise _error("invalid_group_members", 422)
         return chat_service.stickers.list(
             section=section,
-            member_ids=members,
             character_id=character_id,
             emotion_tag=emotion_tag,
             candidate_scope=candidate_scope,
             q=q,
             cursor=cursor,
             limit=limit,
+            **({"member_ids": members} if members else {}),
         )
 
     @app.get("/public/v1/attributions")

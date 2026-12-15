@@ -876,6 +876,9 @@ async function openCharacter(characterId, { input = "" } = {}) {
   groupsRuntime?.leave();
   go("chat");
   wantedCharacter = characterId;
+  // A new writer owns the lock before its local databases have been reloaded.
+  // Do not focus an editable draft that the pending refresh would replace.
+  if (writerTakeover) await writerTakeover.ready;
   // Records from another device replace every row underneath. The reload ends by opening whoever is wanted then.
   await reloadingHistory;
   if (wantedCharacter === characterId) await selectCharacter(characterId);
@@ -5523,15 +5526,16 @@ function movementInvitationFor(item, name) {
 function renderAll() { renderTimeline(); renderStage(); renderTranscript(); renderRequestStatus(); }
 
 function updateComposerAvailability() {
-  const selected = Boolean(state.selected), inPerson = currentThread()?.channel === "in_person", busy = globalRequestBusy() || !state.writerOwned;
+  const writable = state.writerOwned && !writerTakeover;
+  const selected = Boolean(state.selected), inPerson = currentThread()?.channel === "in_person", busy = globalRequestBusy() || !writable;
   const name = currentCharacter()?.display_name || "她";
   $("apply-build-update").disabled = globalRequestBusy();
-  $("message-input").disabled = !selected || !state.writerOwned;
+  $("message-input").disabled = !selected || !writable;
   for (const id of ["send-message", "go-in-person", "open-communicator", "open-movement-shortcuts", "stage-go-together"]) $(id).disabled = !selected || busy;
   $("toggle-sticker").hidden = inPerson;
   $("toggle-action").hidden = !inPerson;
   $("toggle-sticker").disabled = !selected || busy || inPerson;
-  $("toggle-action").disabled = !selected || !state.writerOwned || !inPerson;
+  $("toggle-action").disabled = !selected || !writable || !inPerson;
   document.querySelectorAll("[data-retry-message], .request-recovery").forEach((button) => { button.disabled = busy; });
   $("current-rendezvous").querySelectorAll("button").forEach(button => { button.disabled = busy && button.dataset.currentRendezvous !== "hide"; });
   $("analyst-action-field").hidden = !inPerson || !state.actionComposerOpen;
@@ -7385,7 +7389,9 @@ $("take-over-session").onclick = takeOverSession;
 async function takeOverSession() {
   if (writerTakeover) return;
   const controller = new AbortController();
-  writerTakeover = { controller, wake: null };
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  writerTakeover = { controller, wake: null, ready };
   $("take-over-session").disabled = true;
   const timeout = window.setTimeout(() => controller.abort(), WRITER_HANDOFF_TIMEOUT_MS);
   try {
@@ -7405,7 +7411,9 @@ async function takeOverSession() {
     window.clearTimeout(timeout);
     controller.abort();
     writerTakeover = null;
+    finish();
     $("take-over-session").disabled = false;
+    updateComposerAvailability();
   }
 }
 

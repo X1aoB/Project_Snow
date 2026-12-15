@@ -111,13 +111,22 @@ def test_history_v1_file_is_a_merge_not_a_payment_or_a_transfer_between_accounts
 
 def test_standalone_v1_group_archive_opens_in_the_current_account_only(visitor, site):
     me = visitor(phone=True)
+    # Keep the first account sync in flight until the user chooses a file.
+    me.run("""const read = host.v2;
+        host.v2 = async (path, ...args) => {
+          if (path.startsWith('/records?') && !window.finishFirstPull)
+            await new Promise(resolve => { window.finishFirstPull = resolve; });
+          return read(path, ...args);
+        };""")
     register(me)
+    me.until("return !!window.finishFirstPull")
     archive = legacy_group_archive()
     me.run("host.go('page','account')")
     with me.page.expect_file_chooser() as chooser:
         me.page.get_by_role("button", name="选择文件").click()
     chooser.value.set_files({"name": "group-history.json", "mimeType": "application/json",
                              "buffer": json.dumps(archive).encode()})
+    me.run("window.finishFirstPull()")
     box = me.page.get_by_role("dialog", name="导入这份备份？")
     box.get_by_role("button", name="导入", exact=True).click()
     me.page.get_by_text("导入好了", exact=True).last.wait_for()
