@@ -6,6 +6,7 @@ import { openGames, gameLobby } from "/ui/activity-games.js";
 import { openOuting } from "/ui/activity-outing.js";
 
 const problem = {
+  notebook_locked: "登录或接通 API 后才能记入手账。",
   history_busy: "当前标签页不能保存，回到使用中的标签页继续。",
   activity_changed: "进度已更新，请重新打开活动。", activity_busy: "等上一轮结束后再试。",
   activity_line: "原线路已改变或过期。请恢复原来的线路，或结束本次活动。",

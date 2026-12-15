@@ -182,7 +182,7 @@ function enterEncounter(ctx) {
   if (!present(ctx, r.place) || host.state.selected !== r.people[0] || host.currentThread()?.channel !== "in_person"
       || document.getElementById("chat-app").dataset.surface !== "in_person:") {
     ctx.show(r.title, [quiet("偶遇已暂停。回到" + r.place + "、见到" + ctx.name(r.people[0]) + "后可以接着聊。")],
-      [abandon(ctx), r.stops.length > 0 ? action(ctx, "记入手账", () => keep(ctx)) :
+      [abandon(ctx), r.stops.length > 0 && host.canRecordNotebook() ? action(ctx, "记入手账", () => keep(ctx)) :
         action(ctx, "回到她身边", async () => {
           if (host.presenceOf(r.people[0]).location !== r.place || waiting(ctx)) return ended(ctx, stopped);
           if (await host.visitCharacter(r.people[0])) scene(ctx);
@@ -235,9 +235,10 @@ function after(ctx) {
   const { round:r } = ctx;
   if (enterEncounter(ctx)) return;
   const more = r.kind === "date" && r.stops.length < 3 && dayKey() === r.day && present(ctx, r.place);
-  const save = action(ctx, r.kind === "date" ? "结束并记入手账" : "记入手账", () => keep(ctx), more ? "soft" : "primary");
+  const save = ctx.host.canRecordNotebook() && action(ctx, r.kind === "date" ? "结束并记入手账" : "记入手账", () => keep(ctx), more ? "soft" : "primary");
   ctx.show(r.title, [!ctx.onStage && top(ctx, r.place, r.kind === "date" ? "同行 " + r.stops.length + " 站" : "偶遇"),
     lineNodes(ctx, r.lines), r.warning && quiet(r.warning),
+    !save && quiet("登录或接通 API 后才能记入手账。"),
     quiet(r.online ? "剧情与回应已调用 " + r.calls + " 次" + (r.unknown ? " · 有结果待核对" : "") : "本地模拟回应"),
     h("button.link", { onclick: () => ctx.act(async () => {
       await saveRound(ctx.host, ctx.book, r, { remove:true });
@@ -250,7 +251,7 @@ function ended(ctx, reason) {
   const control = r.version ? abandon(ctx) : back(ctx);
   ctx.show(nameOf(r.kind), [h("p.play-story", {}, reason),
     h("button.link", { onclick: () => { ctx.box.close(); void ctx.host.openCharacter(r.people[0]); } }, icon("msg"), "回到聊天")],
-    [control, r.stops.length > 0 && action(ctx, "保存已走过的足迹", () => keep(ctx))]);
+    [control, ctx.host.canRecordNotebook() && r.stops.length > 0 && action(ctx, "保存已走过的足迹", () => keep(ctx))]);
 }
 async function keep(ctx) {
   const { round:r } = ctx, last = r.stops.at(-1);

@@ -25,8 +25,9 @@ export function requestsVoice(input) {
   return answer;
 }
 
+import { hasVoices } from "/ui/voice-access.js";
 export async function startVoice(host) {
-  const credit = new Set(host.state.config?.voice?.characters || []), drawn = !credit.size && Boolean(host.state.config?.voice_draw?.characters?.length);
+  const credit = new Set(host.state.config?.voice?.characters || []), drawn = !credit.size && hasVoices(host);
   if ((!credit.size && !drawn) || window.projectSnowVoice) return;
   const voices = drawn ? await import("/ui/voices.js") : null;
   if (voices) await voices.restoreVoiceLink(host);
@@ -35,7 +36,7 @@ export async function startVoice(host) {
   const offered = id => voices ? Boolean(voices.keptVoice(host, id)) : credit.has(id);
   // Whether her voice can be made without asking anything first: a kept voice and a Bailian key, or an account for the credit.
   // Only then does she speak on her own; a tap on a voice message still says what is missing.
-  const canSpeak = id => voices ? Boolean(voices.keptVoice(host, id) && voices.voiceLine(host)) : credit.has(id) && Boolean(host.state.account?.signed_in);
+  const canSpeak = id => voices ? Boolean(voices.keptVoice(host, id) && voices.voiceLine(host) && voices.autoAllowed(host)) : credit.has(id) && Boolean(host.state.account?.signed_in);
   const { localPreferences: storage } = host, read = (key, fallback) => { try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; } }, write = (key, value) => storage.setItem(key, JSON.stringify(value));
   const lengths = new Map(read(INDEX, []).map(item => [item.key, item])); // Also says which lines are free to hear again.
   let context = null, current = null;
@@ -263,7 +264,7 @@ export async function startVoice(host) {
 
   // ---------- 面对面 ----------
   // Face to face she speaks with her voice, unless the visitor turned the sound off.
-  const automatic = () => ["on", "true", "1"].includes(storage.getItem(AUTO) ?? (voices ? "on" : "off"));
+  const automatic = () => (!voices || voices.autoAllowed(host)) && ["on", "true", "1"].includes(storage.getItem(AUTO) ?? (voices ? "on" : "off"));
   const heard = new Set();
   const latest = () => { const item = host.groups()?.gathering ? null : lineOf(host.latestInPersonMessage("assistant")); return item && { item, notify: speaking => host.setMouth(item.requestId, speaking) }; };
   function paintStage() {
@@ -325,7 +326,12 @@ export async function startVoice(host) {
       return current?.key === item?.key ? current?.track : null;
     },
     /** The sound switch on the stage: her voice on or off from now on. */
-    toggleStage() { if (!automatic()) window.projectSnowVoice.prime(); window.projectSnowVoice.setAutomatic(!automatic()); },
+    async toggleStage() {
+      const next = !automatic();
+      if (next) window.projectSnowVoice.prime();
+      if (voices && !await voices.permitAutomatic(host, next)) return;
+      window.projectSnowVoice.setAutomatic(next);
+    },
     finished: () => current?.finished || Promise.resolve(),
     leave: () => { stageLine = null; hush(); },
     async forget() { hush(); lengths.clear(); fresh.clear(); prepareFailures.clear(); transcripts.clear(); storage.removeItem(INDEX); if ("caches" in window) await caches.delete(FILES); } };
@@ -333,8 +339,9 @@ export async function startVoice(host) {
   document.addEventListener("visibilitychange", () => { if (document.hidden) hush(); });
   host.on("history-cleared", ({ all }) => { if (all) void window.projectSnowVoice.forget(); });
   host.on("voices-changed", () => changed());
+  if (host.state.account?.private_voice) host.emit("voices-changed", {});
   host.renderTimeline({ preserveScroll: true });
   paintStage();
-  host.on("account-changed", () => { transcripts.clear(); hush(); });
+  host.on("account-changed", () => { transcripts.clear(); fresh.clear(); hush(); paintStage(); });
   host.emit("voice-changed", {});
 }

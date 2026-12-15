@@ -8,6 +8,7 @@ export async function openCodex(host) {
   const { state, subscription } = host, labels = host.constants.SUBSCRIPTION_EFFORT_LABELS, controller = new AbortController(), { signal } = controller;
   let timer = 0, busy = false;
   const status = h("p.note", { role: "status" }), error = h("p.error", { role: "alert" }), code = h("div.codes.one", { hidden: true }), models = h("select", { "aria-label": "型号" }), efforts = h("select", { "aria-label": "推理强度" });
+  const persistent = h("p.note", { hidden: true }, "持续推理可能需要更长时间，会占用订阅额度。超时后请核对结果，避免重复发送。");
   const choices = h("div.stack", { hidden: true }, h("label.named", {}, "型号", h("span.field", {}, models)), h("label.named", {}, "推理强度", h("span.field", {}, efforts)));
   const tutorial = h("details.tutorial", {}, h("summary", {}, "第一次用：怎么连接我的 Codex 订阅"), h("pre", { hidden: true }, h("code", { id: "subscription-connect-command" })));
   const pair = h("button.btn", { onclick: () => void attempt(async () => {
@@ -41,6 +42,7 @@ export async function openCodex(host) {
     code.hidden = now.status !== "waiting" || !now.pairingCode;
     code.replaceChildren(h("span", {}, now.pairingCode));
     choices.hidden = !connected;
+    persistent.hidden = !connected || now.draftEffort !== "persistent";
     models.replaceChildren(option("", "选一个型号", !model), ...now.models.map(item => option(item.id, item.display_name, item.id === now.draftModel)));
     efforts.replaceChildren(...(model?.reasoning_efforts || []).map(id => option(id, labels[id] || id, id === now.draftEffort)));
     pair.hidden = connected;
@@ -70,7 +72,7 @@ export async function openCodex(host) {
       poll();
     }, state.subscription.error ? 6000 : 2500);
   }
-  const box = sheet({ title: "Codex 订阅", note: "用你自己的 ChatGPT 订阅额度，不需要 API Key。", className: "wide", onclose: () => { clearTimeout(timer); controller.abort(); }, body: [status, code, choices, error, tutorial], foot: [stop, pair, use] });
+  const box = sheet({ title: "Codex 订阅", note: "用你自己的 ChatGPT 订阅额度，不需要 API Key。", className: "wide", onclose: () => { clearTimeout(timer); controller.abort(); }, body: [status, code, choices, persistent, error, tutorial], foot: [stop, pair, use] });
   void import("/modules/model-guide.js").then(module => module.renderSubscriptionTutorial(tutorial, location.origin)).catch(() => {});
   tutorial.open = !state.subscription.credential;
   paint();

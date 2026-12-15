@@ -10,7 +10,8 @@ import { createInterface } from 'node:readline/promises';
 export const MODEL = 'gpt-5.6-luna';
 export const EFFORT = 'max';
 export const PROTOCOL_VERSION = 2;
-const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+export const VERSION = '1.2.0';
+const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const MAX_WIRE_BYTES = 1024 * 1024;
 const MAX_RESULT_BYTES = 48 * 1024;
@@ -96,7 +97,11 @@ export class CodexRpc {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => this.receive(chunk));
     // Codex stderr can contain account/environment diagnostics. Keep it out of the site and terminal.
-    child.stderr.resume();
+    // Keep one narrow compatibility flag only. Never include startup diagnostics in an error.
+    this.legacyWindowsConfig = false;
+    child.stderr.on('data', (chunk) => {
+      if (!this.ready && isLegacyConfigError(chunk)) this.legacyWindowsConfig = true;
+    });
     child.on('error', () => this.fail('codex_unavailable'));
     child.on('exit', () => this.fail('subscription_result_unknown'));
     child.stdin.on('error', () => this.fail('subscription_result_unknown'));
@@ -247,6 +252,7 @@ export async function postSite(site, route, body, timeout = 30000, fetcher = fet
     const known = new Set(['credential_invalid', 'subscription_disabled', 'subscription_pairing_expired',
       'subscription_not_connected', 'subscription_result_unknown', 'subscription_model_unavailable',
       'rate_limit_exceeded', 'subscription_busy', 'subscription_pairing_invalid']);
+    if (payload?.code === 'site_waiting') throw new ConnectorError('site_waiting');
     const code = payload?.detail?.code;
     throw new ConnectorError(known.has(code) ? code : 'subscription_protocol_error');
   }
@@ -314,8 +320,25 @@ export function configArguments(config) {
   return Object.entries(config).flatMap(([key, value]) => ['-c', key + '=' + JSON.stringify(value)]);
 }
 
-function startRpc(command, cwd, config) {
-  const child = spawn(command.command, [...command.args, 'app-server', '--stdio', '--strict-config', ...configArguments(config)], {
+export function isLegacyConfigError(chunk) {
+  return /config\.toml:\d+:\d+: unknown configuration field `computer_use\.windows\.always_allowed_app_ids`\s*$/.test(String(chunk));
+}
+
+export function verifyIsolation(config) {
+  const deny = () => { throw new ConnectorError('subscription_isolation_unavailable'); };
+  if (!config || typeof config !== 'object' || config.model_providers?.openai) deny();
+  for (const [key, expected] of Object.entries(ISOLATED_CONFIG)) {
+    const value = key.split('.').reduce((parent, field) => parent?.[field], config);
+    // Some CLI releases omit optional user-input/plan tool settings from config/read.
+    // Their flags are still set, and all tool requests are rejected by the RPC layer.
+    if (value === undefined && key.startsWith('tools.') && expected === false) continue;
+    if (JSON.stringify(value) !== JSON.stringify(expected)) deny();
+  }
+}
+
+function startRpc(command, cwd, config, strict = true) {
+  const flags = strict ? ['--strict-config'] : [];
+  const child = spawn(command.command, [...command.args, 'app-server', '--stdio', ...flags, ...configArguments(config)], {
     cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false,
   });
   return new CodexRpc(child);
@@ -323,7 +346,7 @@ function startRpc(command, cwd, config) {
 
 async function initialize(rpc) {
   await rpc.request('initialize', {
-    clientInfo: { name: 'snow_personal_connector', title: '小吉终端个人订阅连接器', version: '1.1.0' },
+    clientInfo: { name: 'snow_personal_connector', title: '小吉终端个人订阅连接器', version: VERSION },
     capabilities: { experimentalApi: true },
   });
   rpc.write({ method: 'initialized', params: {} });
@@ -336,10 +359,20 @@ export async function openIsolatedCodex(command, cwd) {
     throw new ConnectorError('codex_update_required');
   }
   // Reading config metadata creates no thread and starts no model call. Never print its contents.
-  const rpc = startRpc(command, cwd, ISOLATED_CONFIG);
+  let rpc = startRpc(command, cwd, ISOLATED_CONFIG);
   try {
-    await initialize(rpc);
+    try {
+      await initialize(rpc);
+    } catch (error) {
+      // Only at startup, for a known, obsolete Windows preference. Never retry a thread or a turn.
+      if (!rpc.legacyWindowsConfig) throw error;
+      await rpc.shutdown();
+      rpc = startRpc(command, cwd, ISOLATED_CONFIG, false);
+      await initialize(rpc);
+    }
+    rpc.ready = true;
     const effective = await rpc.request('config/read', { includeLayers: false, cwd });
+    verifyIsolation(effective?.config);
     const servers = effective?.config?.mcp_servers || {};
     if (typeof servers !== 'object' || Array.isArray(servers)) {
       throw new ConnectorError('subscription_isolation_unavailable');
@@ -351,7 +384,11 @@ export async function openIsolatedCodex(command, cwd) {
     rpc.threadConfig = { mcp_servers: Object.fromEntries(names.map((name) => [name, { enabled: false }])) };
     await verifyAccountAndModel(rpc);
     return rpc;
-  } catch (error) { rpc.close(); throw error; }
+  } catch (error) {
+    rpc.close();
+    if (error.code === 'subscription_result_unknown') throw new ConnectorError('codex_start_failed');
+    throw error;
+  }
 }
 
 export function threadParameters(job, cwd, isolationConfig = {}) {
@@ -454,7 +491,9 @@ export async function generate(rpc, cwd, job) {
   }
 }
 
-const FRIENDLY = {
+export const FRIENDLY = {
+  codex_start_failed: 'Codex 启动或读取配置失败。没有发送对话，请检查官方客户端和配置后重试。',
+  site_waiting: '本站暂未开放。站主请使用本机专属订阅入口。',
   invalid_site: '请填写完整 HTTPS 网站地址；本地测试需要 --allow-local。',
   codex_unavailable: '找不到可运行的 Codex。请安装或更新官方 Codex CLI，或用 --codex 指定官方 codex.exe 路径。',
   codex_update_required: '请更新官方 Codex 至 0.153.4 或更新版本，再启动连接器。',
@@ -471,7 +510,7 @@ const FRIENDLY = {
   subscription_session_limit: '本次连接已达到请求数量上限，请重新配对。',
 };
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { fetcher = fetch, askPairing } = {}) {
   const args = {};
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
@@ -495,14 +534,21 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     rpc = await openIsolatedCodex(command, cwd);
     console.log('已确认：ChatGPT 订阅登录 · ' + rpc.models.length + ' 个可用模型。登录凭据留在本机。');
-    if (args['--check']) return;
+    if (args['--check']) {
+      console.log('连接器 ' + VERSION + ' · ' + command.version + ' · 只读检查，未发送聊天');
+      for (const m of rpc.models) console.log('  ' + m.id + ' · ' + m.reasoning_efforts.join(', ') + '（默认 ' + m.default_reasoning_effort + '）');
+      return;
+    }
     console.log('即将连接：' + site + '\n仅输入你自己在该网站生成的配对码。连接期间保持本程序运行；Ctrl+C 停止。');
-    const prompt = createInterface({ input: process.stdin, output: process.stdout });
     let pairingCode;
-    try { pairingCode = (await prompt.question('配对码：')).trim(); } finally { prompt.close(); }
+    if (askPairing) pairingCode = await askPairing();
+    else {
+      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+      try { pairingCode = (await prompt.question('配对码：')).trim(); } finally { prompt.close(); }
+    }
     if (!/^[A-Za-z0-9_-]{32,64}$/.test(pairingCode)) throw new ConnectorError('subscription_pairing_invalid');
     const connection = await postSite(site, 'connector/connect', { pairing_code: pairingCode,
-      protocol_version: PROTOCOL_VERSION, models: rpc.models });
+      protocol_version: PROTOCOL_VERSION, models: rpc.models }, 30000, fetcher);
     pairingCode = '';
     if (typeof connection.connector_token !== 'string' || connection.connector_token.length < 32) {
       throw new ConnectorError('subscription_protocol_error');
@@ -514,7 +560,7 @@ export async function main(argv = process.argv.slice(2)) {
     while (!interrupted) {
       let polled;
       try {
-        polled = await postSite(site, 'connector/poll', { connector_token: token }, 30000);
+        polled = await postSite(site, 'connector/poll', { connector_token: token }, 30000, fetcher);
         failures = 0;
       } catch (error) {
         if (error.code !== 'subscription_network_error' || ++failures > 3) throw error;
@@ -527,7 +573,7 @@ export async function main(argv = process.argv.slice(2)) {
       // Retry only delivery of the same saved result, never model generation.
       for (let attempt = 0; ; attempt++) {
         try {
-          await postSite(site, 'connector/result', { connector_token: token, ...result });
+          await postSite(site, 'connector/result', { connector_token: token, ...result }, 30000, fetcher);
           break;
         } catch (error) {
           if (error.code !== 'subscription_network_error' || attempt >= 2) throw error;

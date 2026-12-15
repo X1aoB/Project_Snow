@@ -31,6 +31,16 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/character-stage/costume-poses.mjs",
+      "public_url": "/modules/character-stage/costume-poses.mjs",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/framing.mjs",
+      "public_url": "/modules/character-stage/framing.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/character-stage/model.mjs",
       "public_url": "/modules/character-stage/model.mjs",
       "required_html": false
@@ -241,6 +251,11 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/voice-access.js",
+      "public_url": "/ui/voice-access.js",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/wardrobe.css",
       "public_url": "/ui/wardrobe.css",
       "required_html": false
@@ -391,13 +406,6 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/ui/home.js",
-      "public_url": "/ui/home.js",
-      "dependencies": [
-        "/ui/dom.js"
-      ]
-    },
-    {
       "source": "public_frontend/ui/legal.js",
       "public_url": "/ui/legal.js",
       "dependencies": [
@@ -475,6 +483,7 @@
       "source": "public_frontend/modules/character-stage/wardrobe-source.mjs",
       "public_url": "/modules/character-stage/wardrobe-source.mjs",
       "dependencies": [
+        "/modules/character-stage/costume-poses.mjs",
         "/modules/character-stage/resources.mjs"
       ],
       "required_html": false
@@ -701,7 +710,8 @@
         "/ui/line.js",
         "/ui/panels.css",
         "/ui/parts.js",
-        "/ui/turnstile.js"
+        "/ui/turnstile.js",
+        "/ui/voice-access.js"
       ],
       "required_html": false
     },
@@ -722,6 +732,7 @@
       "dependencies": [
         "/modules/character-stage/animation.mjs",
         "/modules/character-stage/approved-actor.mjs",
+        "/modules/character-stage/framing.mjs",
         "/modules/character-stage/geometry.mjs",
         "/modules/character-stage/memory.mjs",
         "/modules/character-stage/playback.mjs",
@@ -779,6 +790,7 @@
         "/ui/feed.js",
         "/ui/panels.css",
         "/ui/parts.js",
+        "/ui/voice-access.js",
         "/ui/voices.js"
       ],
       "required_html": false
@@ -790,6 +802,7 @@
         "/modules/speech-timeline.js",
         "/ui/dom.js",
         "/ui/login.js",
+        "/ui/voice-access.js",
         "/ui/voices.js"
       ],
       "required_html": false
@@ -814,6 +827,7 @@
         "/ui/dom.js",
         "/ui/feed.js",
         "/ui/panels.css",
+        "/ui/voice-access.js",
         "/ui/voice.js"
       ],
       "required_html": false
@@ -822,6 +836,7 @@
       "source": "public_frontend/modules/group-stage.mjs",
       "public_url": "/modules/group-stage.mjs",
       "dependencies": [
+        "/modules/character-stage/framing.mjs",
         "/modules/character-stage/product.mjs"
       ],
       "required_html": false
@@ -844,6 +859,7 @@
         "/ui/panels.css",
         "/ui/parts.js",
         "/ui/usage.js",
+        "/ui/voice-access.js",
         "/ui/voices.js",
         "/ui/wallet.js"
       ],
@@ -853,6 +869,7 @@
       "source": "public_frontend/ui/wardrobe.js",
       "public_url": "/ui/wardrobe.js",
       "dependencies": [
+        "/modules/character-stage/framing.mjs",
         "/modules/character-stage/product.mjs",
         "/ui/dom.js",
         "/ui/wardrobe.css"
@@ -869,6 +886,27 @@
         "/ui/parts.js"
       ],
       "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/home.js",
+      "public_url": "/ui/home.js",
+      "dependencies": [
+        "/modules/character-stage/framing.mjs",
+        "/ui/account.js",
+        "/ui/activities.css",
+        "/ui/activities.js",
+        "/ui/dom.js",
+        "/ui/feedback.js",
+        "/ui/floor-plan.css",
+        "/ui/floor-plan.js",
+        "/ui/forms.css",
+        "/ui/map.js",
+        "/ui/pages.js",
+        "/ui/panels.css",
+        "/ui/profile.js",
+        "/ui/wardrobe.css",
+        "/ui/wardrobe.js"
+      ]
     },
     {
       "source": "public_frontend/ui/groups.js",
@@ -895,6 +933,7 @@
         "/assets/avatars/longyan-neutral-96.webp",
         "/dialogue-context.js",
         "/modules/activity-journal.js",
+        "/modules/character-stage/framing.mjs",
         "/modules/character-stage/product.mjs",
         "/modules/character-stage/solo.css",
         "/modules/character-stage/wardrobe-source.mjs",
@@ -919,6 +958,7 @@
         "/ui/search.js",
         "/ui/stickers.js",
         "/ui/together.js",
+        "/ui/voice-access.js",
         "/ui/wardrobe.js"
       ]
     }

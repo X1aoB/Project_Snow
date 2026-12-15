@@ -27,13 +27,14 @@ from pydantic import ValidationError
 from .async_store import AsyncPublicStore
 from .arrival_ticket import ArrivalTicketExpired, verify_arrival_ticket
 from .config import PublicSettings, Settings
-from .voice_marks import speaking
+from .voice_marks import owner_lines, speaking
 from .frontend_identity import read_frontend_identity
 from .generation_stream import GenerationObserver, observe_generation
 from .openai_completion import NON_RETRYABLE
 from .model_capabilities import immersive_model_policy, public_model_profiles
 from .model_catalogue import ModelCatalogueCache
 from .manual_memory import install_manual_memory
+from .owner_entry import ENTER, PREPARE, OwnerEntry
 from .public_usage import response_usage
 from .public_logging import configure_public_logger
 from .public_statistics import install_statistics_config
@@ -964,6 +965,8 @@ def create_app(
         allow_headers=["Content-Type", "Accept", "X-Snow-Stream-Version", "X-Snow-Recovery-Only"],
     )
 
+    owner_entry = OwnerEntry()
+
     @app.middleware("http")
     async def public_boundary(request: Request, call_next):
         path = request.url.path
@@ -972,6 +975,8 @@ def create_app(
         request_host = str(request.url.hostname or "").casefold().rstrip(".")
         if request_host not in _allowed_hosts(public_settings):
             return _error_response(request, "host_rejected", 400)
+        if path in (PREPARE, ENTER):
+            return await owner_entry.handle(request)
         cookie_name = _anonymous_cookie_name(public_settings)
         anonymous_id = str(request.cookies.get(cookie_name) or "").strip()
         new_cookie = not is_valid_anonymous_id(anonymous_id)
@@ -1072,7 +1077,11 @@ def create_app(
                 )
             except RateLimitExceeded as exc:
                 return _rate_limit_response(request, exc)
-        response = await call_next(request)
+        scope = owner_lines.set(bool(account_session and account_session.admin and not account_session.closing))
+        try:
+            response = await call_next(request)
+        finally:
+            owner_lines.reset(scope)
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"
         if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
@@ -1684,6 +1693,9 @@ def create_app(
     if account_gate is not None:
         install_account_routes(app, public_settings, account_gate, async_store, client_ip=_client_ip,
                                verify_human=verify_turnstile, anonymous_cookie=_anonymous_cookie_name(public_settings))
+        from .voice_draw.private import install_private_voices
+
+        install_private_voices(app, public_settings, account_gate, async_store, provider_http)
         upkeep = [account_gate.accounts.cleanup]
         # Each clears what it keeps for an account before the account row itself goes.
         app.state.before_account_purge = []

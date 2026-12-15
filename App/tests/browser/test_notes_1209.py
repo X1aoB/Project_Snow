@@ -101,7 +101,7 @@ def test_meeting_her_lifts_a_curtain_and_the_communicator_can_be_put_away(visito
     me.page.locator("#communicator-scrim").click(position={"x": 1200, "y": 400})
     assert not me.run("return document.querySelector('#chat-app').classList.contains('communicator-open')")
     mask = me.run("const art = document.querySelector('#stage-character-art'); const style = getComputedStyle(art); return style.maskImage || style.webkitMaskImage;")
-    assert "linear-gradient" in mask  # her figure fades out instead of ending in a hard line
+    assert mask == "none"  # The body now extends below the viewport, even with the dialogue hidden.
 
 
 def test_the_terms_describe_the_voice_that_was_decided(visitor, site):

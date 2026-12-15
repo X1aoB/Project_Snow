@@ -297,6 +297,18 @@ def test_slow_preview_cannot_interrupt_a_new_choice_or_start_after_cancellation(
     play.nth(0).click()
     me.until("return starts.length===2")
     assert me.run("return requests") == ["one", "two", "three"]
+    # A confirmed, cancelled result can be reused on the same line. The same
+    # public voice alias on another line must not play the cached waveform.
+    play.nth(2).click()
+    me.until("return starts.length===3")
+    assert me.run("return requests") == ["one", "two", "three"]
+    me.run("""host.tabPreferences.setItem('project-snow-public:voice-line',
+        JSON.stringify({credential:'another-test',expiresAt:Date.now()+60000}))""")
+    play.nth(0).click()
+    me.until("return requests.length===4")
+    assert me.run("return starts.length") == 3
+    me.run("waiting.one()")
+    me.until("return starts.length===4")
     stopped = me.run("return window.stops")
     me.page.get_by_role("button", name="关闭", exact=True).last.click()
     me.until("return window.stops===value+1", stopped)

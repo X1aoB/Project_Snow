@@ -30,7 +30,24 @@ export function writeBook(host, book, operation) {
     operation(next);
     next.entries = next.entries.slice(0, 150);
     next.seen = next.seen.slice(0, 90);
-    await host.saveFeatureState(book.key, next);
+    if (host.canRecordNotebook()) {
+      await host.saveFeatureState(book.key, next);
+      book.saved = next;
+    } else {
+      // A guest can finish a game in memory and delete existing notes. Never persist a
+      // new draft, card or seen marker through an unrelated edit after losing the line.
+      const saved = book.saved;
+      if (next.entries.some(item => !saved.entries.some(old => old.id === item.id))) throw Error("notebook_locked");
+      const remaining = {
+        entries: saved.entries.filter(old => next.entries.some(entry => entry.id === old.id)),
+        rounds: saved.rounds.filter(old => next.rounds.some(round => round.id === old.id)),
+        seen: saved.seen.filter(old => next.seen.some(item => item.slot === old.slot && item.card === old.card)),
+      };
+      if (Object.keys(remaining).some(name => remaining[name].length !== saved[name].length)) {
+        await host.saveFeatureState(book.key, remaining);
+        book.saved = remaining;
+      }
+    }
     if (!active(host, book)) throw Error("history_busy");
     book.value = next;
     host.emit("activities-changed");
@@ -49,6 +66,7 @@ export function ensureBook(host, reset = false) {
       if (!["entries","rounds","seen"].every(k => Array.isArray(record[k]))) throw Error("activity_book_invalid");
       next.value = record;
     }
+    next.saved = next.value;
     host.emit("activities-changed");
   }).catch(error => {
     // Allow the next read to retry. Never overwrite an unreadable notebook with an empty one.
@@ -66,6 +84,7 @@ export function saveRound(host, book, round, { remove = false, entry = null } = 
     value.rounds = value.rounds.filter(item => item.scope !== data.scope);
     if (!remove) value.rounds.unshift({ ...data, version: (data.version || 0) + 1 });
     if (entry) {
+      if (!host.canRecordNotebook()) throw Error("notebook_locked");
       value.entries.unshift(entry);
       if (entry.slot) value.seen.unshift({ slot: entry.slot, card: entry.card, people: entry.people });
     }

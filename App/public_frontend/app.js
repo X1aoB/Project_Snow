@@ -3,6 +3,8 @@ import { DIALOGUE_PROTOCOL, SCENE_PROTOCOL, dialogueRecordKey, decodeSidecar, me
 import { h, icon, iconMarkup, toast, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
 import { installDock, installPressLight } from "/ui/interaction.js";
 import { renderHome } from "/ui/home.js";
+import { privateVoice } from "/ui/voice-access.js";
+import { placePortrait } from "/modules/character-stage/framing.mjs";
 
 const localPreferences = createSafeStorage(() => window.localStorage);
 const tabPreferences = createSafeStorage(() => window.sessionStorage);
@@ -18,7 +20,7 @@ const RELAY_PROVIDER = "relay";
 const providerMode = (id) => id === SUBSCRIPTION_PROVIDER ? "subscription" : id === RELAY_PROVIDER ? "relay" : "api";
 const SUBSCRIPTION_MODEL = "gpt-5.6-luna";
 const SUBSCRIPTION_EFFORT = "max";
-const SUBSCRIPTION_EFFORT_LABELS = Object.freeze({ none: "无推理", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "更高", max: "极高", ultra: "最高" });
+const SUBSCRIPTION_EFFORT_LABELS = Object.freeze({ none: "无推理", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "更高", max: "极高", ultra: "最高", persistent: "持续推理 · Persistent" });
 const SUBSCRIPTION_SESSION_KEY = "project-snow-public:subscription-pair";
 // Reuse the approved neutral face crop without changing the original media…
 const CHARACTER_AVATAR_OVERRIDES = Object.freeze({
@@ -943,16 +945,16 @@ function homeView() {
   return { period: currentPeriod(), now: Date.now(), letters, ready: configured(), writing: proactiveWriting, loaded: Boolean(state.characters.length), offline: state.config?.offline_preview,
     username: state.account?.signed_in ? state.account.account?.username : "",
     connected: state.config?.local_connected, demo: state.credential === LOCAL_DEMO_SESSION,
-    voices: Boolean(state.config?.voice_draw?.characters?.length),
+    voices: Boolean(state.config?.voice_draw?.characters?.length), privateVoices: Boolean(privateVoice(host)),
     accounts: Boolean(state.config?.accounts?.enabled), activitiesEnabled: hasActivities(),
     calendar: state.birthdayCalendar || [], outfit: wardrobe && (id => wardrobe.current(id)?.title || "病号服"),
     places: [...people].sort((a, b) => b[1].length - a[1].length), birthdays: state.birthdaysToday || [], update: state.update || null, people: state.characters,
     recent: recent && { character: characterById(recent.thread.characterId), at: recent.last.createdAt,
       line: recent.last.replyAs === "voice" ? "〔语音消息〕" : presentationBlocks(recent.last).filter(item => item.type !== "sticker" && item.type !== "action").map(item => item.text).join(" ") },
-    presence: presenceOf, portrait: homePortrait, outfitRevision: wardrobe?.revision, art: state.config?.scene_art, sceneVisualKey,
+    presence: presenceOf, portrait: homePortrait, outfitRevision: wardrobe?.revision, lookId: id => wardrobe?.current(id)?.id, art: state.config?.scene_art, sceneVisualKey,
     canGather: Boolean(groupsRuntime?.canGather?.()), canGroup: Boolean(groupsRuntime?.canCreate?.()),
     avatar: (character, options) => avatarMarkup(character, options), bindImages: bindAvatarImages,
-    actions: { activities: openActivities, reply: openCharacter, visit: visitCharacter, connect: () => openConnect(), map: () => openMap(), locate: place => openMap("", place), scenery: key => openMap(key),
+    actions: { activities: openActivities, reply: openCharacter, visit: visitCharacter, connect: () => openConnect(), map: () => openMap(), scenery: key => openMap(key),
       settings: name => go("page", name), feedback: () => void openFeedback(),
       dress: character => state.writerOwned ? void openWardrobe(character, null, { fromGuide: true }) : toast("请先在此标签页继续使用，再切换皮肤。"),
       wish: item => void openCharacter(item.character_id, { input: `生日快乐，${item.display_name}！` }),
@@ -962,10 +964,10 @@ function homeView() {
       list: () => go("list"), update: () => go("page", "about") } };
 }
 /** Her standing picture for the home: the calm one from her stage set, when there is one. */
-async function homePortrait(character, { original = false } = {}) {
+async function homePortrait(character, { original = false, thumbnail = false } = {}) {
   try {
     const look = !original && wardrobe?.current(character.character_id);
-    if (look) return wardrobe.image(look);
+    if (look) return wardrobe.image(look, thumbnail);
     const manifest = await loadExpressionManifest(character);
     const presentation = manifest.expressions?.neutral?.presentation || Object.values(manifest.expressions || {})[0]?.presentation;
     return plain(presentation?.stageAssetPath) || "";
@@ -980,6 +982,7 @@ function applyStageActorAnchor(node) {
   const src = node.getAttribute("src") || "";
   if (!characterId || !src || node.hidden) return;
   const key = node.dataset.presentationId?.startsWith("look-") ? node.dataset.presentationId : characterId;
+  if (placePortrait(node, characterId, key === characterId ? "" : key, "solo")) return;
   const cached = stageActorAnchorCache.get(key);
   if (cached !== undefined) {
     node.style.setProperty("--actor-anchor-x", cached.toFixed(3));
@@ -1927,7 +1930,9 @@ async function commitDialogueResult(thread, result, owns = () => true, requestId
   const accepted = world ? await saveWorldPackage(world, { persist: false }) : true;
   if (!accepted || !owns() || thread.historyEpoch !== state.historyEpoch || !state.writerOwned) return false;
   const record = { ...previous, key: dialogueRecordKey(thread.characterId), characterId: thread.characterId,
-    sessionContextPackage: token, memories: featureMemories(mergeDialogueReceipts(previous.memories, result.sessionMemories || result.session_memories || [])) };
+    sessionContextPackage: token, memories: canRecordNotebook()
+      ? featureMemories(mergeDialogueReceipts(previous.memories, result.sessionMemories || result.session_memories || []))
+      : previous.memories || [] };
   const appState = [record];
   if (world) { const order = statePackageOrder(world); appState.push({ key: "world", statePackage: world, revision: order.revision, scheduleDate: order.scheduleDate }); }
   await dbPutThread(thread, { appState });
@@ -2261,6 +2266,11 @@ function isPreview(config) {
 function missingLine() {
   return state.config?.accounts?.enabled && !state.account?.signed_in ? "请配置 API 或登录恢复已托管的线路。" : "请先配置 API。";
 }
+// A demo credential lets the local preview render. It is never consent to create a notebook.
+function canRecordNotebook() {
+  return !state.changingAccount && (state.account?.signed_in === true ||
+    (state.credential !== LOCAL_DEMO_SESSION && state.model !== "snow-local-demo" && configured()));
+}
 function configured() {
   if (!isPreview(state.config) && (state.credential === LOCAL_DEMO_SESSION || state.model === "snow-local-demo")) return false;
   if (state.credentialExpiresAt && state.credentialExpiresAt <= Date.now()) clearCredential();
@@ -2311,11 +2321,13 @@ function updateSubscriptionSelection(payload) {
       subscription.draftModel = state.model;
       subscription.draftEffort = state.reasoningEffort;
     } else {
+      const astra = subscription.models.find((item) => item.id === "gpt-6.3-astra");
       const luna = subscription.models.find((item) => item.id === SUBSCRIPTION_MODEL);
-      subscription.draftModel = luna?.id || "";
-      subscription.draftEffort = luna?.reasoning_efforts.includes(SUBSCRIPTION_EFFORT) ? SUBSCRIPTION_EFFORT : luna?.default_reasoning_effort || "";
-      subscription.selectionNotice = !luna ? "你的订阅没有默认的 Luna Max，请自己选一个型号。"
-        : subscription.draftEffort !== SUBSCRIPTION_EFFORT ? `你的订阅里 Luna 用不了 max，看看默认强度行不行：${subscription.draftEffort || "（请选择）"}。` : "";
+      const suggested = astra || luna;
+      subscription.draftModel = suggested?.id || "";
+      subscription.draftEffort = !astra && luna?.reasoning_efforts.includes(SUBSCRIPTION_EFFORT)
+        ? SUBSCRIPTION_EFFORT : suggested?.default_reasoning_effort || "";
+      subscription.selectionNotice = suggested ? "" : "请从当前账号的可用型号中选择。";
     }
   }
   if (subscription.draftModel && !subscriptionCombinationSupported(subscription.draftModel, subscription.draftEffort)) {
@@ -2822,11 +2834,12 @@ async function installGroupSupport(config, requirePersistent = false) {
       return result;
     },
     rememberRound: async (record,result) => {
-      if (!feature("shared_memory") || !state.writerOwned) return;
+      if (!feature("shared_memory") || !state.writerOwned || !canRecordNotebook()) return;
       const chat = record.snapshot.envelope.chat;
       for (const [owner,receipts] of Object.entries(result.member_memories || {})) {
         if (!(chat.participants || chat.members).includes(owner)) continue;
         const previous = await loadDialogueRecord(owner);
+        if (!canRecordNotebook()) return;
         const next = {...previous,memories:featureMemories(mergeDialogueReceipts(previous.memories, receipts))};
         await saveFeatureState(next.key,next); state.dialogueByCharacter.set(owner,next);
       }
@@ -2845,7 +2858,10 @@ async function installGroupSupport(config, requirePersistent = false) {
       const character = characterById(characterId);
       const look = wardrobe?.current(characterId);
       if (look) {
-        try { return await verifiedExpressionImage(wardrobe.image(look), look.still.sha256, signal); }
+        try {
+          const image = await verifiedExpressionImage(wardrobe.image(look), look.still.sha256, signal);
+          return { ...image, lookId: look.id };
+        }
         catch (error) { if (signal.aborted) throw error; }
       }
       try {
@@ -2854,7 +2870,7 @@ async function installGroupSupport(config, requirePersistent = false) {
         return prepared;
       } catch (error) {
         if (signal.aborted) throw error;
-        return { src: characterAvatar(character)?.src || "", dispose() {} };
+        return { src: characterAvatar(character)?.src || "", avatar: true, dispose() {} };
       }
     },
     clearSingle: assertGroupCurrent => clearSingleHistorySafely(assertGroupCurrent, { requirePersistent }),
@@ -7513,7 +7529,7 @@ const host = {
   clearActivities: streams => activityJournal?.clearActivities(host, streams),
   state, api, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
   on: featureOn, emit: featureEmit, go, missingLine, openCharacter, visitCharacter, openGroup, openDrawer, closeDrawers, openConnect, openFeedback, openTogether, showMessage,
-  configured, setLine, clearCredential, saveCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, errorMessages, safeExternalUrl,
+  configured, canRecordNotebook, setLine, clearCredential, saveCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, errorMessages, safeExternalUrl,
   characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, presenceText, worldPresence, sceneVisualKey,
   currentThread, currentCharacter, latestInPersonMessage, renderBlocksText, wireBlocks, normalizeBlocks, normalizeMessage, favoriteRef,
   busy: globalRequestBusy, editingComposer, banner: showBanner, newId: id, configuredProviders: () => (state.config?.providers || []).filter((provider) => providerMode(provider.provider_id) === "api"),

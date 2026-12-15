@@ -18,6 +18,10 @@ from typing import Any
 
 FEED_PATH = "App/public_frontend/announcements.json"
 MAX_FEED_BYTES = 1024 * 1024
+# The owner retired the 1.x archive at the 2.0.0 boundary. Git retains the complete
+# original feed at b179b6cc. Only this exact predecessor can use the transition.
+ARCHIVE_BASE = "7e8dd2a48fe8a2b21e18d66061a9b9e179215867c7235eb4310ec0115d828040"
+RETAINED_NOTICE = "2026-12-14-snow-2-0-0"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 NOTICE_ID = re.compile(r"[A-Za-z0-9._-]{1,96}")
 ERRORS = {
@@ -110,7 +114,8 @@ def parse_feed(payload: bytes) -> dict[str, dict[str, Any]]:
 def check_feeds(base: bytes, candidate: bytes, *, now: datetime) -> dict[str, list[str]]:
     require(now.tzinfo is not None and now.utcoffset() is not None, "clock_invalid")
     previous, current = parse_feed(base), parse_feed(candidate)
-    require(set(previous) <= set(current), "history_deleted")
+    retiring_archive = digest(base) == ARCHIVE_BASE and set(current) == {RETAINED_NOTICE}
+    require(retiring_archive or set(previous) <= set(current), "history_deleted")
     new_ids, revised_ids = [], []
     for identifier, item in current.items():
         old = previous.get(identifier)

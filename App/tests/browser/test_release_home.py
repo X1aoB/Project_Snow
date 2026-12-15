@@ -49,6 +49,32 @@ def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
     assert not sent and not site.spent
 
 
+@pytest.mark.parametrize("save_data", [False, True])
+def test_home_warms_only_code_and_respects_data_saver(visitor, site, save_data):
+    me = visitor()
+    page = me.page
+    requests = []
+    me.scene_settled()
+    page.add_init_script("Object.defineProperty(navigator,'connection',{value:{effectiveType:'4g',saveData:" +
+                         ("true" if save_data else "false") + "}})")
+    page.on("request", lambda request: requests.append(request.url) if request.url.endswith("/ui/feedback.js") else None)
+    page.reload()
+    feedback = page.locator(".terminal-links").get_by_text("写反馈", exact=True)
+    feedback.wait_for()
+    if save_data:
+        feedback.hover()
+        page.locator(".map-key").focus()
+        assert not requests
+    else:
+        me.until("return performance.getEntriesByType('resource').some(r=>r.name.endsWith('/ui/feedback.js'))")
+        assert len(requests) == 1
+    assert not page.locator("dialog[open]").count() and not site.spent
+    feedback.click()
+    page.locator("#feedback-form").wait_for()
+    assert len(requests) == 1
+    assert not site.spent
+
+
 @pytest.mark.parametrize("width", [1280, 390, 320])
 def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width):
     me = visitor(phone=width < 800)
@@ -62,6 +88,9 @@ def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width)
         return [daysUntil(next,Date.parse('2026-12-31T15:59:59Z')),daysUntil(next,Date.parse('2026-12-31T16:00:00Z')),
            daysUntil(leap,Date.parse('2028-02-28T15:00:00Z'))]""") == [1, 0, 1]
     assert p.locator(".home-tiles .map-key").evaluate("node=>getComputedStyle(node).backgroundImage!=='none'")
+    assert p.locator("#home-surface").get_by_role("button", name="基地地图").count() == 1
+    assert p.locator("#home-surface .hello").bounding_box()["height"] < 130
+    assert not p.locator("#home-surface .where-all").count()
     assert me.run("""return [...document.querySelectorAll('.home-tiles small')].every(
         e=>!e.clientWidth||e.scrollWidth<=e.clientWidth+1)""")
     for i in range(2):

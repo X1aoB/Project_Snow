@@ -31,6 +31,8 @@ def test_four_local_games_reveal_pause_and_save_separately(visitor, site, kind):
     user = visitor(phone=True)
     user.page.route("**/public/v2/activities/note", lambda route: route.fulfill(json={"memories": {}}))
     sheet = setup(user, kind)
+    # Keep the synthetic game offline. This visitor has now configured a synthetic line.
+    user.run("Object.assign(host.state,{credential:'fixture-local-line',model:'fixture-model'})")
     click(sheet, "开始游戏")
     if kind in {"match", "poll"}:
         sheet.locator(".play-options button").first.click()
@@ -137,6 +139,30 @@ def test_local_book_follows_ownership_not_login_session_and_rejects_stale_writes
         const ok=!journal.readBook(host).entries.length;
         host.state.account=name;
         return ok;""", str(uuid4()))
+
+
+def test_guest_book_keeps_prior_entries_but_cannot_commit_a_late_result(visitor):
+    me = visitor()
+    me.scene_settled()
+    me.connect()
+    assert me.run("""const j=await import('/modules/activity-journal.js');
+        await j.ensureBook(host, true);
+        const book=j.session(host), key=book.key;
+        if (!host.canRecordNotebook() || !key.endsWith(':guest')) return false;
+        const card=id=>({id,kind:'date',people:[value],scope:'date:'+value});
+        await j.writeBook(host, book, data=>data.entries.push(card('a'), card('b')));
+        const writing=j.writeBook(host,book,data=>data.entries.unshift(card('late')));
+        host.clearCredential();
+        if (host.canRecordNotebook()) return false;
+        try { await writing; return false; } catch(e) { if(e.message!=='notebook_locked') throw e; }
+        await j.saveRound(host,book,card('transient'));
+        if (book.value.rounds.length!==1) return false;
+        await j.writeBook(host,book,data=>data.entries.splice(0,1));
+        const stored=await host.storeGet('app_state',key);
+        if (stored.entries.length!==1 || stored.entries[0].id!=='b' || stored.rounds.length) return false;
+        await j.ensureBook(host,true);
+        const current=j.readBook(host);
+        return current.entries.length===1 && current.entries[0].id==='b' && !current.rounds.length;""", LIFU)
 
 
 def test_short_map_keeps_encounters_and_people_inside_each_room(visitor):

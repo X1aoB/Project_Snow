@@ -46,5 +46,7 @@ export function unreadUpdate(feed, storage) {
 }
 export function markUpdateRead(feed, storage) {
   const latest = published(feed)[0];
-  if (latest) storage.setItem(READ_KEY, JSON.stringify([...new Set([...receipts(storage), keyOf(latest)])].slice(-200)));
+  if (!latest) return;
+  const visible = new Set(feed.updates.map(keyOf));
+  storage.setItem(READ_KEY, JSON.stringify([...new Set([...receipts(storage).filter(id => visible.has(id)), keyOf(latest)])].slice(-200)));
 }

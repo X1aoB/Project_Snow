@@ -13,9 +13,8 @@ dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-he
 .fitting-orbit { position: absolute; width: 91%; left: 4.5%; top: 47%; translate: 0 -50%; aspect-ratio: 1; border: 1px solid var(--sky-line); border-radius: 50%; pointer-events: none; }
 .fitting-orbit::before, .fitting-orbit::after { content: ""; position: absolute; inset: -6%; border: 1px dashed var(--sky-line); border-radius: inherit; }
 .fitting-orbit::after { inset: 50% -20%; border-bottom: 0; }
-.fitting-mirror { position: absolute; inset: 3% 0 -9%; mask-image: linear-gradient(#000 76%, transparent 94%); }
-.fitting-mirror > img, .fit-actor { position: absolute; inset: 0; width: 100%; height: 100%; }
-.fitting-mirror > img { object-fit: cover; object-position: center top; }
+.fitting-mirror { position: absolute; inset: 0; overflow: hidden; }
+.fit-actor { position: absolute; inset: 0; width: 100%; height: 100%; }
 .fit-actor { display: grid; place-items: center; }
 .fit-actor > .portrait { width: 42%; height: auto; aspect-ratio: 1; }
 .fitting-mirror[data-ready="true"] > img { opacity: 0; transition: opacity .2s ease-out; }
@@ -33,7 +32,6 @@ dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-he
 .outfit .i { width: 18px; height: 18px; margin-left: auto; }
 .outfit[aria-pressed=false] .i { visibility: hidden; }
 .outfit-tile { position: relative; width: 58px; height: 64px; border-radius: 12px; overflow: hidden; flex: none; background: linear-gradient(120deg, var(--surface), var(--sky-line)); }
-.outfit-tile img { width: 100%; height: 135%; object-fit: cover; object-position: center top; }
 .outfit-name { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
 .outfit-name b { font-size: 15px; text-wrap: balance; line-height: 1.32; }
 .outfit-name small { font-size: 12px; font-weight: 500; line-height: 1.35; }

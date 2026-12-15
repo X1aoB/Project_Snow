@@ -112,12 +112,17 @@ async function reminderCard(host, logic, { id, characterId, locationName, remind
   document.body.append(card);
 }
 
+import { hasVoices } from "/ui/voice-access.js";
 let started = false;
 export async function startNews(host) {
   if (started) return;
   started = true;
   const logic = await host.logic(), { proactive } = logic;
-  if (host.state.config?.voice || host.state.config?.voice_draw) void import("/ui/voice.js").then(module => module.startVoice(host));
+  const voice = () => {
+    if (host.state.config?.voice || hasVoices(host)) void import("/ui/voice.js").then(module => module.startVoice(host));
+  };
+  host.on("account-changed", voice);
+  voice();
 
   void loadFeed().then(feed => {
     const look = () => {

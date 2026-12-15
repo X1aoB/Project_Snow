@@ -1,5 +1,6 @@
 // 资料卡：照片、档案（全名、生日、身高、装甲，来自审过的角色事实卡）、她此刻在做什么、她的声音、约定、手账、共同的群。
 // 「一起去」不放在这里：它是聊天里的事，在聊天顶上。
+import { hasVoice } from "/ui/voice-access.js";
 import { h, icon, toast, sheet, loadStyles, loadHandwriting, clock, dayLabel } from "/ui/dom.js";
 import { box, face, photo } from "/ui/parts.js";
 import { loadFeed, daysUntil } from "/ui/feed.js";
@@ -113,7 +114,7 @@ export async function showProfile(host, panel, character) {
     host.on("voices-changed", redraw);
     host.on("wardrobe-changed", redraw);
   }
-  const voices = (host.state.config?.voice_draw?.characters || []).some(item => item.character_id === character.character_id) ? await import("/ui/voices.js") : null;
+  const voices = hasVoice(host, character.character_id) ? await import("/ui/voices.js") : null;
   const id = character.character_id, name = character.display_name, logic = await host.logic();
   const [notes, feed] = await Promise.all([logic.memories.list(id), loadFeed().catch(() => null)]);
   if (mine !== run || panel.hidden || host.currentCharacter()?.character_id !== id) return;

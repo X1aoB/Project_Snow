@@ -62,6 +62,7 @@ export async function invoke(ctx, phase, members, recovering = false) {
 export async function finish(ctx, entry, remember = true) {
   const { host, book, round } = ctx;
   if (!active(host, book)) throw Error("history_busy");
+  if (!host.canRecordNotebook()) throw Error("notebook_locked");
   const item = { id: round.id, scope: round.scope, people: round.people, kind: round.kind, at: Date.now(),
     simulated: !round.online, lines: [], ...entry };
   if (remember && item.people.length && item.kind !== "story") {

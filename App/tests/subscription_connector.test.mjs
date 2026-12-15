@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { CodexRpc, JobRunner, siteOrigin, validateJob, postSite,
+import { siteFetch } from '../scripts/owner_connector.mjs';
+import { CodexRpc, JobRunner, siteOrigin, validateJob, postSite, ISOLATED_CONFIG, isLegacyConfigError, verifyIsolation,
   verifyAccountAndModel, generate } from '../public_frontend/downloads/snow-codex-connector.mjs';
 
 const MODEL = 'gpt-5.6-luna';
@@ -127,7 +128,8 @@ function generationRpc(overrides = {}) {
     listeners: new Set(), calls: [], closed: false,
     models: [catalogModel(MODEL, ['low', 'medium', 'high', 'xhigh', 'max']),
       catalogModel(ALTERNATE_MODEL, ['low', 'medium', 'high', 'xhigh']),
-      catalogModel(ULTRA_MODEL, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])],
+      catalogModel(ULTRA_MODEL, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+      catalogModel('gpt-6.3-astra', ['medium', 'persistent'])],
     threadConfig: { mcp_servers: { 'local.server': { enabled: false } } },
     emit(method, params = {}) { for (const listener of [...this.listeners]) listener({ method, params }); },
     close() { this.closed = true; this.failed = new Error('closed'); this.emit('connector/closed'); },
@@ -383,7 +385,7 @@ test('malformed or endlessly paginated model catalogs fail instead of publishing
 });
 
 test('each selected model and effort is passed unchanged to both thread and turn', async () => {
-  for (const [model, effort] of [[ALTERNATE_MODEL, 'low'], [ALTERNATE_MODEL, 'xhigh'], [MODEL, 'medium'], [ULTRA_MODEL, 'ultra']]) {
+  for (const [model, effort] of [[ALTERNATE_MODEL, 'low'], [ALTERNATE_MODEL, 'xhigh'], [MODEL, 'medium'], [ULTRA_MODEL, 'ultra'], ['gpt-6.3-astra', 'persistent']]) {
     const rpc = generationRpc();
     const selected = { ...job(), model, effort };
     await generate(rpc, '/synthetic-empty-directory', selected);
@@ -432,8 +434,43 @@ test('redelivering a job with a changed model or effort never submits another ge
   assert.equal(calls, 1);
 });
 
-test('discovery retains every advertised legal effort including none, minimal, and ultra', async () => {
-  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+test('only the obsolete Windows preference can retry initialization, with isolation still enforced', () => {
+  assert.ok(isLegacyConfigError('Error: config.toml:2:3: unknown configuration field `computer_use.windows.always_allowed_app_ids`\n'));
+  assert.ok(!isLegacyConfigError('config.toml:1:8: unknown configuration field `features.shell_tool`'));
+  assert.ok(!isLegacyConfigError('connection closed'));
+  const effective = {};
+  for (const [path, value] of Object.entries(ISOLATED_CONFIG)) {
+    const keys = path.split('.');
+    const last = keys.pop();
+    const parent = keys.reduce((target, k) => target[k] ||= {}, effective);
+    parent[last] = value;
+  }
+  verifyIsolation(effective);
+  for (const patch of [{ openai_base_url: 'https://other.invalid/' }, { model_providers: { openai: {} } },
+      { features: { ...effective.features, computer_use: true } }, { notify: ['a'] },
+      { history: {} }, { tools: { update_plan: { enabled: true } } }]) {
+    assert.throws(() => verifyIsolation({ ...effective, ...patch }), /subscription_isolation_unavailable/);
+  }
+});
+
+test('a private Windows connection only sends the gate to the three exact site routes', async () => {
+  const requests = [], site = 'https://snow.xiaob.dev';
+  const send = siteFetch('a'.repeat(64), async (url, init) => {
+    requests.push([url, init]);
+    return new Response('{}', { status: 200 });
+  });
+  for (const route of ['connect', 'poll', 'result']) await postSite(site, 'connector/' + route, {}, 1000, send);
+  const request = requests[0][1];
+  assert.equal(request.headers.Cookie, '__Host-snow-owner=' + 'a'.repeat(64));
+  for (const link of [site, requests[0][0] + '?x=1', requests[0][0].replace('xiaob.dev','example.invalid')]) {
+    assert.throws(() => send(link, request), /invalid_site/);
+  }
+  assert.throws(() => send(requests[0][0], { ...request, redirect: 'follow' }), /invalid_site/);
+  assert.equal(requests.length, 3);
+});
+
+test('discovery retains every advertised legal effort including none, minimal, ultra, and persistent', async () => {
+  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
   const rpc = { request: async (method) => method === 'account/read'
     ? { account: { type: 'chatgpt' } } : { data: [rawModel('fixture-all-efforts', efforts)], nextCursor: null } };
   const models = await verifyAccountAndModel(rpc);

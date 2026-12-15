@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 CharacterId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
 Identifier = Annotated[str, StringConstraints(min_length=36, max_length=36)]
 Channel = Literal["text", "in_person"]
-Reasoning = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+Reasoning = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
 EXPRESSIONS = frozenset(("neutral gentle_smile happy amused teasing relieved serious focused thinking confused "
                         "skeptical concerned surprised embarrassed sad disappointed annoyed angry").split())
 MOTIONS = frozenset(("none", "lean_in", "tremble", "recoil", "startle"))

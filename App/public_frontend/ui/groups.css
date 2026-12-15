@@ -23,13 +23,28 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
 /* ---------- 小聚的舞台 ---------- */
 .talk[data-group="gathering"] .scene-hud:not(.gathering-hud), .talk[data-group="gathering"] .stage-presence-status, .talk[data-group="gathering"] :is(.stage-character-art, .stage-character-art-outgoing, .single-spine) { display: none; }
 /* 立绘画到膝盖为止，下沿放到窗口外面，看不到断口 */
-.gathering-actors { position: absolute; z-index: 4; left: 50%; top: 64px; width: min(1500px, 100%); height: calc((100% - 64px) * 1.15); transform: translateX(-50%); pointer-events: none; } .gathering-actors .group-static-art { position: absolute; left: 50%; bottom: 0; height: 100%; width: auto; max-width: none; transform: translateX(-50%); -webkit-mask-image: linear-gradient(180deg, #000 74%, transparent 99%); mask-image: linear-gradient(180deg, #000 74%, transparent 99%); } .gathering-actors .group-actor-label { display: none; } .gathering-actors [data-waiting="true"] { filter: brightness(.74); }
+.gathering-actors { container: gathering / size; position: absolute; z-index: 4; left: 50%; top: 64px; width: min(1500px, 100%); height: calc(100% - 64px); transform: translateX(-50%); pointer-events: none; }
+.gathering-actors .group-static-art {
+  position: absolute; left: 50%; top: calc(100% * var(--actor-top, 0)); height: calc(100% * var(--actor-zoom, 1));
+  width: auto; max-width: none; transform: translateX(calc(-100% * var(--actor-anchor-x, .5)));
+}
+.app.ui-hidden .gathering-actors { top: auto; bottom: 0; height: min(163vw, calc(100% - var(--safe-t) - 24px)); }
+@container gathering (aspect-ratio < 1) {
+  [data-group-actor]:first-child:nth-last-child(3), [data-group-actor]:last-child:nth-child(3) { z-index: 1; }
+  [data-group-actor]:first-child:nth-last-child(3) .group-static-art,
+  [data-group-actor]:last-child:nth-child(3) .group-static-art {
+    top: calc(21% + 79% * var(--actor-top, 0)); height: calc(79% * var(--actor-zoom, 1));
+  }
+  [data-group-actor]:first-child:nth-last-child(3) .group-static-art { left: 44%; }
+  [data-group-actor]:last-child:nth-child(3) .group-static-art { left: 56%; }
+}
+.gathering-actors .group-actor-label { display: none; } .gathering-actors [data-waiting="true"] { filter: brightness(.74); }
 :root[data-time="night"] .gathering-actors { filter: brightness(.9); } :root[data-time="late"] .gathering-actors { filter: brightness(.8) saturate(.94); }
 .hud-faces { gap: 8px; padding: 0 8px; } .hud-faces:has(.portrait) { padding-left: 8px; gap: 8px; } .hud-faces button { position: relative; border-radius: 50%; display: inline-flex; } .hud-faces .portrait { width: 30px; height: 30px; font-size: 12px; } .hud-faces .speaking::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: repeating-conic-gradient(var(--char) 0 6deg, transparent 6deg 15deg); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
 .round-meter { margin-left: auto; color: var(--ink-2); font-size: 12px; font-weight: 600; } .round.in-scene { position: absolute; z-index: 11; right: max(18px, calc(50% - 410px)); bottom: calc(var(--stage-b) + var(--talk-h) + var(--box-h) + 18px); margin: 0; background: var(--glass); border-color: var(--glass-line); backdrop-filter: blur(16px); box-shadow: var(--shadow-1); } .round.in-scene:has(> :only-child) { padding-left: 6px; }
 @media (max-width: 820px) {
   .start-gathering, .group-people { display: none; } .group-surface .active-character .portrait { width: 24px; height: 24px; } .group-surface .active-character .trio { width: 40px; height: 40px; } .day-card.slim { flex-wrap: wrap; gap: 10px; } .round { margin: 0 12px 8px; } .mentions { left: 12px; width: calc(100% - 24px); }
-  .picks { grid-template-columns: repeat(4, minmax(0, 1fr)); } .place-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gathering-hud .hud-hide { display: none; } .gathering-hud .hud-group:first-child { flex: 1; min-width: 0; } .gathering-hud .pill { min-width: 0; } .gathering-hud .pill > span { overflow: hidden; text-overflow: ellipsis; } .hud-faces { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .picks { grid-template-columns: repeat(4, minmax(0, 1fr)); } .place-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gathering-hud .hud-group { gap: 5px; } .gathering-hud .hud-group:first-child { flex: 1; min-width: 0; } .gathering-hud .pill { min-width: 0; padding-inline: 8px; } .gathering-hud .pill > span { overflow: hidden; text-overflow: ellipsis; } .hud-faces { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .group-composer.in-scene .cbtn.wide { padding: 0 12px; font-size: 12.5px; } .gathering-actors { top: max(108px, 16%); width: 100%; height: min(143vw, calc((100% - 104px) * .9)); }
 }
 @media (max-width: 820px) { .wide-only { display: none; } }

@@ -567,6 +567,8 @@ class AccountStore:
                     raise AccountError("line_expired")
                 expires = now + lifetime_ms
             previous = self._voice_row(db, account_id)
+            if previous and previous["data"].get("private_import"):
+                raise AccountError("voice_conflict")
             same = previous and (previous["linked_line"] == linked_line and previous["data"]["api_key"] == api_key)
             data = {"api_key": api_key, "voices": previous["data"]["voices"] if same else {}}
             sealed = self.keys.seal("voice", account_id + ":" + uid, json.dumps(data).encode())
@@ -596,12 +598,13 @@ class AccountStore:
 
     def voice(self, account_id: str) -> dict | None:
         with self._begin() as db:
-            return self._voice_view(self._voice_row(db, account_id))
+            row = self._voice_row(db, account_id)
+            return None if row and row["data"].get("private_import") else self._voice_view(row)
 
     def voice_key(self, account_id: str, handle: str, *, selection=None) -> str:
         with self._begin() as db:
             row = self._voice_row(db, account_id)
-            if not row or handle != "vkey1." + row["voice_line_id"]:
+            if not row or row["data"].get("private_import") or handle != "vkey1." + row["voice_line_id"]:
                 raise AccountError("line_expired")
             if selection:
                 character, voice = selection
@@ -616,7 +619,7 @@ class AccountStore:
         """Compare and swap. A delayed reply from another tab may not undo a choice or a removal."""
         with self._begin() as db:
             row = self._voice_row(db, account_id)
-            if not row or handle != "vkey1." + row["voice_line_id"]:
+            if not row or row["data"].get("private_import") or handle != "vkey1." + row["voice_line_id"]:
                 raise AccountError("line_expired")
             where = " WHERE account_id=:a AND voice_line_id=:v AND revision=:r AND expires_ms>:now"
             args = dict(a=account_id, v=row["voice_line_id"], r=revision, now=self.now_ms())

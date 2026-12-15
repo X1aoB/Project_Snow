@@ -102,9 +102,11 @@ def test_home_entry_and_truth_without_a_communicator_group(visitor, site, phone)
     sheet.locator(".play-row").first.click()
     shot(me, "truth-game-" + ("touch" if phone else "desktop"))
     click(sheet, "问芬妮")
-    click(sheet, "记入手账")
-    sheet.locator(".play-page-card").wait_for()
+    sheet.get_by_role("button", name="结束本轮", exact=True).wait_for()
+    assert not sheet.get_by_role("button", name="记入手账").count()
     assert sheet.locator(".play-line").count() == 2
+    click(sheet, "结束本轮")
+    me.until("return !(await host.storeGet('app_state','activity_book_v1:guest'))?.entries?.length")
     assert not me.run("return (await host.groups().client.store.state()).groups.length")
     assert not site.spent
 
@@ -125,6 +127,16 @@ def test_standalone_gathering_greets_then_read_only_in_memories(visitor, site, p
     assert [name for name, _ in site.spent] == ["group"] * 3
     assert me.run("return host.groups().rows().length") == 0
     shot(me, "meet-" + ("touch" if phone else "desktop"))
+    hide = p.locator(".gathering-hud .hud-hide")
+    hide.tap() if phone else hide.click()
+    p.locator("#chat-app.ui-hidden #restore-stage-ui").wait_for()
+    assert not p.locator(".group-composer").is_visible()
+    assert me.run("""const e=document.querySelector('.gathering-actors');
+        const box=e.getBoundingClientRect(), parent=e.parentElement.getBoundingClientRect();
+        return Math.abs(box.bottom-parent.bottom) <= 2 &&
+            [...e.querySelectorAll('.group-static-art')].every(img=> getComputedStyle(img).maskImage==='none')""")
+    shot(me, "meet-clear-" + ("touch" if phone else "desktop"))
+    p.locator("#restore-stage-ui").click()
     click(p, "结束小聚")
     memory = p.locator(".meeting-memories[open]")
     memory.locator(".memory-line").nth(2).wait_for()
@@ -250,7 +262,7 @@ def test_encounter_uses_real_stage_and_returns_to_memory(visitor, phone):
 
 def test_activity_notes_fold_without_truncating_earlier_entries(visitor):
     me = visitor(phone=True)
-    p = preview(me, demo=True)
+    p = preview(me)
     me.run("""const lib=await import('/modules/activity-journal.js'); await lib.ensureBook(host);
         const book=lib.session(host);
         await lib.writeBook(host,book,draft=>{draft.entries=Array.from({length:9},(_,i)=>({
@@ -573,7 +585,7 @@ def test_everyone_skips_truth_keeps_seats_for_a_fresh_question(visitor, site):
     click(sheet, "重新选题")
     assert sheet.locator(".play-order").inner_text() == "米娅 → 芬妮"
     assert "测试专用" not in sheet.locator(".play-question").inner_text()
-    assert not me.run("return (await host.storeGet('app_state','activity_book_v1:guest')).entries.length")
+    assert not me.run("return (await host.storeGet('app_state','activity_book_v1:guest'))?.entries?.length")
     assert not site.spent
 def test_gathering_auto_pages_on_short_screen_over_a_private_text_chat(visitor, site, monkeypatch):
     me = visitor(phone=True)

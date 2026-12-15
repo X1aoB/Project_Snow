@@ -268,7 +268,8 @@
                 "high",
                 "xhigh",
                 "max",
-                "ultra"
+                "ultra",
+                "persistent"
               ],
               "type": "string"
             },
@@ -708,7 +709,8 @@
                 "high",
                 "xhigh",
                 "max",
-                "ultra"
+                "ultra",
+                "persistent"
               ],
               "type": "string"
             },
