@@ -1,3 +1,5 @@
+import { placePortrait } from "./character-stage/framing.mjs";
+
 export function mountGatheringStage(host,options) {
   const {createCharacterStage,characters,prepareStatic,nameOf,gathering,epoch,mobile=false}=options;
   const scope={sceneKey:gathering.id,epoch};
@@ -6,7 +8,7 @@ export function mountGatheringStage(host,options) {
   async function product(){
     productLoad ||= import('./character-stage/product.mjs').then(module=>{
       if(disposed)throw new DOMException('Aborted','AbortError');
-      const display=module.stageForDisplay({root:options.root,wardrobe:options.wardrobe});source=display.source;
+      const display=module.stageForDisplay({root:options.root,wardrobe:options.wardrobe,framing:"gathering"});source=display.source;
       return display.options;
     });
     return productLoad;
@@ -25,7 +27,10 @@ export function mountGatheringStage(host,options) {
         const request=abort=new AbortController();
         Promise.resolve(prepareStatic(characterId,request.signal,next)).then(value=>{
           if(closed||request.signal.aborted){value?.dispose?.();return;}
-          if(value?.src){image.src=value.src;image.hidden=false;surface?.dispose?.();surface=value;}
+          if(value?.src){
+            placePortrait(image,value.avatar ? "" : characterId,value.lookId,"gathering");
+            image.src=value.src;image.hidden=false;surface?.dispose?.();surface=value;
+          }
           else value?.dispose?.();
         }).catch(()=>{});
       }

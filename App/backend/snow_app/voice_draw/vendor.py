@@ -84,7 +84,13 @@ def open_socket(url: str, headers: dict):
     """The real connection. Imported here: only a site that offers voices needs the WebSocket client."""
     from websockets.asyncio.client import connect
 
-    return connect(url, additional_headers=headers, open_timeout=15, close_timeout=5, max_size=MAX_AUDIO, compression=None)
+    class FixedEndpoint(connect):
+        def process_redirect(self, exc):
+            # The Authorization header is only for the original vendor host.
+            return exc
+
+    return FixedEndpoint(url, additional_headers=headers, open_timeout=15, close_timeout=5,
+                         max_size=MAX_AUDIO, compression=None)
 
 
 def _socket_errors() -> tuple:

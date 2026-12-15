@@ -15,12 +15,17 @@
 .tint[data-period="late"] { background: linear-gradient(180deg, rgba(16, 26, 62, .93), rgba(20, 24, 52, .88)); mix-blend-mode: multiply; }
 .tint[data-period="dim"] { background: rgba(6, 12, 30, .42); }
 .scene-fade { z-index: 5; pointer-events: none; background: linear-gradient(180deg, transparent 56%, color-mix(in oklab, var(--bg) 46%, transparent)); }
-.stage-character-art, .stage-character-art-outgoing { position: absolute; z-index: 3; left: 50%; bottom: 0; width: auto; height: calc((100% - 64px) * .97 * var(--stage-character-scale, 1)); max-width: none; translate: calc(-100% * var(--actor-anchor-x, .5)) 0; transform-origin: calc(100% * var(--actor-anchor-x, .5)) 100%; pointer-events: none; user-select: none; }
+.scene-stage { --actor-inset: calc(var(--safe-t) + min(36px, 5dvh)); }
+.stage-character-art, .stage-character-art-outgoing {
+  position: absolute; z-index: 3; left: 50%; width: auto; max-width: none;
+  top: calc(var(--actor-inset) + (100% - var(--actor-inset)) * var(--actor-top, 0));
+  height: calc((100% - var(--actor-inset)) * var(--actor-zoom, 1));
+  translate: calc(-100% * var(--actor-anchor-x, .5)) 0;
+  transform-origin: calc(100% * var(--actor-anchor-x, .5)) 100%;
+  pointer-events: none; user-select: none;
+}
 .stage-character-art[data-stage-art-transition="incoming"] { z-index: 4; }
-/* 立绘画到大腿就到头了：下缘柔和地融进场景，收起对话框时不露出一道硬边。 */
-.stage-character-art, .stage-character-art-outgoing { -webkit-mask-image: linear-gradient(180deg, #000 74%, rgba(0,0,0,.55) 87%, transparent 99%); mask-image: linear-gradient(180deg, #000 74%, rgba(0,0,0,.55) 87%, transparent 99%); }
-/* 动态画布本身包含安全边距和衣摆，下沿需要在这部分之前淡出。 */
-.scene-stage .single-spine { top: calc(var(--safe-t) + min(36px, 5dvh)); -webkit-mask-image: linear-gradient(180deg, #000 64%, rgba(0,0,0,.55) 73%, transparent 81%); mask-image: linear-gradient(180deg, #000 64%, rgba(0,0,0,.55) 73%, transparent 81%); }
+.scene-stage .single-spine { top: var(--actor-inset); }
 :root[data-motion-level="auto"]:not([data-page-hidden="true"]) .stage-character-art { animation: breathe 5.6s ease-in-out infinite; } @keyframes breathe { 50% { scale: 1.006 1.009; } }
 :root[data-time="night"] .stage-character-art, :root[data-time="night"] .single-spine { filter: brightness(.9); } :root[data-time="late"] .stage-character-art, :root[data-time="late"] .single-spine { filter: brightness(.8) saturate(.94); }
 .arriving { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: blur(10px); text-align: center; } .arriving strong { font-size: 30px; letter-spacing: .06em; } .arriving span { color: var(--ink-2); font-size: 15px; }
@@ -50,7 +55,7 @@
 .app[data-channel="in_person"] .composer { position: absolute; z-index: 11; left: 50%; bottom: var(--stage-b); transform: translateX(-50%); width: var(--stage-w); padding: 8px; border: 1px solid var(--glass-line); border-radius: 26px; background: var(--glass); backdrop-filter: blur(16px); box-shadow: var(--shadow-2); }
 .app[data-channel="in_person"] .request-status-row { position: absolute; right: 18px; bottom: calc(100% + var(--box-h) + 18px); margin: 0; padding: 5px 6px 5px 14px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(16px); box-shadow: var(--shadow-1); } .app[data-channel="in_person"] .input-count { bottom: 14px; }
 .app[data-channel="in_person"] .banners { left: 50%; top: calc(74px + var(--safe-t)); }
-.app.ui-hidden[data-channel="in_person"] :is(.scene-hud, .stage-dialogue, .composer, .banners) { display: none; } .app.ui-hidden[data-channel="in_person"] .scene-fade { background: linear-gradient(180deg, transparent 72%, color-mix(in oklab, var(--bg) 30%, transparent)); } .app.ui-hidden[data-channel="in_person"] :is(.stage-character-art, .single-spine) { bottom: 0; } .restore-stage-ui { position: absolute; inset: 0; z-index: 9; cursor: default; } .restore-stage-ui:focus-visible { outline-offset: -8px; }
+.app.ui-hidden[data-channel="in_person"] :is(.scene-hud, .stage-dialogue, .composer, .banners) { display: none; } .app.ui-hidden[data-channel="in_person"] :is(.scene-fade,.round.in-scene,.round-meter) { display: none; } .app.ui-hidden[data-channel="in_person"] :is(.stage-character-art, .single-spine) { bottom: 0; } .restore-stage-ui { position: absolute; inset: 0; z-index: 9; cursor: default; } .restore-stage-ui:focus-visible { outline-offset: -8px; }
 .talk[data-group="true"] > :is(.text-surface, .in-person-surface, .composer) { display: none; }
 @media (max-width: 820px) {
   .app[data-channel="in_person"] { --stage-w: calc(100% - 20px); --box-h: clamp(170px, 27dvh, 220px); --talk-h: 60px; --stage-b: calc(10px + var(--safe-b)); }
@@ -61,7 +66,6 @@
   #stage-character-name, #stage-location { overflow: hidden; text-overflow: ellipsis; }
   #stage-time { flex: none; white-space: pre; }
   .scene-hud { left: 10px; right: 10px; top: calc(10px + var(--safe-t)); } .hud-group { gap: 6px; flex-wrap: nowrap; } .hud-group:first-child { flex-wrap: wrap; } #stage-go-together > span, #open-communicator > span { display: none; } #stage-go-together, #open-communicator { width: 42px; padding: 0; justify-content: center; } #toggle-stage-ui { display: none; }
-  .stage-character-art, .stage-character-art-outgoing { height: calc((100% - 70px) * .9 * var(--stage-character-scale, 1)); bottom: calc(var(--talk-h) * .4); }
   .stage-dialogue { padding: 13px 16px 10px; } .stage-speech { font-size: calc(17px * var(--fs)); line-height: 1.7; } .stage-quick-menu { right: 8px; } .stage-quick-menu button { width: 36px; padding: 0; justify-content: center; } .stage-quick-menu button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .arriving strong { font-size: 24px; }
 }
 @media (max-width: 370px) {

@@ -223,7 +223,7 @@ function render(ctx) {
         render(ctx);
       }, "soft"));
     }
-    if (!done && kind === "truth" && r.lines.some(line => !line.skipped)) {
+    if (host.canRecordNotebook() && !done && kind === "truth" && r.lines.some(line => !line.skipped)) {
       info.push(action(ctx, "到这里，记入手账", () => save(ctx), "soft"));
     }
     if (done && kind === "truth" && !r.lines.some(line => !line.skipped)) {
@@ -235,9 +235,17 @@ function render(ctx) {
         setup(ctx, kind, null, r);
       }));
     } else if (done || story && r.lines.length > 1) {
-      foot.push(action(ctx, story ? "收入故事集" : "记入手账", () => save(ctx), done ? "primary" : "soft"));
+      if (host.canRecordNotebook()) {
+        foot.push(action(ctx, story ? "收入故事集" : "记入手账", () => save(ctx), done ? "primary" : "soft"));
+      } else {
+        foot.push(action(ctx, "结束本轮", async () => {
+          await saveRound(host, book, r, { remove: true });
+          ctx.go({});
+        }, done ? "primary" : "soft"));
+      }
     }
   }
+  if (!host.canRecordNotebook()) info.push(quiet("登录或接通 API 后才能保存。本轮只在当前页面保留。"));
   if (r.warning) info.push(h("p.play-warn", {}, r.warning));
   info.push(quiet(r.online ? "已调用 " + r.calls + " 次" + (r.unknown ? " · 部分结果待核对" : "") : "本地模拟 · 无模型调用"));
   ctx.show(nameOf(kind), info, foot);

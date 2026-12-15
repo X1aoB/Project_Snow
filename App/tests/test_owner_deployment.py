@@ -68,7 +68,7 @@ def request(port, path, cookie="", method="GET", host=HOST):
 
 
 @contextmanager
-def gateway(root, sticker=FIXTURE):
+def gateway(root, sticker=FIXTURE, *, handoff=None):
     binary = os.getenv("SNOW_TEST_CADDY_BIN") or shutil.which("caddy")
     if not binary:
         pytest.skip("use SNOW_TEST_CADDY_BIN to run the isolated gateway test")
@@ -80,6 +80,9 @@ def gateway(root, sticker=FIXTURE):
 
         def do_GET(self):
             calls.append((self.path, self.headers.get("Cookie", "")))
+            if handoff and self.path.startswith("/_owner/"):
+                handoff(self)
+                return
             self.send_response(200)
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Content-Type", "application/json")

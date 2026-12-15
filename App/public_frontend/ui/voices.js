@@ -20,7 +20,13 @@ export const PROBLEMS = {
 export const say = code => PROBLEMS[code] || "没有成功，请再试一次。";
 
 /** The server supplies the eligible roster. The private preview can also list its local test recordings. */
-export const offered = (host, id) => (host.state.config?.voice_draw?.characters || []).some(item => item.character_id === id);
+import { hasVoice, privateVoice } from "/ui/voice-access.js";
+export const offered = hasVoice;
+const autoConsent = new WeakMap();
+export const autoAllowed = host => {
+  const shelf = privateVoice(host), permission = autoConsent.get(host);
+  return !shelf || Boolean(permission && permission.owner === owner(host) && permission.credential === shelf.credential);
+};
 const hosted = new WeakMap(), mutations = new WeakMap(), localOwner = new WeakMap();
 const activeCollection = host => {
   const value = hosted.get(host);
@@ -71,6 +77,7 @@ function archivedStatus(host, id) {
   return "";
 }
 function everyone(host) {
+  if (privateVoice(host)) return privateVoice(host).voices;
   const remote = activeCollection(host);
   if (remote) return remote.voices;
   const prefs = host.state.featurePreferences || {};
@@ -170,6 +177,7 @@ async function fingerprint(credential, session) {
   return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
 }
 function unlink(host) {
+  tried.clear();
   stopTrying();
   window.projectSnowVoice?.hush();
   cancelBatch(); batch = null; selected.clear();
@@ -181,6 +189,7 @@ function unlink(host) {
   host.localPreferences.removeItem(LINK);
 }
 export async function restoreVoiceLink(host) {
+  if (privateVoice(host)) return;
   const credential = current(host), session = owner(host);
   await readSummary(host);
   if (session !== owner(host)) return;
@@ -201,11 +210,19 @@ export async function restoreVoiceLink(host) {
   } else await hydrate(host);
 }
 export function guardVoiceAccess(host) {
-  let session = owner(host);
+  let session = owner(host), imported = privateVoice(host)?.credential;
   host.on("account-changed", () => {
-    if (session === owner(host)) return;
+    const next = privateVoice(host)?.credential;
+    if (session === owner(host) && imported === next) return;
+    imported = next;
+    const changed = session !== owner(host);
     session = owner(host);
     tried.clear();
+    stopTrying();
+    window.projectSnowVoice?.hush();
+    autoConsent.delete(host);
+    if (!changed) { host.emit("voices-changed", {}); return; }
+    if (!host.state.config?.voice_draw) { host.emit("voices-changed", {}); return; }
     forgetVoiceKey(host);
     cancelBatch();
     summaries.delete(host);
@@ -255,6 +272,8 @@ function useButton(host, after = null) {
   } }, icon("line"), "使用当前百炼 API");
 }
 export function voiceLine(host) {
+  const shelf = privateVoice(host);
+  if (shelf) return { credential: shelf.credential, source: "private", hosted: true, expiresAt: shelf.expires_ms };
   const remote = activeCollection(host);
   if (remote) return {credential:remote.credential, source:remote.linked ? "line" : "own", hosted:true, expiresAt:remote.expires_ms};
   const link = linked.get(host);
@@ -337,10 +356,17 @@ async function call(host, path, body) {
 }
 const pendingAudio = new Map(), uncertain = new Set();
 async function audioOf(host, path, body, { automatic = false, wanted } = {}) {
+  const session = owner(host);
   const key = await fingerprint([path, body.voice_id, body.request_id, body.utterance_index], "speech");
-  if (pendingAudio.has(key)) return pendingAudio.get(key);
+  if (session !== owner(host)) throw Error("cancelled");
+  const pending = pendingAudio.get(key);
+  if (pending) {
+    // Never hand a previous session's pending audio to a different voice line.
+    if (pending.session !== session || pending.credential !== body.credential) throw Error("voice_receipt_unknown");
+    return pending.work;
+  }
   const work = billedAudio(host, key, path, body, automatic, wanted);
-  pendingAudio.set(key, work);
+  pendingAudio.set(key, { session, credential: body.credential, work });
   try { return await work; } finally { pendingAudio.delete(key); }
 }
 async function billedAudio(host, key, path, body, automatic, wanted) {
@@ -352,6 +378,12 @@ async function billedAudio(host, key, path, body, automatic, wanted) {
   }
   if (wanted && !wanted()) throw Error("cancelled");
   if (body.credential !== voiceLine(host)?.credential) throw Error("voice_key_missing");
+  if (path.startsWith("/private/")) {
+    const shelf = privateVoice(host);
+    if (!shelf || shelf.revision !== body.revision || automatic && !autoAllowed(host)) throw Error("cancelled");
+    if (!automatic && !await ask({ title: "使用百炼合成这段声音？", note: "将把这段台词和已选音色交给百炼合成，费用由你的百炼账号承担。", action: "确认合成" })) throw Error("cancelled");
+    if (shelf !== privateVoice(host) || wanted && !wanted()) throw Error("cancelled");
+  }
   uncertain.add(key);
   host.localPreferences.setItem(flag, "1");
   const settled = () => { uncertain.delete(key); host.localPreferences.removeItem(flag); };
@@ -382,7 +414,8 @@ export async function speak(host, item, options = {}) {
   const line = voiceLine(host), voice = keptVoice(host, item.characterId);
   if (!line) throw Error("voice_key_missing");
   if (!voice) throw Error("voice_not_kept");
-  return audioOf(host, "/speak", { credential: line.credential, character_id: item.characterId, voice_id: voice, request_id: item.requestId,
+  const shelf = privateVoice(host);
+  return audioOf(host, shelf ? "/private/speak" : "/speak", { ...(shelf ? { revision: shelf.revision, accepted_cost: true } : {}), credential: line.credential, character_id: item.characterId, voice_id: voice, request_id: item.requestId,
     utterance_index: item.index, text: item.text, proof: item.proof, style: item.style || "neutral" }, options);
 }
 
@@ -401,8 +434,8 @@ function stopTrying() {
     last.source.disconnect();
   }
   last.button.replaceChildren(icon("play", true));
-  last.button.title = "试听";
-  last.button.setAttribute("aria-label", "试听");
+  last.button.title = last.title;
+  last.button.setAttribute("aria-label", last.label);
   last.button.removeAttribute("aria-busy");
 }
 window.addEventListener("pagehide", stopTrying);
@@ -410,7 +443,7 @@ window.addEventListener("hashchange", stopTrying);
 async function tryVoice(host, id, voice, button) {
   if (audition?.voice === voice) return stopTrying();
   stopTrying();
-  const mine = audition = { button, voice };
+  const mine = audition = { button, voice, title: button.title, label: button.getAttribute("aria-label") || "试听" };
   const wanted = () => audition === mine && button.isConnected;
   mine.observer = new MutationObserver(() => { if (audition === mine && !button.isConnected) stopTrying(); });
   mine.observer.observe(document.body, { childList: true, subtree: true });
@@ -422,11 +455,20 @@ async function tryVoice(host, id, voice, button) {
     void context.resume().catch(() => {});
     const line = voiceLine(host);
     if (!line) throw Error("voice_key_missing");
-    const audio = tried.get(voice) || await audioOf(host, "/preview", { credential: line.credential, character_id: id, voice_id: voice, line: Math.floor(Math.random() * 20) }, { wanted });
-    tried.set(voice, audio);
+    const shelf = privateVoice(host), session = owner(host);
+    const sameLine = () => session === owner(host) && line.credential === voiceLine(host)?.credential;
+    const key = await fingerprint([line.source, line.credential, id, voice], session);
+    if (!wanted() || !sameLine()) return;
+    const audio = tried.get(key) || await audioOf(host, shelf ? "/private/preview" : "/preview",
+      { credential: line.credential, character_id: id, voice_id: voice,
+        ...(shelf ? { revision: shelf.revision, accepted_cost: true } : { line: Math.floor(Math.random() * 20) }) }, { wanted });
+    // Cancelling playback cannot undo a completed charge. Retain the confirmed
+    // bytes for this voice line, even if a different preview now has focus.
+    if (!sameLine()) return;
+    tried.set(key, audio);
     if (!wanted()) return;
     const decoded = await context.decodeAudioData(audio.slice(0));
-    if (!wanted() || line.credential !== voiceLine(host)?.credential) return;
+    if (!wanted() || !sameLine()) return;
     const source = mine.source = context.createBufferSource();
     source.buffer = decoded;
     source.connect(context.destination);
@@ -619,6 +661,9 @@ function card(host, id, item, number, kept = false) {
 export function voiceBox(host, character, { title = "她的声音", keyButton = true } = {}) {
   const id = character.character_id;
   if (!offered(host, id)) return null;
+  if (privateVoice(host)) return box(title, "已从百炼导入",
+    row("已选好", "AI 语音 · 试听与合成按百炼用量计费",
+      h("button.btn.soft", { onclick: () => openChoice(host, id) }, "查看音色")));
   const entry = entryOf(host, id), busy = drawing.has(id), line = voiceLine(host), price = host.state.config.voice_draw.price_url;
   if (entry.hand.some(item => item.state === "reviewing")) void watch(host, id);
   const sampleCount = host.state.config.voice_draw.characters.find(item => item.character_id === id)?.clips;
@@ -713,8 +758,88 @@ function selectionBoard(host, characters, inspect) {
     job?.ok && pending ? h("button.btn.soft", {onclick:()=>inspect(waiting.find(c=>job.ids.includes(c.character_id))?.character_id || waiting[0].character_id)}, "查看抽取结果") : null, list,
     h("div.cast-actions",{},reset, h("button.btn.sm",{disabled:active,onclick:()=>void drawBatch(host,characters)},"全部抽取"),selectedButton)))];
 }
+// A shared browser never inherits an administrator's permission to spend.
+export async function permitAutomatic(host, enabled) {
+  const shelf = privateVoice(host), session = owner(host);
+  if (!shelf) return true;
+  if (!enabled) { autoConsent.delete(host); return true; }
+  if (autoAllowed(host)) return true;
+  window.projectSnowVoice?.prime();
+  const ok = await ask({ title: "本页允许自动合成语音？",
+    note: "新语音消息、见面与小聚的台词将发往百炼，按你的账号用量计费。刷新、切换账号或关闭此开关后，需要重新同意。",
+    action: "同意并开启" });
+  if (!ok || session !== owner(host) || shelf !== privateVoice(host)) return false;
+  autoConsent.set(host, { owner: session, credential: shelf.credential });
+  return true;
+}
+
+function privatePage(host, shelf) {
+  const player = window.projectSnowVoice;
+  const cast = Object.keys(shelf.voices).map(id => host.characterById(id)).filter(Boolean);
+  const count = cast.reduce((sum, c) => sum + shelf.voices[c.character_id].choices.length, 0);
+  const date = new Date(shelf.expires_ms).toLocaleDateString("zh-CN");
+  const work = h("div.voice-work", { "aria-live": "polite", tabIndex: -1 });
+  const enabled = autoAllowed(host) && player?.automatic();
+  if (!cast.some(c => c.character_id === picked)) picked = cast[0]?.character_id;
+  const list = h("div.cast-grid", { role: "group", "aria-label": "管理员已导入音色" }, cast.map(c => {
+    const id = c.character_id, total = shelf.voices[id].choices.length;
+    return h("button", { "aria-pressed": String(id === picked), dataset: { cast: id }, onclick: () => {
+      picked = id;
+      stopTrying();
+      show();
+      work.focus({ preventScroll: true });
+      work.scrollIntoView({ block: "nearest" });
+    } }, face(host, c), h("span", {}, h("b", {}, c.display_name),
+      h("small", {}, total > 1 ? "已选好 · " + (total - 1) + " 个备选" : "已选好")), icon("check"));
+  }));
+  function show() {
+    const id = picked, entry = shelf.voices[id], person = host.characterById(id);
+    if (!entry || !person) return;
+    for (const node of list.children) node.setAttribute("aria-pressed", String(node.dataset.cast === id));
+    const labels = { selected: "原选音色", variant: "另一声线", site: "备选音色" };
+    const sequence = { selected: 0, variant: 0, site: 0 };
+    const options = entry.choices.slice().sort((a,b) => a.source.localeCompare(b.source) || a.voice.localeCompare(b.voice));
+    work.replaceChildren(group(person.display_name + " · AI 语音", options.map(item => {
+      const index = ++sequence[item.source], use = item.voice === entry.kept;
+      const title = labels[item.source] + (item.source === "site" ? " " + index : "");
+      const play = h("button.ib", { "aria-label": "试听" + title, title: "试听（百炼计费）",
+        onclick: () => void tryVoice(host, id, item.voice, play) }, icon("play", true));
+      const choose = h("button.btn.soft", { disabled: use, onclick: async () => {
+        if (privateVoice(host) !== shelf || use) return;
+        choose.disabled = true;
+        stopTrying();
+        try {
+          const result = await call(host, "/private/select", { character_id: id, voice_id: item.voice, revision: shelf.revision });
+          if (privateVoice(host) !== shelf) return;
+          player?.hush();
+          host.state.account.private_voice = result.collection;
+          host.emit("voices-changed", {});
+          toast("已选好，其他音色也为你保留");
+        } catch (error) {
+          if (error.message === "voice_conflict" || error.message === "line_expired") await host.loadAccount();
+          toast(say(error.message));
+        } finally { choose.disabled = use; }
+      } }, use ? "使用中" : "选用");
+      return row(title, use ? "当前播放音色" : "可随时换回", play, choose);
+    })));
+  }
+  show();
+  return [h("h1", { tabIndex: -1 }, "角色声音"),
+    h("p", {}, `百炼已导入 ${cast.length} 位角色的 ${count} 个音色。切换免费，试听与合成按百炼用量计费。`),
+    group("管理员专用", row("百炼语音凭证已加密托管", "有效至 " + date + "，到期后停止合成。"),
+      row("本页允许自动合成", "见面、小聚和新语音消息会使用百炼额度。关闭后仍可逐条确认。",
+        toggle("本页允许自动合成", Boolean(enabled), async next => {
+          if (!await permitAutomatic(host, next)) return false;
+          player?.setAutomatic(next);
+          return true;
+        }, { disabled: !player }))),
+    work, group("已导入的角色", list)];
+}
+
 export async function voicesPage(host) {
   await Promise.all([loadStyles("/ui/panels.css"),loadStyles("/ui/cast.css")]);
+  if (privateVoice(host)) return privatePage(host, privateVoice(host));
+  if (!host.state.config?.voice_draw) return [h("p", {}, "音色托管已到期或账号已切换。")];
   const characters = (host.state.config?.voice_draw?.characters || []).map(item => host.characterById(item.character_id)).filter(Boolean);
   const line = voiceLine(host), voice = window.projectSnowVoice, price = host.state.config.voice_draw.price_url;
   const chosen = characters.filter(({character_id:id}) => keptVoice(host,id) || archivedStatus(host,id) === "已选好").length;

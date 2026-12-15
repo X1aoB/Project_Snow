@@ -1,4 +1,5 @@
 import { h, icon, loadStyles, sheet, toast } from "/ui/dom.js";
+import { placePortrait } from "/modules/character-stage/framing.mjs";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const title = item => item?.title || "病号服";
@@ -58,6 +59,7 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
     const name = title(item), variant = item && item.armor !== name;
     const small = h("img", {alt:"", decoding:"async", hidden:true});
     if (url(item, true)) {
+      placePortrait(small, id, item?.id, "fitting");
       small.onload = () => { small.hidden = false; };
       small.src = url(item, true);
     }
@@ -113,6 +115,7 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
     play.textContent = `试动作 · ${cues[turn % cues.length][0]}`;
     const image = h("img", {alt:"", decoding:"async", hidden:true});
     const actor = h("div.fit-actor");
+    placePortrait(image, id, item?.id, "fitting");
     mirror.replaceChildren(image, actor);
     mirror.dataset.ready = "false";
     let picture = false;
@@ -136,7 +139,7 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
     try {
       const { mountSingleStage } = await import("/modules/character-stage/product.mjs");
       if (!valid()) return;
-      stage = mountSingleStage(actor, { characterId:id, wardrobe:rack.preview(id, item),
+      stage = mountSingleStage(actor, { characterId:id, framing:"fitting", wardrobe:rack.preview(id, item),
         mobile:matchMedia("(max-width: 600px), (pointer: coarse)").matches,
         onStatus: ({renderer, reason}) => {
           if (!valid()) return;

@@ -34,6 +34,18 @@ class AnnouncementChangeTests(TestCase):
             check.check_feeds(base or feed(notice()), candidate, now=NOW)
         self.assertEqual(raised.exception.code, code)
 
+    def test_retiring_an_archive_is_bound_to_exact_base_and_one_effective_revision(self):
+        kept = check.RETAINED_NOTICE
+        old = feed(notice("retired"), notice(kept))
+        revision = notice(kept, updated_at="2026-10-14T10:00:00+00:00", summary="新的内容")
+        with patch.object(check, "ARCHIVE_BASE", check.digest(old)):
+            result = check.check_feeds(old, feed(revision), now=NOW)
+            self.assertEqual(result["effective_revision_ids"], [kept])
+            self.assert_rejected(feed(notice(kept)), "update_missing", base=old)
+            self.assert_rejected(feed(revision), "history_deleted", base=old + b" ")
+            self.assert_rejected(feed(notice("retired")), "history_deleted", base=old)
+            self.assert_rejected(feed(revision, notice("extra")), "history_deleted", base=old)
+
     def test_new_effective_notice_and_preserved_history_pass(self):
         candidate = feed(notice("new", published="2026-10-14T10:43:11+08:00", title="聊天反馈优化"), notice())
         self.assertEqual(check.check_feeds(feed(notice()), candidate, now=NOW), {"effective_new_ids": ["new"], "effective_revision_ids": []})

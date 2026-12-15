@@ -40,7 +40,7 @@ OTHER_MODEL = "gpt-account-model"
 CATALOGUE = [
     {"id": MODEL, "display_name": "Luna", "reasoning_efforts": ["low", "max"],
      "default_reasoning_effort": "low"},
-    {"id": OTHER_MODEL, "display_name": "Account model", "reasoning_efforts": ["medium", "high", "ultra"],
+    {"id": OTHER_MODEL, "display_name": "Account model", "reasoning_efforts": ["medium", "high", "ultra", "persistent"],
      "default_reasoning_effort": "medium"},
 ]
 
@@ -216,7 +216,7 @@ class SubscriptionBrokerTests(TestCase):
         token, _ = broker.connect(code, protocol_version=2, models=CATALOGUE)
         choices = [(MODEL, None, "max"), (MODEL, "low", "low"),
                    (OTHER_MODEL, None, "medium"), (OTHER_MODEL, "high", "high"),
-                   (OTHER_MODEL, "ultra", "ultra")]
+                   (OTHER_MODEL, "ultra", "ultra"), (OTHER_MODEL, "persistent", "persistent")]
         with ThreadPoolExecutor() as executor:
             for model, selected, expected in choices:
                 with self.subTest(model=model, effort=selected):
@@ -267,7 +267,7 @@ class SubscriptionBrokerTests(TestCase):
                           *[[entry] for entry in bad_entries]):
             with self.subTest(catalogue=catalogue), self.assertRaisesRegex(SubscriptionError, "subscription_protocol_error"):
                 broker.connect(code, protocol_version=2, models=catalogue)
-        all_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+        all_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
         broker.connect(code, protocol_version=2, models=[{
             **CATALOGUE[1], "reasoning_efforts": all_efforts,
         }])

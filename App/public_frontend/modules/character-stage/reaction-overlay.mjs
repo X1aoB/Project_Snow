@@ -86,13 +86,13 @@ export function createReactionOverlay(spine, reader, data, entry, rules) {
     }
     saved.length = 0;
   }
-  function apply(skeleton, {motion, expression, time, variant = 'standard', speaking = false, mouthDisabled = false}) {
+  function apply(skeleton, {motion, expression, time, variant = 'standard', speaking = false, mouthDisabled = false, motionGain = 1}) {
     const selected = prepare(motion, expression, variant);
     if (!selected || !Number.isFinite(time) || time < 0) return false;
     const {body,face,timing} = selected;
     if (time > 0 && time < Math.min(body.clip.duration,timing.end)) {
       savedBones.push(...captureReactionBones(skeleton, body.bones));
-      body.clip.apply(skeleton, 0, time, false, null, 1, add, direction);
+      body.clip.apply(skeleton, 0, time, false, null, motionGain, add, direction);
     }
     const weight = reactionWeight(time, timing);
     if (face && weight) {

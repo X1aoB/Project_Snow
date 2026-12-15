@@ -1,3 +1,4 @@
+import { conversationPoses, costumeMotion } from "./costume-poses.mjs";
 // Both catalogs contain hash-bound data only. A preview URL can never be
 // selected on a public host. Released looks only use the versioned same-origin path.
 import { createAssetSource, verifiedBytes } from "./resources.mjs";
@@ -39,7 +40,10 @@ export async function loadLook(root, item, characterId, tier, signal) {
       throw Error("wardrobe_reaction_identity");
     // The renderer holds its own decoded textures. Do not pin another full byte cache per actor.
     delete asset.cache;
-    return {...asset, localCostume:true, loadReaction: async () => reaction};
+    const motionGain = costumeMotion(item.id, asset.skeleton, reaction.entry);
+    return {...asset, localCostume:true, lookId:item.id, motionGain,
+      mapping:conversationPoses(asset.mapping, asset.gameId, item.id),
+      loadReaction: async () => motionGain ? reaction : null};
   } finally { source.dispose(); }
 }
 

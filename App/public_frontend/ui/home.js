@@ -1,7 +1,6 @@
-// 首页：问候；「此刻」里站着一位她（生日的、刚给你发消息的、上次聊过的，或者今天轮到的），
-// 旁边写着她在哪、在做什么；下面是几个入口和还在等你回复的人；侧边是她们现在都在哪。
-// 不再把每个人的消息一条条摆出来——那样看着像群聊。
-import { h, icon, shortTime, dayLabel, sheet } from "/ui/dom.js";
+// 首页只展示一位角色。其他人的位置、偶遇和房间统一从基地地图进入。
+import { h, icon, shortTime, dayLabel, sheet, loadStyles } from "/ui/dom.js";
+import { placePortrait } from "/modules/character-stage/framing.mjs";
 
 const GREETING = { dawn: "清晨好", morning: "早上好", afternoon: "下午好", dusk: "傍晚好", night: "晚上好", late: "夜深了" };
 const PERIOD = { dawn: "清晨", morning: "上午", afternoon: "午后", dusk: "黄昏", night: "夜晚", late: "深夜" };
@@ -19,6 +18,43 @@ const clip = (text, limit) => [...text].length > limit ? `${[...text].slice(0, l
 function later(done) {
   if (window.requestIdleCallback) window.requestIdleCallback(done, { timeout: 2500 });
   else setTimeout(done, 900);
+}
+
+// Prepare only the UI of a visible, enabled route. No account requests, media,
+// storage access or activity setup runs until the corresponding click.
+const ready = new Set(), observed = new WeakSet();
+const panels = () => loadStyles("/ui/panels.css");
+const prepare = {
+  map: () => [import("/ui/map.js"), import("/ui/floor-plan.js"), loadStyles("/ui/floor-plan.css"), loadStyles("/ui/forms.css")],
+  activities: () => [import("/ui/activities.js"), loadStyles("/ui/activities.css"), panels()],
+  account: () => [import("/ui/pages.js"), import("/ui/account.js"), loadStyles("/ui/forms.css"), panels()],
+  feedback: () => [import("/ui/feedback.js")],
+  wardrobe: () => [import("/ui/wardrobe.js"), loadStyles("/ui/wardrobe.css")],
+  profile: () => [import("/ui/profile.js"), panels()],
+};
+function prepareHome(root) {
+  const allowed = () => !document.hidden && navigator.onLine !== false && !navigator.connection?.saveData &&
+    !["slow-2g", "2g", "3g"].includes(navigator.connection?.effectiveType);
+  const warm = key => {
+    if (!Object.hasOwn(prepare, key) || ready.has(key) || !allowed()) return;
+    ready.add(key);
+    void Promise.all(prepare[key]()).catch(() => ready.delete(key));
+  };
+  if (!observed.has(root)) {
+    observed.add(root);
+    const intent = event => warm(event.target.closest?.("[data-prepare]")?.dataset.prepare);
+    for (const event of ["focusin", "pointerover", "pointerdown"]) root.addEventListener(event, intent, { passive: true });
+  }
+  const first = root.querySelector(".home-tiles");
+  if (!first || !allowed()) return;
+  // Stagger small groups after paint. Drop the queue on navigation or a new render.
+  const queue = [["map", "activities"], ["profile", "account"], ["feedback", "wardrobe"]];
+  const step = () => {
+    if (!first.isConnected || !root.getClientRects().length || !allowed()) return;
+    for (const key of queue.shift()) if (root.querySelector(`[data-prepare="${key}"]`)) warm(key);
+    if (queue.length) setTimeout(() => later(step), 200);
+  };
+  later(step);
 }
 
 /** Who stands in the light today, and why. */
@@ -51,6 +87,7 @@ function spotlight(view, item) {
     void view.portrait(character).then(src => {
       if (!src || !art.isConnected) return;
       const image = h("img", { src, alt: "", decoding: "async" });
+      placePortrait(image, id, view.lookId(id), "home");
       image.decode().then(() => { art.replaceChildren(image); art.classList.add("drawn"); }, () => {});
     });
   };
@@ -67,20 +104,23 @@ function spotlight(view, item) {
         backdrop ? h("button.spot-where", { title: "看这里的风景", onclick: () => view.actions.scenery(key) }, `在${location}`) : location && `在${location}`,
         location && activity && "，", activity)) : null,
       item.line ? h("p.spot-line", {}, `「${clip(item.line, 46)}」`) : null,
-      !view.ready ? h("p.spot-note", {}, "接上你自己的 AI 厂商账户，就能和她们说话。两步就好。") : null,
+      !view.ready ? h("p.spot-note", {}, view.accounts && !view.username ?
+        "请配置 API 或登录恢复已托管的线路。" : "请先配置 API，再去找她们。") : null,
       h("div.spot-do", {}, primary, view.ready ? h("button.btn", { onclick: () => void view.actions.visit(id) }, "去见她") : null,
-        h("button.link.spot-more", { onclick: () => view.actions.profile(id) }, "她的资料", icon("chev")))));
+        h("button.link.spot-more", { dataset: { prepare: "profile" }, onclick: () => view.actions.profile(id) }, "她的资料", icon("chev")))));
 }
 
 function tiles(view) {
   const unread = view.letters.length;
   return h("nav.home-tiles", { "aria-label": "去哪儿" },
     view.canGather ? h("button.tile", { onclick: view.actions.gather }, icon("users"), h("b", {}, "发起小聚"), h("small", {}, "叫上几位，面对面聊")) : null,
-    h("button.tile.map-key", { onclick: view.actions.map }, icon("map"), h("b", {}, "基地地图"), h("small", {}, "看看她们都在哪")),
-    view.activitiesEnabled && h("button.tile", { onclick: () => view.actions.activities() }, icon("star"), h("b", {}, "基地日常"), h("small", {}, "偶遇、约会与手账")),
+    h("button.tile.map-key", { dataset: { prepare: "map" }, onclick: view.actions.map },
+      icon("map"), h("b", {}, "基地地图"), h("small", {}, view.places.length ? `${view.places.length} 处有人 · 去找她们` : "看看她们都在哪"),
+      h("span.map-route", { "aria-hidden": "true" }, icon("pin"))),
+    view.activitiesEnabled && h("button.tile", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities() }, icon("star"), h("b", {}, "基地日常"), h("small", {}, "偶遇、约会与手账")),
     h("button.tile.phone-only", { onclick: view.actions.list }, icon("msg"), h("b", {}, "消息"), h("small", {}, unread ? `${unread} 位在等你回复` : "和谁聊聊")),
     view.canGroup ? h("button.tile", { onclick: view.actions.group }, icon("plus"), h("b", {}, "新建群聊"), h("small", {}, "一起在通讯器里聊")) : null,
-    view.canGroup && view.activitiesEnabled && h("button.tile.play-now", { onclick: () => view.actions.activities({ games:true }) },
+    view.canGroup && view.activitiesEnabled && h("button.tile.play-now", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities({ games:true }) },
       icon("heart"), h("b", {}, "群聊游戏"), h("small", {}, "直接选人，一起玩"),
       h("span.game-stack", { "aria-hidden":"true" }, icon("bars"), icon("msg"), icon("book"))));
 }
@@ -101,18 +141,47 @@ function birthdayLine(item) {
 
 function openRoster(view, outfits) {
   const rows = outfits ? view.people.map(character => ({ character })) : view.calendar;
-  const box = sheet({ title: outfits ? "切换皮肤" : "生日提醒", className: "roster-sheet",
+  const pending = new Map();
+  let observer;
+  function entry({ character, days, ...date }) {
+    const pick = () => {
+      box.close();
+      if (outfits) view.actions.dress(character);
+      else view.actions.wish(character);
+    };
+    const name = h("b", {}, character.display_name);
+    if (!outfits) return h(days === 0 ? "button.access-point.today" : "button.access-point", { onclick: pick },
+      face(view, character, {}), h("span", {}, name, h("small", {}, birthdayLine({ days, ...date }))), icon("chev"));
+    const frame = h("span.roster-figure", { "aria-hidden": "true" }, icon("outfit"));
+    pending.set(frame, character);
+    return h("button.outfit-pick", { onclick: pick }, frame, name, h("small", {}, view.outfit(character.character_id)));
+  }
+  const box = sheet({ title: outfits ? "切换皮肤" : "生日提醒", className: outfits ? "roster-sheet wide" : "roster-sheet",
     note: outfits ? "选一位角色试穿，确认后才会换上。" : "按下次生日排序，采用北京时间。点角色可以写祝福。",
-    body: h("div.home-roster", {}, rows.map(item => {
-      const { character } = item;
-      return h(item.days === 0 ? "button.access-point.today" : "button.access-point", { onclick: () => {
-        box.close();
-        if (outfits) view.actions.dress(character);
-        else view.actions.wish(character);
-      } }, face(view, character, {}), h("span", {}, h("b", {}, character.display_name),
-        h("small", {}, outfits ? view.outfit(character.character_id) : birthdayLine(item))), icon("chev"));
-    })) });
-  view.bindImages(box.body);
+    body: h(outfits ? "div.home-roster.outfit-roster" : "div.home-roster", {}, rows.map(entry)),
+    onclose: () => { observer?.disconnect(); pending.clear(); } });
+  if (!outfits) { view.bindImages(box.body); return; }
+  // The initial homepage has no wardrobe image requests. Resolve only visible rows.
+  async function reveal(frame) {
+    const character = pending.get(frame);
+    if (!character) return;
+    pending.delete(frame);
+    observer?.unobserve(frame);
+    const id = character.character_id, look = view.lookId(id);
+    const src = await view.portrait(character, { thumbnail: true });
+    if (!src || !frame.isConnected) return;
+    const image = h("img", { alt: "", decoding: "async", fetchPriority: "low" });
+    placePortrait(image, id, look, "fitting");
+    image.onload = () => frame.replaceChildren(image);
+    image.src = src;
+  }
+  if (window.IntersectionObserver) observer = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) void reveal(entry.target);
+  }, { root: box.body, rootMargin: "32px" });
+  for (const frame of pending.keys()) {
+    if (observer) observer.observe(frame);
+    else void reveal(frame);
+  }
 }
 
 function birthdayNote(view) {
@@ -125,12 +194,14 @@ function birthdayNote(view) {
 }
 
 function terminal(view) {
-  const entry = (glyph, title, note, run) => h("button.access-point", { onclick: run },
+  const entry = (glyph, title, note, run) => h("button.access-point", { onclick: run,
+    dataset: { prepare: ({ user: "account", outfit: "wardrobe", pen: "feedback" })[glyph] || "" } },
     icon(glyph), h("span", {}, h("b", {}, title), h("small", {}, note)), icon("chev"));
   return h("section.terminal-links", { "aria-label": "我的终端" },
     !view.offline && entry("line", "通讯线路", view.demo || !view.ready ? "接入自己的 API" : "管理已接入的 API",
       () => view.demo || !view.ready ? view.actions.connect() : view.actions.settings("line")),
-    view.voices && entry("mic", "声音复刻", "抽取与试听音色", () => view.actions.settings("voices")),
+    view.privateVoices ? entry("mic", "角色声音", "管理与试听音色", () => view.actions.settings("voices")) :
+      view.voices && entry("mic", "声音复刻", "抽取与试听音色", () => view.actions.settings("voices")),
     view.outfit && entry("outfit", "切换皮肤", "挑选角色装束", () => openRoster(view, true)),
     (view.accounts || view.connected || view.offline) && entry("user", view.username ? "账号与记录" : "登录或注册",
       view.username ? "同步与备份" : view.offline || view.connected ? "管理本机账号" : "管理账号与记录", () => view.actions.settings("account")),
@@ -141,28 +212,26 @@ let shown = "";
 export function renderHome(root, view) {
   const people = view.letters.map(item => item.character), star = featured(view);
   // The same content must not be rebuilt under the reader's finger.
-  const signature = JSON.stringify([view.period, dayLabel(view.now), view.ready, view.loaded, view.offline, view.connected, view.demo, view.voices, view.accounts, view.activitiesEnabled, Boolean(view.outfit), view.username, view.art?.base, view.writing, view.canGather, view.canGroup, view.birthdays.map(item => item.character_id), view.update?.id,
+  const signature = JSON.stringify([view.period, dayLabel(view.now), view.ready, view.loaded, view.offline, view.connected, view.demo, view.voices, view.privateVoices, view.accounts, view.activitiesEnabled, Boolean(view.outfit), view.username, view.art?.base, view.writing, view.canGather, view.canGroup, view.birthdays.map(item => item.character_id), view.update?.id,
     view.calendar.map(item => [item.character.character_id, item.days]), view.outfitRevision, star && [star.character.character_id, star.why, star.line, view.presence(star.character.character_id)],
     view.letters.map(item => [item.character.character_id, item.at]), view.places.map(([place, list]) => [place, list.map(item => item.character_id)])]);
   if (signature === shown && root.childElementCount) return;
   shown = signature;
   const scroll = root.scrollTop;
-  const line = people.length ? `${names(people)}给你发来了消息。` : view.ready || !view.loaded ? "" :
-    view.accounts && !view.username ? "请配置 API 或登录恢复已托管的线路。" : "请先配置 API，再去找她们。";
+  const line = people.length ? `${names(people)}给你发来了消息。` : "";
   root.replaceChildren(
     h("header.hello", {},
-      (view.offline || view.connected) && view.loaded && h("button.btn.sm.preview-guide", { onclick: () => view.actions.guide(star?.character) }, "前瞻指南", icon("chev")),
-      h("small", {}, `${dayLabel(view.now, { weekday: true })} · ${PERIOD[view.period]}`, view.offline ? " · 本机前瞻 · 模拟回复" :
-        view.connected ? view.demo ? " · 本机模拟回复" : view.ready ? " · 已接入 API" : " · 未接通" : ""),
-      h("h1", {}, `${GREETING[view.period]}，`, h("bdi", {}, view.username || "分析员")), line && h("p", {}, line)),
-    h("div.home-body", {},
-      h("div.home-main", {}, !view.loaded ? h("div.calm", {}, h("span.loader")) : star ? spotlight(view, star) : null,
-        view.loaded ? tiles(view) : null, birthdayNote(view), waiting(view, star?.character.character_id), view.loaded && terminal(view)),
-      (view.places.length || view.update) ? h("aside.where-all", { "aria-label": "她们现在在哪" },
-        view.update && h("button.today-card.update", { onclick: view.actions.update }, h("b", {}, view.update.title), "看看更新了什么"),
-        view.places.length ? h("h2", {}, "她们现在在哪", h("button.map-link.pill", { onclick: view.actions.map }, icon("map"), "基地地图", icon("chev"))) : null,
-        view.places.map(([place, list]) => h("button.spot", { onclick: () => view.actions.locate(place), "aria-label": `${place}：${list.map(item => item.display_name).join("、")}。打开基地地图` },
-          h("b", {}, place), h("small", {}, list.map(item => item.display_name).join("、")), h("span.faces", {}, list.slice(0, 3).map(item => face(view, item, {})))))) : null));
+      h("div.welcome", {},
+        h("small", {}, `${dayLabel(view.now, { weekday: true })} · ${PERIOD[view.period]}`, view.offline ? " · 本机前瞻 · 模拟回复" :
+          view.connected ? view.demo ? " · 本机模拟回复" : view.ready ? " · 已接入 API" : " · 未接通" : ""),
+        h("h1", {}, `${GREETING[view.period]}，`, h("bdi", {}, view.username || "分析员")), line && h("p", {}, line)),
+      h("div.home-tools", {},
+        (view.offline || view.connected) && view.loaded && h("button.btn.sm.preview-guide", { onclick: () => view.actions.guide(star?.character) }, "前瞻指南", icon("chev")),
+        view.update && h("button.today-card.update", { title: view.update.title, onclick: view.actions.update },
+          h("span", {}, view.update.title.split(" · ")[0]), "更新记录", icon("chev")))),
+    h("div.home-main", {}, !view.loaded ? h("div.calm", {}, h("span.loader")) : star ? spotlight(view, star) : null,
+      view.loaded ? tiles(view) : null, birthdayNote(view), waiting(view, star?.character.character_id), view.loaded && terminal(view)));
+  prepareHome(root);
   view.bindImages(root);
   root.scrollTop = scroll;
 }

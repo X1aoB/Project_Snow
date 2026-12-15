@@ -7,6 +7,42 @@ header {
 	+Vary Cookie
 	>X-Robots-Tag "noindex, nofollow, noarchive"
 }
+# Only the local launcher can request a one-time ticket, through the owner
+# gate below. Its redemption accepts a document navigation from loopback.
+request_header -X-Snow-Owner-Flow
+@enter {
+	method POST
+	path /_owner/enter
+	header_regexp loopback Origin `^http://127\.0\.0\.1:[1-9][0-9]{3,4}$`
+	header Sec-Fetch-Mode navigate
+	header Sec-Fetch-Dest document
+	header Content-Type application/x-www-form-urlencoded
+}
+handle @enter {
+	route {
+		request_header -Cookie
+		request_header -Authorization
+		rewrite * /_owner/enter?
+		reverse_proxy {
+			import /etc/project-snow-routing/upstream.caddy
+			header_up X-Forwarded-Proto https
+			header_up X-Snow-Owner-Flow enter
+			@granted {
+				status 204
+				header X-Snow-Owner-Granted once
+			}
+			handle_response @granted {
+				header Set-Cookie "__Host-snow-owner=__OWNER_TOKEN__; Path=/; Secure; HttpOnly; SameSite=Strict"
+				header Content-Type "text/html; charset=utf-8"
+				respond `<!doctype html><meta charset=utf-8><meta http-equiv=refresh content="0;url=/#home"><title>小吉终端</title><a href="/#home">进入小吉终端</a>` 200
+			}
+			handle_response {
+				header Content-Type "text/plain; charset=utf-8"
+				respond "入口已失效，请重新打开这台电脑的专属入口。" 403
+			}
+		}
+	}
+}
 @visitor not header_regexp owner_cookie Cookie `(^|;[ \t]*)__Host-snow-owner=__OWNER_TOKEN__(;|$)`
 handle @visitor {
 	route {
@@ -41,5 +77,12 @@ handle @visitor {
 		}
 	}
 }
+@prepare {
+	method POST
+	path /_owner/prepare
+	header Origin https://snow.xiaob.dev
+	header Content-Type application/json
+}
+request_header @prepare X-Snow-Owner-Flow prepare
 # Strip only the gate cookie. Keep account, Turnstile and other session state.
 request_header Cookie `(^|;[ \t]*)__Host-snow-owner=[^;]*` ""

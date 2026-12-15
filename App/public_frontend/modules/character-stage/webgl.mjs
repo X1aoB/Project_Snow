@@ -1,3 +1,4 @@
+import { actorFrame } from './framing.mjs';
 import { applyExactGeometry, atlasAttachmentLoader, setAnimationWithPhase, idleBoundsSteps } from './geometry.mjs';
 import { dataImage, releaseImage } from './resources.mjs';
 import { prepareAnimationSteps, ActorAnimation, motionAt } from './animation.mjs';
@@ -10,7 +11,7 @@ import { WarmSlot } from './warm-slot.mjs';
 export const mipmapped = image => [image.width, image.height].every(n => n > 0 && (n & (n - 1)) === 0);
 export async function loadSpine() { return (await import('./vendor/spine-webgl-3.8.95.mjs')).default; }
 
-export async function createWebGLRenderer({ canvas, assets, signal, onLost, spine = null, mobile = false, gathering = false, decodeImage = dataImage, onPreparation = () => {}, preparationOptions = {}, reviewClock = false, reviewMotions = null, reviewReaction = null }) {
+export async function createWebGLRenderer({ canvas, assets, framing = "", signal, onLost, spine = null, mobile = false, gathering = false, decodeImage = dataImage, onPreparation = () => {}, preparationOptions = {}, reviewClock = false, reviewMotions = null, reviewReaction = null }) {
   spine ||= await loadSpine();
   const reactionModule=reviewClock&&(reviewReaction||reviewMotions)?await import('./reaction-overlay.mjs'):null;
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -148,7 +149,7 @@ export async function createWebGLRenderer({ canvas, assets, signal, onLost, spin
       const skeletonBytes=await work.steps('retained_accounting',retainedByteSteps([skeleton,state,animation]));
       work.check();preparation.push(stats);if(preparation.length>32)preparation.shift();
       if (asset.cache) caches.add(asset.cache);
-      return { characterId: asset.characterId, skeleton, state, animation, playback, bounds, atlas, textures,
+      return { characterId: asset.characterId, lookId: asset.lookId, motionGain: asset.motionGain, skeleton, state, animation, playback, bounds, atlas, textures,
         textureBytes: Math.ceil(image.width * image.height * 4 * (mipmapped(image) ? 4 / 3 : 1)), encodedBytes: asset.texture.length * 4,
         skeletonBytes };
     } catch (error) { releaseActor({ textures }); if (image) image.src = ''; throw error; }
@@ -240,12 +241,16 @@ export async function createWebGLRenderer({ canvas, assets, signal, onLost, spin
         if (transition && !snapshot.paused) { transition.elapsed += dt; if (transition.elapsed >= 0.5) finishTransition(); }
         gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         scene.camera.viewportWidth = width; scene.camera.viewportHeight = height; scene.camera.position.set(width / 2, height / 2, 0);
-        // People may overlap. Whoever speaks stands in front; the others are darker, never see-through.
+        // In a narrow three-person view, stagger the rows so an expressive
+        // hand never crosses a neighbour's face. Keep the speaking cue.
+        const stagger = gathering && framing === "gathering" && !reviewClock && order.length === 3 && height > width;
         const speaker = snapshot.characters?.find(c => c.eventKey)?.characterId;
-        for (const actor of [...actors.values()].sort((a, b) => Number(a.characterId === speaker) - Number(b.characterId === speaker))) {
+        const layer = actor => stagger && order[1] === actor.characterId ? -1 : Number(actor.characterId === speaker);
+        for (const actor of [...actors.values()].sort((a, b) => layer(a) - layer(b))) {
             const { skeleton, state, bounds } = actor;
             const value = snapshot.characters?.find(c => c.characterId === actor.characterId);
             let motion = actor.playback.update(value, snapshot.paused, dt);
+            if (actor.motionGain === 0) motion = {x:0,y:0,scale:1};
             if(actor.pose)actor.pose(value,snapshot.paused,dt,reviewClock?(snapshot.reviewPoseTime??snapshot.reviewTime):null);
             else {state.update(snapshot.paused ? 0 : dt); state.apply(skeleton);}
             if(skeleton.color && gathering){
@@ -287,22 +292,26 @@ export async function createWebGLRenderer({ canvas, assets, signal, onLost, spin
                   overlay=overlayFor(actor);
                   // The rule belongs to the rig being drawn; the next expression may still be loading.
                   if(overlay?.apply(skeleton,{motion:name,expression:shownExpression(actor),time:t,speaking:actor.speaking,
-                      mouthDisabled:actor.mouthDisabled}))motion={x:0,y:0,scale:1};
+                      motionGain:actor.motionGain,mouthDisabled:actor.mouthDisabled}))motion={x:0,y:0,scale:1};
                 }catch{overlay?.restore();overlay=null;dropReaction(actor);}
               }else if(actor.reaction&&!actor.changing&&actor.reactionWarm!==shownExpression(actor))void warmReaction(actor).catch(()=>dropReaction(actor));
             }
             const position = positionOf(actor.characterId);
             const cell = width / order.length;
-            // Leave the reviewed poses and the shared slots of a gathering unchanged. A wide
-            // sleeve can otherwise shrink a solo portrait until its cut edge floats above the
-            // dialogue. Let accessories run off the sides and centre the frozen portrait vertically.
+            // Authoring renders keep the original bounds. Each shared seat is
+            // centred on its actor, even when the costume has asymmetric props.
             const portrait = !gathering && !reviewClock && actors.size === 1;
-            const full = height / bounds.height;
+            const framed = portrait || gathering && !reviewClock && framing === "gathering";
+            const frame = framed && framing && actorFrame(actor.characterId, actor.lookId, framing, true);
+            const side = stagger ? Math.max(-1, Math.min(1, position - 1)) : 0;
+            const figureHeight = height * (1 - Math.abs(side) * .21);
+            const full = figureHeight / bounds.height;
             const fit = Math.min(full, cell * (gathering ? 1.3 : 1) / bounds.width);
-            const scale = mobile && gathering ? full : portrait ? Math.max(fit, full * 0.84) : fit;
-            const top = portrait ? (height + bounds.height * scale) / 2 : height;
+            const scale = frame ? full * frame.zoom : mobile && gathering ? full : portrait ? Math.max(fit, full * 0.84) : fit;
+            const top = frame ? figureHeight * (1 - frame.top) : portrait ? (height + bounds.height * scale) / 2 : height;
+            const centre = bounds.x + bounds.width / 2 + (frame?.dx || 0) * bounds.height;
             skeleton.scaleX = skeleton.scaleY = scale * motion.scale;
-            skeleton.x = cell * (position + 0.5) - (bounds.x + bounds.width / 2) * skeleton.scaleX + motion.x;
+            skeleton.x = cell * (position + 0.5 + side * .06) - centre * skeleton.scaleX + motion.x;
             skeleton.y = top - (bounds.y + bounds.height) * skeleton.scaleY + motion.y;
             skeleton.updateWorldTransform();
             try {

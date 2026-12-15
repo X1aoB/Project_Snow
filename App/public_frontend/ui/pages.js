@@ -9,7 +9,7 @@ import { groupWritingOn, notificationsOn, notificationsReady, setGroupWriting, s
 const VERSION_NOTE = "非官方的同人应用，角色的话由 AI 生成，可能出错。";
 const signedIn = host => host.state.account?.signed_in === true;
 const creditOffered = host => host.state.config?.accounts?.voice_credit === true;
-const drawOffered = host => Boolean(host.state.config?.voice_draw?.characters?.length);
+import { privateVoice, hasVoices as drawOffered } from "/ui/voice-access.js";
 /** Saving a setting either works or puts the switch back and says so. */
 const save = action => async next => { try { return await action(next) !== false; } catch { toast("没有存上，请再试一次。"); return false; } };
 const left = time => { const hours = (time - Date.now()) / 3600000; return hours > 36 ? `还剩 ${Math.round(hours / 24)} 天` : hours > 1 ? `还剩 ${Math.round(hours)} 小时` : "快到期了"; };
@@ -83,7 +83,7 @@ async function viewPage(host) {
       row("动态效果", "系统开启「减少动态」时自动减弱。", segmented("动态效果", [["auto", "完整"], ["light", "轻量"], ["off", "关闭"]], motion, next => { host.localPreferences.setItem("project-snow-public:motion", next); host.applyMotionPreference(); }))),
     group(voice ? "声音与通知" : "通知",
       voice ? row("见面时用她的声音", "面对面时她开口就读出来，从声音额度里扣。所有语音都标注「AI 语音」。", toggle("见面时用她的声音", voice.automatic(), save(next => voice.setAutomatic(next)))) : null,
-      drawOffered(host) ? door("角色声音", "百炼 Key、给她抽声音", () => host.go("page", "voices")) : null,
+      drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "百炼 Key、给她抽声音", () => host.go("page", "voices")) : null,
       row("系统通知", notificationsReady() ? "页面在后台时，她来消息或约定到点会通知你，只显示是谁，不显示内容。" : "这个浏览器不支持系统通知。", toggle("系统通知", notificationsOn(host), save(next => setNotifications(host, next)), { disabled: !notificationsReady() })))];
 }
 
@@ -110,7 +110,7 @@ function mePage(host) {
     h("button.grp.card", { onclick: page("account") }, holder.content, h("div", {}, h("b", {}, me?.account.username || (me || !host.state.config?.accounts?.enabled ? "分析员" : "还没登录")), h("small", {}, me ? host.recordStatus() : host.state.config?.accounts?.enabled ? "登录或注册" : "")), icon("chev")),
     group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage")), creditOffered(host) ? door("声音额度", me?.credit ? `¥ ${(me.credit.available_micro / 1e6).toFixed(2)}` : "", page("voice")) : null, me?.account.role === "admin" ? door("账目", "", page("office")) : null),
     group("设置", door("通讯线路", state.credential === host.constants.LOCAL_DEMO_SESSION ? "接入 API" : host.configured() ? "已接通" : "还没有接通", page("line")), door("聊天", state.dayContinuityPreference === "start_today" ? "从今天开始" : "接着昨天聊", page("chat")),
-      drawOffered(host) ? door("角色声音", "声音复刻与抽奖", page("voices")) : null,
+      drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "声音复刻与抽奖", page("voices")) : null,
       door(nameOf(host, "view"), words(TONES, host.tonePreference()) + (view.textSize && view.textSize !== "normal" ? " · 字号已调" : ""), page("view")), door(nameOf(host, "account"), "", page("account")), door("隐私与关于", state.update ? "有更新" : "", page("about")))];
 }
 
@@ -118,7 +118,7 @@ const PAGES = { account: ["user", "账号与记录"], line: ["line", "通讯线�
 // Two names change with what the site offers: without accounts and without voices there is nothing to call them after.
 const nameOf = (host, id) => id === "account" && !host.state.config?.accounts?.enabled ? "聊天记录" : id === "view" && !creditOffered(host) ? "显示与通知" : PAGES[id]?.[1] || "我的";
 const offered = (host, name) => name === "voice" ? creditOffered(host) : name === "voices" ? drawOffered(host) : name === "office" ? host.state.account?.account?.role === "admin" : true;
-const REDRAWN_BY = { view: ["voices-changed"], voices: ["voices-changed", "line-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], voice: ["account-changed", "credit-changed"], me: ["account-changed", "line-changed", "cloud-changed", "credit-changed"] };
+const REDRAWN_BY = { view: ["voices-changed"], voices: ["voices-changed", "line-changed", "account-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], voice: ["account-changed", "credit-changed"], me: ["account-changed", "line-changed", "cloud-changed", "credit-changed"] };
 let run = 0, listening = false, shown = { name: "", redraw: null };
 
 export async function showPage(host, root, wanted, initiator = document.activeElement) {

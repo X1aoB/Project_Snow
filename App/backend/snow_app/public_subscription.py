@@ -431,7 +431,7 @@ class SubscriptionModel(StrictModel):
 
     id: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
     display_name: str = Field(min_length=1, max_length=200)
-    reasoning_efforts: list[ReasoningEffort] = Field(min_length=1, max_length=8)
+    reasoning_efforts: list[ReasoningEffort] = Field(min_length=1, max_length=9)
     default_reasoning_effort: ReasoningEffort
 
     @model_validator(mode="after")

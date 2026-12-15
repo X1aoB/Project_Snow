@@ -7,17 +7,20 @@ sends the text and the mark back. It does not expire, because what was said stay
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 import hashlib
 import hmac
 import json
 
 _DOMAIN = b"project-snow-spoken-line-1\x00"
 MARK_LENGTH = 40
+# Scoped to one administrator request. A mark alone never authorizes playback.
+owner_lines = ContextVar("owner_voice_marks", default=False)
 
 
 def speaking(settings) -> bool:
     """Whether any way of hearing her is switched on."""
-    return bool(getattr(settings, "voice_billing_v1", False) or getattr(settings, "voice_draw_v1", False))
+    return owner_lines.get() or bool(getattr(settings, "voice_billing_v1", False) or getattr(settings, "voice_draw_v1", False))
 
 
 def spoken(blocks) -> str:

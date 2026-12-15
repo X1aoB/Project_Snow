@@ -22,7 +22,7 @@ def render(infra: Path, sticker: bytes, secret: str) -> dict[str, bytes]:
     policy = (infra / "owner-access.caddy").read_text(encoding="utf-8")
     config = (infra / "Caddyfile").read_text(encoding="utf-8")
     if (template.count("__STICKER__") != 1 or template.count("<style>") != 1
-            or policy.count("__OWNER_TOKEN__") != 1 or policy.count("__STYLE_HASH__") != 1
+            or policy.count("__OWNER_TOKEN__") != 2 or policy.count("__STYLE_HASH__") != 1
             or "import /etc/project-snow-routing/owner/access.caddy" not in config):
         raise ValueError("Incomplete private site")
     css = template.split("<style>", 1)[1].split("</style>", 1)[0]
