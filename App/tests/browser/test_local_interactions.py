@@ -414,7 +414,7 @@ def test_a_sticker_by_itself_and_with_text_both_keep_the_senders_picture(visitor
     sprite = "/media/test/reaction.svg"
     page.route("**" + sprite, lambda route: route.fulfill(
         content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle r="24" cx="24" cy="24"/></svg>'))
-    sticker = dict(asset_id="fixture-wave", caption="挥手", section="角色", display_src=sprite, src=sprite, thumbnail_src=sprite)
+    sticker = dict(asset_id="fixture-wave", caption="挥手", section="角色", character_ids=[LIFU], display_src=sprite, src=sprite, thumbnail_src=sprite)
     catalog = site.app.state.chat_service.stickers
     monkeypatch.setattr(catalog, "list", lambda **kwargs: {"status": "ok", "stickers": [sticker], "total": 1, "next_cursor": None})
     monkeypatch.setattr(catalog, "resolve", lambda asset_id: sticker if asset_id == sticker["asset_id"] else None)

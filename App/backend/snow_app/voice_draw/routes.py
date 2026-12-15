@@ -11,7 +11,7 @@ import secrets
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictBool, StrictInt
 
 from ..public_contracts import StrictModel
 from ..voice_marks import is_hers
@@ -57,6 +57,7 @@ class SpeakRequest(VoiceRequest):
 class Candidate(StrictModel):
     voice: str = Field(pattern=_VOICE)
     clip: str = Field(min_length=1, max_length=128)
+    saved: StrictBool = False
     state: Literal["ready", "reviewing", "refused", "unknown"]
     at: StrictInt = Field(ge=0, le=2**53 - 1)
 
@@ -65,7 +66,8 @@ class Selection(StrictModel):
     kept: str = Field(default="", max_length=200)
     paused: bool = False
     pending: bool = False
-    hand: list[Candidate] = Field(default_factory=list, max_length=3)
+    kept_clip: str = Field(default="", max_length=128)
+    hand: list[Candidate] = Field(default_factory=list, max_length=12)
 
 
 class CollectionChange(Keyed):
@@ -117,8 +119,9 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
             raise _problem("voice_not_yours", 403)
         return voice
 
-    def audio(data: bytes) -> Response:
-        return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    def audio(data: bytes, words: str) -> Response:
+        return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store",
+                                                               "X-Snow-Voice-Characters": str(len(words))})
 
     if gate:
         from ..accounts.routes import signed_in
@@ -194,7 +197,8 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         voice = hers(found, payload.voice_id)
         await limit(request, "voice_preview_hour", 120)
         key = await key_of(request, payload.credential)
-        return audio(await vendor.speak(key, voice, found.lines[payload.line % len(found.lines)], found.tone("gentle")))
+        words = found.lines[payload.line % len(found.lines)]
+        return audio(await vendor.speak(key, voice, words, found.tone("gentle")), words)
 
     @app.post(PREFIX + "/speak")
     async def speak(request: Request, payload: SpeakRequest) -> Response:
@@ -206,7 +210,7 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
             raise _problem("line_not_hers", 403)
         await limit(request, "voice_speak_hour", 600)
         key = await key_of(request, payload.credential, (payload.character_id, voice))
-        return audio(await vendor.speak(key, voice, payload.text, found.tone(payload.style)))
+        return audio(await vendor.speak(key, voice, payload.text, found.tone(payload.style)), payload.text)
 
     @app.post(PREFIX + "/mine")
     async def mine(request: Request, payload: Keyed) -> dict:

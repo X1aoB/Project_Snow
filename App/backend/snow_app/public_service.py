@@ -217,6 +217,7 @@ def _history_turns(history: list[HistoryTurn]) -> list[dict[str, Any]]:
                         block.model_dump() for block in pending_user.content_blocks
                     ],
                     "content_blocks": [block.model_dump() for block in item.content_blocks],
+                    **({"expression_state": item.expression_state} if item.expression_state else {}),
                     "created_at": item.created_at,
                     "mode": "immersive",
                 }
@@ -1944,6 +1945,7 @@ class PublicChatService:
                         remember_session=False,
                         presence_arrival=True,
                         **({"system_arrival": True} if typed_arrival else {}),
+                        **({"improvise_encounter": True} if typed_arrival and request.arrival_mode == "encounter" else {}),
                         allow_dialogue_channel_transition=False,
                     )
                 budget = GenerationBudget(1 if typed_arrival else self.public_settings.max_provider_calls_per_action)

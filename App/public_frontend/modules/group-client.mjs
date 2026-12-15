@@ -1,4 +1,4 @@
-import {capability,clone,completeRounds,chatSnapshot,summarySnapshot,freezeDaySnapshot,wire,pending,errorPhase,GroupAssembler,bytes,requestByteLimit} from './group-protocol.mjs';
+import {capability,clone,completeRounds,chatSnapshot,summarySnapshot,MIN_SUMMARY_ROUNDS,freezeDaySnapshot,wire,pending,errorPhase,GroupAssembler,bytes,requestByteLimit} from './group-protocol.mjs';
 import {GroupStore} from './group-store.mjs';
 
 function safeError(value,fallback='invalid_response') {
@@ -52,7 +52,7 @@ export class GroupClient {
   constructor(host,{store=null,fetcher=fetch,requestTimeoutMs=120000}={}) {
     this.host=host;this.fetcher=fetcher;this.requestTimeoutMs=requestTimeoutMs;this.listeners=new Set();this.active=null;this.unresolved=false;this.summaryTimer=null;
     this.summaryIntents=new Set();this.summaryGeneration=0;this.closed=false;this.stopRequests=new Set();
-    this.store=store||new GroupStore({indexedDB:host.persistent?.()===false?null:globalThis.indexedDB,isWriter:host.isWriter,onMemory:()=>host.notice('浏览器不让保存群记录，关掉页面就没有了。')});
+    this.store=store||new GroupStore({database:host.storageName?.('project-snow-public-groups'),indexedDB:host.persistent?.()===false?null:globalThis.indexedDB,isWriter:host.isWriter,onMemory:()=>host.notice('浏览器不让保存群记录，关掉页面就没有了。')});
     this.ready=this.initialize();
   }
   async initialize(){
@@ -133,7 +133,7 @@ export class GroupClient {
       const snapshot=await freezeDaySnapshot(chatSnapshot(group,history,context,input));
       guardMeeting();
       if(input.reserveRound) await input.reserveRound(snapshot.envelope.chat.request_id);
-      const record=await this.store.begin(snapshot);
+      const record=await this.store.begin(snapshot, { voiceMembers: input.voiceMembers });
       try { guardMeeting(); }
       catch (error) {
         // The user left while IndexedDB was writing. No generation was submitted.
@@ -217,7 +217,12 @@ export class GroupClient {
     }finally{if(this.active?.controller===controller)this.active=null;await this.refresh(record);}
   }
   scheduleSummary(groupId) {
-    if(this.closed)return;this.summaryIntents.add(groupId);this.armSummary();
+    if(this.closed)return;
+    // The just-committed state bounds the number of eligible rounds. No
+    // background history read is needed if even that upper bound is too low.
+    const group=this.lastState?.groups.find(item=>item.groupId===groupId);
+    if(group && group.nextRoundSeq-1-group.summaryThroughSeq<MIN_SUMMARY_ROUNDS)return;
+    this.summaryIntents.add(groupId);this.armSummary();
   }
   armSummary() {
     if(this.closed||this.summaryTimer!==null||!this.summaryIntents.size)return;

@@ -143,6 +143,7 @@ def install_credit_routes(app: FastAPI, settings, gate: AccountGate, async_store
             raise VoiceError("voice_unavailable", 404)
         await limit(request, "voice_line", 300)
         audio = await desk.speak(owner, Wish(**payload.model_dump()))
-        return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store",
+                                                                 "X-Snow-Voice-Characters": str(len(payload.text))})
 
     return finance

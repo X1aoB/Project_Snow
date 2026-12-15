@@ -2,6 +2,7 @@
 // 普通的文字消息不能拿来读。声音来自你在她资料卡里抽到的那个（用你自己的百炼账号），或者站内的声音额度。
 // 合成过的存在这台设备上，再听不花钱。
 // 页面不能播放 blob 地址（安全策略），所以用 Web Audio 解码；顺便按声音大小带动嘴型。
+import { voiceReceipt } from "/ui/voice-usage.js";
 import { speechTimeline } from "/modules/speech-timeline.js";
 import { ask, icon, iconMarkup, toast } from "/ui/dom.js";
 
@@ -39,7 +40,12 @@ export async function startVoice(host) {
   const canSpeak = id => voices ? Boolean(voices.keptVoice(host, id) && voices.voiceLine(host) && voices.autoAllowed(host)) : credit.has(id) && Boolean(host.state.account?.signed_in);
   const { localPreferences: storage } = host, read = (key, fallback) => { try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; } }, write = (key, value) => storage.setItem(key, JSON.stringify(value));
   const lengths = new Map(read(INDEX, []).map(item => [item.key, item])); // Also says which lines are free to hear again.
-  let context = null, current = null;
+  const fileCache = host.storageName?.(FILES) || FILES;
+  let context = null, current = null, cacheEpoch = 0;
+  function cacheGuard() {
+    const epoch = cacheEpoch, session = host.state.account?.session_id;
+    return () => epoch === cacheEpoch && session === host.state.account?.session_id && !host.state.changingAccount;
+  }
   // Recordings made a moment ago, also for browsers that keep no files; and the ones still being made.
   const fresh = new Map(), making = new Map(), prepareFailures = new Map(), transcripts = new Map();
   const hold = (key, audio) => { fresh.delete(key); fresh.set(key, audio); for (const old of fresh.keys()) { if (fresh.size <= 6) break; fresh.delete(old); } };
@@ -57,29 +63,36 @@ export async function startVoice(host) {
 
   // ---------- 录音 ----------
   const address = key => `/voice-files/${encodeURIComponent(key)}`;
-  async function keep(key, audio, seconds) {
+  async function keep(key, audio, seconds, valid) {
     if (!("caches" in window)) return;
     try {
-      const files = await caches.open(FILES);
+      const files = await caches.open(fileCache);
+      if (!valid()) return;
       await files.put(address(key), new Response(audio, { headers: { "Content-Type": "audio/wav" } }));
+      if (!valid()) { await files.delete(address(key)); return; }
       lengths.delete(key);
       lengths.set(key, { key, size: audio.byteLength, seconds });
       let total = [...lengths.values()].reduce((sum, item) => sum + item.size, 0);
       for (const item of lengths.values()) { if (total <= LIMIT) break; total -= item.size; lengths.delete(item.key); await files.delete(address(item.key)); }
-      write(INDEX, [...lengths.values()]);
+      if (valid()) write(INDEX, [...lengths.values()]);
     } catch { /* Full or private storage: the line can still be heard now. */ }
   }
-  const kept = async key => "caches" in window && lengths.has(key) ? (await (await caches.open(FILES)).match(address(key)))?.arrayBuffer() : undefined;
+  const kept = async key => "caches" in window && lengths.has(key) ? (await (await caches.open(fileCache)).match(address(key)))?.arrayBuffer() : undefined;
   async function buy(item, automatic = false, wanted) {
     if (voices) return voices.speak(host, item, { automatic, wanted });
     for (let attempt = 0; ; attempt += 1) {
       const takes = read(TAKES, {}), take = takes[item.key] || 0;
+      const receipt = voiceReceipt(host, item.characterId, "speech", `${item.requestId}:${item.index}:${take}`);
       let response;
       try {
         response = await fetch("/public/v2/voice/speak", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ character_id: item.characterId, request_id: item.requestId, utterance_index: item.index, text: item.text, proof: item.proof, take }) });
-      } catch { throw Error("network"); }
-      if (response.ok) return response.arrayBuffer();
+      } catch { receipt(null); throw Error("network"); }
+      if (response.ok) {
+        const data = await response.arrayBuffer().catch(() => { receipt(null); throw Error("network"); });
+        receipt(response, item.text);
+        return data;
+      }
       const code = (await response.json().catch(() => null))?.detail?.code || "network", again = () => write(TAKES, Object.fromEntries([...Object.entries({ ...takes, [item.key]: take + 1 })].slice(-200)));
       // The same request asks for the same recording; only a finished or refused one needs a new number.
       if (code === "voice_in_progress" && attempt < 20) { await new Promise(resolve => setTimeout(resolve, 1500)); continue; }
@@ -89,6 +102,7 @@ export async function startVoice(host) {
         again();
         continue;
       }
+      if (["network", "voice_result_unknown", "voice_in_progress"].includes(code)) receipt(null);
       throw Error(code);
     }
   }
@@ -118,6 +132,7 @@ export async function startVoice(host) {
   const autoReady = id => automatic() && canSpeak(id) && playable();
   async function play(item, { mouth = null, automatic = false, sync = false, cachedOnly = false } = {}) {
     hush();
+    const valid = cacheGuard();
     // Browsers only let sound start from a click, so the context is opened inside it.
     let done;
     const finished = new Promise(resolve => { done = resolve; }), mine = current = { key: item.key, characterId: item.characterId, loading: true, mouth, done, finished, watch: 0, automatic };
@@ -144,7 +159,7 @@ export async function startVoice(host) {
       if (!saved && (cachedOnly || mine.automatic && !autoReady(item.characterId))) throw Error("cancelled");
       const audio = saved || await buy(item, mine.automatic, () => current === mine && (!mine.automatic || autoReady(item.characterId)));
       const buffer = await context.decodeAudioData(audio.slice(0));
-      if (!saved) { hold(item.key, audio); await keep(item.key, audio, buffer.duration); if (!voices) host.emit("credit-changed", {}); }
+      if (!saved && valid()) { hold(item.key, audio); await keep(item.key, audio, buffer.duration, valid); if (!voices) host.emit("credit-changed", {}); }
       if (current !== mine) return;
       if (mine.automatic && !autoReady(item.characterId)) throw Error("cancelled");
       const source = context.createBufferSource(), analyser = context.createAnalyser(), wave = new Float32Array(1024);
@@ -199,16 +214,19 @@ export async function startVoice(host) {
     if (lengths.has(item.key) || fresh.has(item.key)) return Promise.resolve(true);
     if (prepareFailures.has(item.key)) return Promise.resolve(false);
     if (!making.has(item.key)) {
+      const valid = cacheGuard();
       const work = (async () => {
         try {
-          const audio = await buy(item, true, () => !forStage || autoReady(item.characterId));
+          const audio = await buy(item, true, () => valid() && (!forStage || autoReady(item.characterId)));
           context ||= new AudioContext();
           const buffer = await context.decodeAudioData(audio.slice(0));
+          if (!valid()) return false;
           hold(item.key, audio);
-          await keep(item.key, audio, buffer.duration);
+          await keep(item.key, audio, buffer.duration, valid);
           if (!voices) host.emit("credit-changed", {});
           return true;
         } catch (error) {
+          if (!valid()) return false;
           prepareFailures.set(item.key, error.message || "network");
           if (prepareFailures.size > 64) prepareFailures.delete(prepareFailures.keys().next().value);
           return false;
@@ -250,13 +268,19 @@ export async function startVoice(host) {
     changed();
     await new Promise(resolve => setTimeout(resolve, 380));
     if (transcripts.get(id) !== "pending") return;
-    if (host.state.selected !== message.characterId || epoch !== host.state.historyEpoch || session !== host.state.account?.session_id) {
+    const inPlace = () => epoch === host.state.historyEpoch && session === host.state.account?.session_id &&
+      (message.groupId ? host.groups()?.selectedId === message.groupId && !host.groups()?.gathering :
+        !host.groups()?.visible && host.state.selected === message.characterId);
+    if (!inPlace()) {
       transcripts.delete(id);
     } else {
       try {
-        const saved = await host.storeGet("messages", id);
+        const saved = message.groupId
+          ? (await host.groups().client.store.state(message.groupId)).messages.find(row => row.id === id && row.groupId === message.groupId)
+          : await host.storeGet("messages", id);
         if (transcripts.get(id) !== "pending") return;
-        transcripts.set(id, saved?.requestId === message.requestId && spoken(saved.contentBlocks) ? "open" : "failed");
+        if (!inPlace()) { transcripts.delete(id); return; }
+        transcripts.set(id, saved?.characterId === message.characterId && saved.requestId === message.requestId && spoken(saved.contentBlocks) ? "open" : "failed");
       } catch { if (transcripts.get(id) === "pending") transcripts.set(id, "failed"); }
     }
     changed();
@@ -294,7 +318,7 @@ export async function startVoice(host) {
     /** Record on receipt. Listening always requires a tap. */
     arrived(message) {
       const item = lineOf(message);
-      if (!item || !canSpeak(item.characterId)) return;
+      if (!item || !canSpeak(item.characterId) || (voices && !automatic())) return;
       void prepare(item);
     },
     /** Her first words face to face: recorded before the curtain goes up, so voice and words come together. */
@@ -334,7 +358,13 @@ export async function startVoice(host) {
     },
     finished: () => current?.finished || Promise.resolve(),
     leave: () => { stageLine = null; hush(); },
-    async forget() { hush(); lengths.clear(); fresh.clear(); prepareFailures.clear(); transcripts.clear(); storage.removeItem(INDEX); if ("caches" in window) await caches.delete(FILES); } };
+    async forget() {
+      cacheEpoch++;
+      hush();
+      lengths.clear(); fresh.clear(); prepareFailures.clear(); transcripts.clear(); heard.clear();
+      storage.removeItem(INDEX);
+      try { if ("caches" in window) await caches.delete(fileCache); } catch { /* Browser storage may be disabled. */ }
+    } };
   addEventListener("pagehide", () => hush());
   document.addEventListener("visibilitychange", () => { if (document.hidden) hush(); });
   host.on("history-cleared", ({ all }) => { if (all) void window.projectSnowVoice.forget(); });

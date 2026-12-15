@@ -110,9 +110,16 @@ class HistoryTurn(StrictModel):
     communication_channel: Literal["text", "in_person"] = "text"
     content_blocks: list[ContentBlock] = Field(default_factory=list, max_length=8)
     created_at: str = Field(default="", max_length=64)
+    # Omit absent metadata so pre-upgrade replay hashes remain stable.
+    expression_state: str | None = Field(default=None, max_length=32, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def normalize_content(self) -> "HistoryTurn":
+        if self.expression_state is not None:
+            from .public_media import EXPRESSION_STATES
+            if (self.role != "assistant" or self.communication_channel != "in_person"
+                    or self.expression_state not in EXPRESSION_STATES):
+                raise ValueError("invalid face-to-face expression")
         blocks, rendered = _normalize_blocks(
             self.communication_channel,
             self.content_blocks,
@@ -268,6 +275,9 @@ class PresenceArrivalV2Request(PresenceArrivalRequest):
     # and validates it before admission; credentials are never business hashes.
     credential: str = Field(default="", max_length=8192)
     arrival_ticket: str = Field(min_length=1, max_length=2048)
+    # Absent in existing snapshots. Only a verified join can request the
+    # improvised opening, with the same admission, ticket and one-call budget.
+    arrival_mode: Literal["encounter"] | None = Field(default=None, exclude_if=lambda value: value is None)
     segment_id: UUID
     session_context_package: str = Field(min_length=1, max_length=8192)
 

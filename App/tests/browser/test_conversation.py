@@ -103,10 +103,19 @@ def test_one_tab_writes_and_the_other_can_take_over(visitor):
     second = me.open()
     second.locator(".banners").get_by_text("另一个标签页正在使用").wait_for()
     assert me.run("return host.state.writerOwned", page=second) is False
+    # Interleave a selection with the handoff, while group recovery still
+    # owns the new lock but has not reloaded either archive.
+    me.run("""const groups = host.groups(), take = groups.writerChanged.bind(groups);
+        groups.writerChanged = async owned => {
+            if (owned) await new Promise(resolve => { window.releaseGroups = resolve; });
+            return take(owned);
+        };""", page=second)
     second.get_by_role("button", name="在这里继续").click()
-    me.until("return host.state.writerOwned", page=second)
+    me.until("return host.state.writerOwned && !!window.releaseGroups", page=second)
     me.until("return !host.state.writerOwned")
-    me.run("await host.openCharacter(value)", LIFU, page=second)
+    me.run("""window.opening = host.openCharacter(value);
+        window.releaseGroups();
+        await window.opening;""", LIFU, page=second)
     second.locator("#message-input").fill("我换到这边了")
     second.locator("#send-message").click()
     second.locator("#timeline").get_by_text("我听见了：我换到这边了").wait_for()

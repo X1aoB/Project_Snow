@@ -2,7 +2,7 @@ import { dayKey, h, icon, toast } from "/ui/dom.js";
 import { sceneCards, roll } from "/modules/activity-deck.js";
 import { saveRound } from "/modules/activity-journal.js";
 import { finish, invoke } from "/modules/activity-turn.js";
-import { abandon, action, back, checkPending, compose, guard, landscape, lineNodes, modePicker, nameOf, nearby, needsLine, newRound, person, quiet } from "/ui/activity-parts.js";
+import { abandon, action, back, checkPending, compose, guard, landscape, lineNodes, modePicker, nameOf, needsLine, newRound, person, quiet } from "/ui/activity-parts.js";
 
 const label = item => item?.display_name || item?.location_name || item?.name;
 const present = (ctx, place) => place && ctx.host.here() === place && ctx.host.worldPresence()[ctx.round.people[0]]?.location === place;
@@ -11,28 +11,15 @@ const demo = host => host.state.credential === host.constants.LOCAL_DEMO_SESSION
 const sceneCharge = (host, date) => !host.configured() || demo(host) ? 0 : date ? 3 : 1;
 const stopped = "地点或日程发生了变化，本次没有增加新的足迹。";
 
-export function openOuting(ctx, { date, preset, event }) {
-  const host = ctx.host;
+export function openOuting(ctx, { date, preset }) {
   if (!ctx.round) {
     if (needsLine(ctx)) return;
-    if (date) {
-      ctx.round = { ...newRound(ctx, "date", "date:" + date, [date]), stops: [], preset };
-    } else {
-      const fresh = nearby(host, ctx.book.value).find(item => item.slot === event.slot);
-      if (!fresh) { ctx.go({}); return toast("她的日程更新了，看看别的地点吧。"); }
-      ctx.round = { ...newRound(ctx, "encounter", "encounter", [event.cid]), slot: event.slot,
-        place: event.place, card: event.id, title: event.title, question: event.text, options: event.options, stops: [] };
-    }
+    ctx.round = { ...newRound(ctx, "date", "date:" + date, [date]), stops: [], preset };
   }
   const r = ctx.round;
-  if (event && r.slot !== event.slot) {
-    return ctx.show("还有一段偶遇", [top(ctx, r.place, r.title),
-      quiet("和" + ctx.name(r.people[0]) + "的偶遇还没结束。结束或保存这段经历后，可以再从地图出发。")],
-      [back(ctx), action(ctx, "继续上次", () => ctx.go({resume:r.id}))]);
-  }
   if (checkPending(ctx, () => react(ctx, true))) return;
   if (r.day !== dayKey() && !["after","ended"].includes(r.phase)) return ended(ctx, "新的一天开始了，旧约定已结束。");
-  if (r.phase === "setup") return r.kind === "date" ? choosePlace(ctx) : encounter(ctx);
+  if (r.phase === "setup") return choosePlace(ctx);
   if (r.phase === "inviting") return invitation(ctx);
   if (r.phase === "meeting") return meetup(ctx);
   if (r.phase === "after") return after(ctx);
@@ -137,17 +124,6 @@ function meetup(ctx) {
   ctx.show("她答应了", [top(ctx, r.place, "约定见面"), quiet("她在这里等你。赴约后才会留下这一站的记录。"),
     !demo(host) && quiet("见面回应最多调用 1 次。")], [abandon(ctx), action(ctx, "前往赴约", () => visit(ctx))]);
 }
-function encounter(ctx) {
-  const { round:r } = ctx;
-  const depart = async () => {
-      if (r.slot !== [dayKey(), ctx.host.currentPeriod(), r.place, r.people[0]].join("|") || waiting(ctx)) return ended(ctx, stopped);
-      if (!r.version) await saveRound(ctx.host, ctx.book, r);
-      return visit(ctx);
-  };
-  if (!r.version && !r.online && !sceneCharge(ctx.host, false) && !ctx.busy && !ctx.host.busy()) return void ctx.act(depart);
-  ctx.show("基地偶遇", [top(ctx, r.place, r.title), h("p", {}, r.question), cost(ctx, false).node],
-    [back(ctx), action(ctx, "过去看看", depart)]);
-}
 async function visit(ctx) {
   const { host, round:r } = ctx, cid = r.people[0];
   if (host.busy()) return toast("等她说完再出发。");
@@ -176,36 +152,17 @@ async function arrive(ctx) {
   if (r.improvise && ctx.isOpen()) return react(ctx);
   scene(ctx);
 }
-function enterEncounter(ctx) {
-  const { host, round:r } = ctx;
-  if (ctx.onStage || r.kind !== "encounter" || !ctx.isOpen()) return false;
-  if (!present(ctx, r.place) || host.state.selected !== r.people[0] || host.currentThread()?.channel !== "in_person"
-      || document.getElementById("chat-app").dataset.surface !== "in_person:") {
-    ctx.show(r.title, [quiet("偶遇已暂停。回到" + r.place + "、见到" + ctx.name(r.people[0]) + "后可以接着聊。")],
-      [abandon(ctx), r.stops.length > 0 && host.canRecordNotebook() ? action(ctx, "记入手账", () => keep(ctx)) :
-        action(ctx, "回到她身边", async () => {
-          if (host.presenceOf(r.people[0]).location !== r.place || waiting(ctx)) return ended(ctx, stopped);
-          if (await host.visitCharacter(r.people[0])) scene(ctx);
-        })]);
-    return true;
-  }
-  ctx.box.close();
-  void host.openActivities({ resume:r.id, onStage:true });
-  return true;
-}
 function scene(ctx) {
   const { round:r } = ctx;
-  if (enterEncounter(ctx)) return;
   if (!present(ctx, r.place)) return ended(ctx, stopped);
   const choose = async text => {
     if (!present(ctx, r.place) || dayKey() !== r.day) return ended(ctx, stopped);
     r.lines = [{ cid:"", text }];
     return react(ctx);
   };
-  ctx.show(ctx.onStage ? "偶遇 · " + r.title : nameOf(r.kind), [!ctx.onStage && top(ctx, r.place, r.title), h("p.play-story", {}, r.question),
+  ctx.show(nameOf(r.kind), [top(ctx, r.place, r.title), h("p.play-story", {}, r.question),
     h("div.play-options", {}, r.options.map(text => action(ctx, text, () => choose(text), "soft"))),
-    ctx.onStage ? h("details.play-custom", {}, h("summary", {}, "自己回应这次偶遇"), compose(ctx, "也可以自己说，或写一个动作", choose)) :
-      compose(ctx, "也可以自己说，或写一个动作", choose), r.warning && quiet(r.warning),
+    compose(ctx, "也可以自己说，或写一个动作", choose), r.warning && quiet(r.warning),
     quiet(r.online ? "选择后调用 1 次角色回应。" : "本地模拟回应")],
     [abandon(ctx), r.stops.length > 0 && action(ctx, "到这里就好", () => keep(ctx))]);
 }
@@ -233,10 +190,9 @@ async function react(ctx, recovering = false) {
 }
 function after(ctx) {
   const { round:r } = ctx;
-  if (enterEncounter(ctx)) return;
   const more = r.kind === "date" && r.stops.length < 3 && dayKey() === r.day && present(ctx, r.place);
   const save = ctx.host.canRecordNotebook() && action(ctx, r.kind === "date" ? "结束并记入手账" : "记入手账", () => keep(ctx), more ? "soft" : "primary");
-  ctx.show(r.title, [!ctx.onStage && top(ctx, r.place, r.kind === "date" ? "同行 " + r.stops.length + " 站" : "偶遇"),
+  ctx.show(r.title, [top(ctx, r.place, "同行 " + r.stops.length + " 站"),
     lineNodes(ctx, r.lines), r.warning && quiet(r.warning),
     !save && quiet("登录或接通 API 后才能记入手账。"),
     quiet(r.online ? "剧情与回应已调用 " + r.calls + " 次" + (r.unknown ? " · 有结果待核对" : "") : "本地模拟回应"),

@@ -58,6 +58,44 @@ def test_the_chosen_amount_survives_a_redraw(visitor):
     assert me.page.locator(".pay-foot .btn").inner_text() == "充值 ¥ 1"
 
 
+VOICE_TOTALS = """const {voiceUsage}=await import('/ui/voice-usage.js'), {dayKey}=await import('/ui/dom.js');
+const {total}=await voiceUsage(host,new Set([dayKey()]));
+return [total.speech,total.uncertain,total.characters];"""
+
+
+def test_clearing_a_second_users_voice_files_leaves_the_first_users_cache_and_usage(visitor):
+    from tests.browser.test_account_spaces import sign_out
+    from tests.browser.test_account import fill_in
+
+    me = visitor(phone=True)
+    first = register(me)
+    me.until("return !!window.projectSnowVoice && !host.state.changingAccount")
+    put = """const name=host.storageName('project-snow-voice-1'), cache=await caches.open(name);
+        await cache.put('/voice-files/test', new Response(value));return name;"""
+    key = me.run(put, "first")
+    me.run("""const {voiceReceipt}=await import('/ui/voice-usage.js');
+        const bill=voiceReceipt(host,value,'speech','sample');
+        bill(null);bill(new Response(),'不重复');
+        voiceReceipt(host,value,'speech','sample')(new Response(),'确认');
+        voiceReceipt(host,value,'speech','sample')(new Response(),'不重复');
+        """, LIFU)
+    assert me.run(VOICE_TOTALS) == [1, 0, 2]
+    sign_out(me)
+    register(me)
+    me.until("return !!window.projectSnowVoice && !host.state.changingAccount")
+    second_key = me.run(put, "second")
+    assert key != second_key and me.run(VOICE_TOTALS) == [0, 0, 0]
+    me.run("await window.projectSnowVoice.forget()")
+    assert me.run("return await caches.has(value[0]) && !await caches.has(value[1])", [key, second_key])
+    sign_out(me)
+    with me.page.expect_event("domcontentloaded"):
+        fill_in(me, first)
+    me.started()
+    assert me.run(VOICE_TOTALS) == [1, 0, 2]
+    assert me.run("""const cache=await caches.open(host.storageName('project-snow-voice-1'));
+        return await (await cache.match('/voice-files/test')).text()""") == "first"
+
+
 def test_the_first_time_costs_and_every_other_time_is_free(listener, site):
     me = listener(expected=("410 /public/v2/scene/action",))  # when the reload cut off the question where she is
     ask_for_voice(me)  # recorded as it comes in, and paid for then
@@ -71,6 +109,8 @@ def test_the_first_time_costs_and_every_other_time_is_free(listener, site):
     me.page.locator(".voice-note").click()
     me.page.locator(".voice-note.on:not(.loading)").wait_for()
     assert site.count("speech") == 1 and me.run(CREDIT) == [left, 0, paid]
+    charged, unknown, characters = me.run(VOICE_TOTALS)
+    assert (charged, unknown) == (1, 0) and characters > 0
 
 
 def test_a_recording_that_got_lost_on_the_way_is_not_paid_twice(listener, site):
@@ -82,6 +122,8 @@ def test_a_recording_that_got_lost_on_the_way_is_not_paid_twice(listener, site):
     me.page.locator(".voice-note").click()
     me.page.wait_for_timeout(600)
     assert site.count("speech") == 1 and me.run(CREDIT)[2] == paid > 0
+    confirmed, uncertain, characters = me.run(VOICE_TOTALS)
+    assert (confirmed, uncertain) == (1, 0) and characters > 0
 
 
 def test_nothing_is_asked_of_the_supplier_without_credit_or_an_account(listener, visitor, site):

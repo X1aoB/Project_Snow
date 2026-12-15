@@ -99,9 +99,7 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
       signedIn ? h("small", {}, "我同意", h("button.link", { onclick: event => { event.preventDefault(); void import("/ui/legal.js").then(module => module.openDocument("key_hosting")); } }, "《API Key 托管说明》")) : h("small", {}, "登录后可用")),
     signedIn ? null : h("span.hint", { id: "hosting-hint", role: "tooltip" }, "分析员，请先登录后再使用哦～"));
   const advanced = h("div.advanced", { hidden: !relay }, relay ? null : h("label.named", {}, "型号", h("span.field", {}, model)), h("div.named", {}, "Key 保存多久", duration),
-    relay || !(relayOffered || host.subscription.enabled()) ? null : h("div.named", {}, "其他接入方式", h("div.others", {},
-      relayOffered && h("button.btn.sm", { onclick: () => { box.close(); void openConnect(host, { relay: true }); } }, "中转站"),
-      host.subscription.enabled() && h("button.btn.sm", { onclick: () => { box.close(); void import("/ui/codex.js").then(module => module.openCodex(host)); } }, "Codex 订阅"))));
+    !relay && relayOffered ? h("button.btn.sm", { type: "button", onclick: () => { box.close(); void openConnect(host, { relay: true }); } }, "中转站") : null);
   const expand = h("button.link.small", { "aria-expanded": "false", onclick: () => { advanced.hidden = !advanced.hidden; expand.setAttribute("aria-expanded", String(!advanced.hidden)); } }, `高级：指定型号 · 保存多久${relayOffered ? " · 中转站" : ""}`, icon("down"));
   const step = (number, text, extra) => h("div.step", {}, h("i", {}, number), text, extra);
   const form = h("form", { id: "connect-form", className: "stack", noValidate: true },
@@ -111,6 +109,10 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
         for (const dialog of document.querySelectorAll("dialog.activity-sheet[open],dialog[open]:has(.play-people)")) dialog.close();
         host.go("page", "account");
       } }, "请登录", icon("chev"))),
+    !relay && host.subscription.enabled() && h("button.btn.codex-door", { type: "button", onclick: () => {
+      box.close();
+      void import("/ui/codex.js").then(module => module.openCodex(host));
+    } }, "用 Codex 订阅连接", icon("chev")),
     relay ? [step("1", "中转站地址"), h("label.field", {}, base), h("p.note", {}, "中转站是别人开的服务，你的 Key 和聊天内容都会经过它，请只用信得过的。")]
       : [step("1", "选择厂商"), providers, more, caveat],
     step("2", "粘贴 API Key", relay ? null : get), h("label.field.key", {}, key, reveal), relay && h("label.named", {}, "型号", h("span.field", {}, model)), human, error,

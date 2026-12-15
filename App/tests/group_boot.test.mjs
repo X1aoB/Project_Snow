@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const app=readFileSync(new URL('../public_frontend/app.js',import.meta.url),'utf8');
-const gate=app.slice(app.indexOf('let groupSupportNotice ='),app.indexOf('async function installGroupSupport('));
+const storage=app.slice(app.indexOf('const storageName ='),app.indexOf('const deviceSetting ='));
+const gate=storage + app.slice(app.indexOf('let groupSupportNotice ='),app.indexOf('async function installGroupSupport('));
 const caps={protocol:'public-group-chat-v1',summary_protocol:'public-group-summary-v1',enabled:false,gathering_enabled:false};
 function setup({factory={databases:async()=>[]},failure=false,marker=false,writer=true}={}){
   const calls={installs:0,closed:0,memory:0,begin:0,finish:0,notices:[]};
-  const ctx={setTimeout,clearTimeout,activityJournal:null,host:{},indexedDB:factory,groupsRuntime:null,writerOwnershipGeneration:0,historyClearPending:null,state:{writerOwned:writer},renderCharacters(){},
+  const ctx={accountSpace:null,setTimeout,clearTimeout,activityJournal:null,host:{},indexedDB:factory,groupsRuntime:null,writerOwnershipGeneration:0,historyClearPending:null,state:{writerOwned:writer},renderCharacters(){},
     storeGet:async()=>marker?{pending:true}:null,$:()=>null,
     useMemoryStorage:()=>calls.memory++,showBanner:text=>calls.notices.push(text),
     installGroupSupport:async(config,required)=>{calls.installs++;calls.required=required;if(failure)throw Error('synthetic import/init failure');
@@ -19,6 +20,14 @@ function setup({factory={databases:async()=>[]},failure=false,marker=false,write
 test('both disabled on a fresh origin never open/create the group DB or install any module',async()=>{
   const x=setup({factory:{databases:async()=>[{name:'project-snow-public',version:4}],open:()=>{throw Error('must not open');}}});
   assert.equal(await x.run(),true);assert.equal(x.calls.installs,0);assert.equal(x.calls.notices.length,0);
+});
+test('a disabled group gate never opens another account’s default archive',async()=>{
+  let opened=false;
+  const x=setup({factory:{databases:async()=>[{name:'project-snow-public-groups'}],open(){opened=true;throw Error('other owner');}}});
+  x.ctx.accountSpace={name:':'+ 'f'.repeat(32)};
+  assert.equal(await x.run(),true);
+  assert.equal(opened,false);
+  assert.equal(x.calls.installs,0);
 });
 test('each valid capability independently loads groups; unsupported protocols do not',async()=>{
   for(const key of ['enabled','gathering_enabled']){const x=setup();await x.ctx.ensureGroupSupport({...caps,[key]:true});assert.equal(x.calls.installs,1);}

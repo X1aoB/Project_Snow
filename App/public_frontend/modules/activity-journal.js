@@ -1,7 +1,7 @@
 // One writer, one local notebook per owner. Never merge into synced chat rows or export API credentials.
 const keyOf = host => {
   const me = host.state.account;
-  return "activity_book_v1:" + (me?.signed_in ? me.records?.owner_tag || "session-" + me.session_id : "guest");
+  return "activity_book_v1:" + (me?.signed_in ? me.records?.owner_tag || me.history_scope || "session-" + me.session_id : "guest");
 };
 const empty = () => ({ entries: [], rounds: [], seen: [] });
 const current = new WeakMap();
@@ -94,7 +94,8 @@ export function saveRound(host, book, round, { remove = false, entry = null } = 
 export async function clearActivities(host, streams) {
   await ensureBook(host);
   const book = session(host);
-  const remove = item => streams.includes(item.scope) || item.people.some(id => streams.includes("thread:" + id));
+  const remove = item => streams.includes(item.scope) || item.room?.id && streams.includes("group:" + item.room.id)
+    || [...item.people, ...(item.room?.members || [])].some(id => streams.includes("thread:" + id));
   if (!["entries", "rounds", "seen"].some(name => book.value[name].some(remove))) return;
   await writeBook(host, book, value => {
     for (const name of ["entries", "rounds", "seen"]) value[name] = value[name].filter(item => !remove(item));

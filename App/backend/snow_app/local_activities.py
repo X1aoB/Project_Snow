@@ -17,7 +17,8 @@ from .group_delivery import GroupGenerationBudget
 from .group_generation import BudgetedProvider, GroupSources, usage_receipt
 from .manual_memory import _PRIVATE
 from .model_catalogue import incompatible_model
-from .public_contracts import SessionMemory, StrictModel
+from .public_contracts import ReasoningEffort, SessionMemory, StrictModel
+from .public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER
 from .public_providers import provider_spec, simple_completion
 from .public_security import input_safety_category, safe_output, verify_state, PublicSecurityError
 from .session_context import sign_session_memory
@@ -44,6 +45,7 @@ class Play(Receipt):
     period: str = Field(default="", max_length=12)
     model: str = Field(min_length=1, max_length=200)
     provider: str = Field(min_length=1, max_length=64)
+    reasoning_effort: ReasoningEffort | None = Field(default=None, exclude_if=lambda value: value is None)
     credential: str = Field(min_length=20, max_length=8192)
 
 
@@ -65,13 +67,22 @@ def validate_people(data, sources):
         fail()
 
 
-def validate_play(data, sources):
+def validate_play(data, sources, broker=None):
     validate_people(data, sources)
+    subscription = data.provider.casefold() == SUBSCRIPTION_PROVIDER
+    if subscription:
+        # The owner selected a specific effort from a paired tab. Never
+        # silently choose a different effort or default back to a paid API.
+        if (not broker or not broker.enabled or not data.reasoning_effort
+                or data.kind not in {"match", "poll", "truth", "story"}):
+            fail()
+    elif data.reasoning_effort is not None:
+        fail("reasoning_effort_not_supported")
     options = data.kind in {"match", "poll"}
     if (data.phase == "react" and data.kind in {"truth", "story"} and len(data.participants) != 1
             or options and (data.published or len(data.options) < 2 or len(set(data.options)) != len(data.options))
             or not options and data.options or data.phase == "topic" and data.published
-            or data.provider.casefold() == "codex_subscription" or incompatible_model(data.model)):
+            or incompatible_model(data.model)):
         fail()
     for value in (data.place, data.period, data.question, *data.options, *data.published):
         if input_safety_category(value) or _PRIVATE.search(value):
@@ -143,7 +154,12 @@ def parse(raw, data):
 
 async def generate(data, sources, spec, key, charge, budgets, receipts):
     # Independent ballots can overlap. A story step always has exactly one speaker.
-    slots = asyncio.Semaphore(2)
+    # A desktop connector can process only one turn at a time. Each voter
+    # keeps a separate context. Stay inside the same 99-second client request
+    # and stop dispatching before a lost response might be mistaken for a retry.
+    subscription = data.provider.casefold() == SUBSCRIPTION_PROVIDER
+    slots = asyncio.Semaphore(1 if subscription else 2)
+    deadline = asyncio.get_running_loop().time() + 88
     halted = asyncio.Event()
 
     async def one(cid):
@@ -167,8 +183,12 @@ async def generate(data, sources, spec, key, charge, budgets, receipts):
         try:
             if halted.is_set():
                 return None
+            timeout = deadline - asyncio.get_running_loop().time() if subscription else 30
+            if timeout < 2:
+                halted.set()
+                return None
             raw, receipt = await simple_completion(spec, key, data.model, client=client,
-                max_tokens=600, timeout=30, max_provider_http_calls=1,
+                max_tokens=600, timeout=timeout, max_provider_http_calls=1, reasoning_effort=data.reasoning_effort,
                 system_prompt=system, user_prompt=prompt)
         finally:
             sources.public.gate.release()
@@ -215,7 +235,7 @@ def journal_receipts(data, settings, sources, subject):
     return result
 
 
-def install(app, settings, public, store, *, open_credential, relay_spec, acquire, release, claim, complete, drop, production=False):
+def install(app, settings, public, store, *, open_credential, relay_spec, acquire, release, claim, complete, drop, production=False, broker=None):
     sources = GroupSources(public)
 
     def subject_for(request, *, online=False):
@@ -243,7 +263,7 @@ def install(app, settings, public, store, *, open_credential, relay_spec, acquir
     @app.post("/public/v2/activities/play")
     async def play(data: Play, request: Request):
         subject = subject_for(request, online=True)
-        validate_play(data, sources)
+        validate_play(data, sources, broker)
         spec = provider_spec(data.provider, settings.enabled_providers)
         claims = await open_credential(request, data.credential, spec.provider_id)
         if not claims.get("api_key"):
@@ -271,6 +291,8 @@ def install(app, settings, public, store, *, open_credential, relay_spec, acquir
             if status != "claimed":
                 fail("request_id_conflict" if status == "conflict" else "request_in_progress", 409)
             claimed = True
+            if spec.provider_id == SUBSCRIPTION_PROVIDER:
+                broker.preflight(str(claims["api_key"]), data.model, data.reasoning_effort)
             await store.call("consume_limits", subject, [("chat_hour", "hour", 120)])
             result = await generate(data, sources, spec, str(claims["api_key"]), charge, budgets, receipts)
             result.update(request_id=str(data.request_id), usage=usage())

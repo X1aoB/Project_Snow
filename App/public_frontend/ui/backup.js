@@ -133,8 +133,13 @@ async function checkBackup(host, { single, parsed, counts }, sealed) {
 
 /** Only fills in what is missing: nothing on this device is replaced. */
 export async function importAll(host, text) {
+  const session = host.state.account?.session_id;
+  const checkOwner = () => {
+    if (session !== host.state.account?.session_id || host.state.changingAccount) throw Error("record_session_changed");
+  };
   const { single, notebooks, parsed, counts } = await readBackup(host, text), store = host.groups()?.client.store;
   const requireGroups = () => {
+    checkOwner();
     if (counts.groups && (!store || !host.groupHistoryAvailable() || store !== host.groups()?.client.store))
       throw Error("group_store_unavailable");
   };
@@ -144,11 +149,13 @@ export async function importAll(host, text) {
       requireGroups();
       if (single) await host.importHistory(single);
       if (notebooks.length) {
+        checkOwner();
         const rows = [];
         for (const { characterId, memories } of notebooks) {
           const key = PREFIX + characterId, old = await host.storeGet("app_state", key);
           rows.push({ sessionContextPackage: "", ...old, key, characterId, memories: mergeDialogueReceipts(memories, old?.memories || []) });
         }
+        checkOwner();
         await host.writeHistoryRows({ appState: rows });
         await host.reloadHistory();
       }
@@ -162,6 +169,7 @@ export async function importAll(host, text) {
 }
 const syncing = host => host.state.account?.records?.enabled && !host.state.cloud?.paused;
 export function chooseBackup(host, { checkOnly = false } = {}) {
+  const openedFor = host.state.account?.session_id;
   const input = h("input", { type: "file", accept: ".json,.snow,application/json", onchange: async () => {
     const file = input.files?.[0];
     if (!file) return;
@@ -174,6 +182,14 @@ export function chooseBackup(host, { checkOnly = false } = {}) {
       const text = sealed ? await withPassword(false, password => openBackup(bytes, password), checkOnly)
         : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       if (text === null) return;
+      // Sign-in can expose the new account while its initial pull is still
+      // updating the archive. Finish that pull before planning the merge.
+      if (host.state.accountReady) {
+        toast("等首次同步完成后，就可以核对这份备份。");
+        await host.state.accountReady;
+      }
+      if (openedFor !== host.state.account?.session_id || host.state.changingAccount)
+        return toast("登录状态已改变，请确认账号后重新选择文件。");
       if (checkOnly) return await checkBackup(host, await readBackup(host, text), sealed);
       plan = await importAll(host, text);
     } catch (error) { return toast(problem(error)); }

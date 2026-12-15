@@ -109,7 +109,11 @@ export function actorFrame(characterId, lookId, view, animated = false) {
   // The tall accessory on 012a-02 rises above its resting silhouette on startle.
   const headroom = lookId === "look-012a-02" ? .068 : view === "home" ? .045 : .038;
   const overlap = view === "home" ? .20 : view === "solo" ? .083 : .035;
-  const zoom = (1 + overlap - headroom) / (bottom - top);
+  // Mia's two sources reach much farther down the leg than her peers.
+  // Match the face scale in conversations while keeping the entire fitting view.
+  const mia = characterId === "702f4375675b" && (!lookId || lookId === "look-023");
+  const focus = mia && ["solo", "home", "gathering"].includes(view) ? (view === "gathering" ? 1.29 : 1.34) : 1;
+  const zoom = (1 + overlap - headroom) * focus / (bottom - top);
   return { x: centre / 1000, dx: offset / 1000, zoom, top: headroom - top * zoom };
 }
 

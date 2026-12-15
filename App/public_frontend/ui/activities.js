@@ -2,42 +2,23 @@ import { h, icon, sheet, loadStyles, toast, ask, dayLabel, clock } from "/ui/dom
 import { saveFile } from "/ui/parts.js";
 import { active, ensureBook, session, writeBook } from "/modules/activity-journal.js";
 import { action, back, landscape, lineNodes, nameOf, nearby, person, quiet, slot } from "/ui/activity-parts.js";
-import { openGames, gameLobby } from "/ui/activity-games.js";
+import { openGames } from "/ui/activity-games.js";
 import { openOuting } from "/ui/activity-outing.js";
 
 const problem = {
   notebook_locked: "登录或接通 API 后才能记入手账。",
   history_busy: "当前标签页不能保存，回到使用中的标签页继续。",
   activity_changed: "进度已更新，请重新打开活动。", activity_busy: "等上一轮结束后再试。",
-  activity_line: "原线路已改变或过期。请恢复原来的线路，或结束本次活动。",
+  activity_line: "请恢复本局开始时的线路、型号和推理强度，再继续。",
+  subscription_busy: "电脑连接器还在处理上一条，请稍后再试。",
+  subscription_not_connected: "请重新接通原来的 Codex 订阅线路，再继续这一局。",
+  subscription_model_unavailable: "当前连接器没有本局使用的型号。请恢复原来的连接。",
+  subscription_effort_unavailable: "当前连接器不支持本局使用的推理强度。请恢复原来的连接。",
   request_result_unavailable: "暂时没查到结果。稍后可以再查一次。",
   activity_private: "内容可能含个人信息，没有发送给模型。", history_storage_required: "没有保存成功，请检查浏览器存储空间。"
 };
 
-let activeEncounter = null;
-function encounterPanel(host, onclose) {
-  const composer = document.getElementById("composer"), controller = new AbortController();
-  const body = h("div.encounter-body"), foot = h("div.encounter-foot");
-  const close = () => {
-    if (!dialog.isConnected) return;
-    controller.abort();
-    dialog.remove();
-    if (activeEncounter === close) activeEncounter = null;
-    onclose();
-  };
-  const dialog = h("section.encounter-panel.glass", { "aria-label":"当前偶遇", tabIndex:-1, dataset: {snowCharacter:host.state.selected} },
-    h("header", {}, h("b.plate", {}, host.currentCharacter()?.display_name), h("h2"),
-      h("button.link", { "aria-label":"收起偶遇，稍后继续", title:"进度保留在活动里", onclick:() => { close(); document.getElementById("stage-activities")?.focus(); } }, "先聊天", icon("x"))),
-    body, foot);
-  activeEncounter = close;
-  document.getElementById("in-person-surface").append(dialog);
-  dialog.focus({preventScroll:true});
-  for (const event of ["input","pointerdown","submit"]) composer.addEventListener(event, close, { signal:controller.signal });
-  dialog.addEventListener("keydown", event => {
-    if (event.key === "Escape") { event.stopPropagation(); close(); document.getElementById("stage-activities")?.focus(); }
-  });
-  return { dialog, body, foot, close };
-}
+import { openEncounter } from "/ui/encounter.js";
 
 export async function openActivities(host, options = {}) {
   if (!host.hasActivities()) return;
@@ -47,27 +28,16 @@ export async function openActivities(host, options = {}) {
   catch { return toast("暂时读不到活动手账，已保留原记录。请稍后重试。"); }
   const book = session(host);
   const off = [], onclose = () => { for (const dispose of off.splice(0)) dispose(); };
-  const target = book.value.rounds.find(item => item.id === options.resume && item.kind === "encounter");
-  const sameStage = () => target && host.state.selected === target.people[0] && host.currentThread()?.channel === "in_person"
-    && document.getElementById("chat-app").dataset.surface === "in_person:" && host.here() === target.place;
-  const onStage = Boolean(options.onStage && sameStage());
-  if (options.onStage && !onStage) return;
-  activeEncounter?.();
-  const box = onStage ? encounterPanel(host, onclose) : sheet({ title: "基地日常", className: "activity-sheet", onclose });
+  const box = sheet({ title: "基地日常", className: "activity-sheet", onclose });
   const title = box.dialog.querySelector("h2");
-  const isOpen = () => onStage ? box.dialog.isConnected : box.dialog.open;
-  if (onStage) {
-    const leave = () => { if (!sameStage()) box.close(); };
-    for (const event of ["selected-changed","channel-changed","surface-changed","world-changed"]) off.push(host.on(event, leave));
-  }
+  const isOpen = () => box.dialog.open;
   const ctx = {
-    book, host, box, isOpen, onStage, invite: options.invite || [], round: null, busy: false, name: id => host.characterById(id)?.display_name || "她",
+    book, host, box, isOpen, problem, round: null, busy: false, name: id => host.characterById(id)?.display_name || "她",
     show(label, content, controls = []) {
       if (!isOpen() || !active(host, book)) return;
       title.textContent = label;
       box.body.replaceChildren(h("div.play-page", {}, content));
       box.body.scrollTop = 0;
-      if (onStage && box.body.querySelector(".play-line")) box.body.scrollTop = box.body.scrollHeight;
       box.foot.replaceChildren(...controls.filter(Boolean));
       box.foot.hidden = !box.foot.childElementCount;
       host.bindAvatarImages(box.dialog);
@@ -80,20 +50,19 @@ export async function openActivities(host, options = {}) {
     },
     go(params = {}) {
       if (!active(host, book) || !isOpen()) return;
-      if (onStage && params.resume !== target.id) {
-        box.close();
-        return void host.openActivities(params);
-      }
       ctx.round = null;
-      const saved = book.value.rounds.find(r => r.id === params.resume || r.scope === (params.groupId ? "group:" + params.groupId
-        : params.date ? "date:" + params.date : params.event ? "encounter" : ""));
+      const scope = params.groupId ? "group:" + params.groupId : params.stage ? "face:" + host.state.selected
+        : params.date ? "date:" + params.date : params.event ? "encounter" : "";
+      const saved = book.value.rounds.find(r => r.id === params.resume || r.scope === scope ||
+        (params.groupId && r.room?.id === params.groupId));
       if (saved) ctx.round = structuredClone(saved);
       if (params.entry) return card(ctx, params.entry);
-      if (params.games) return gameLobby(ctx);
       if (params.notebook) return notebook(ctx, params.notebook);
-      if (ctx.round?.scope.startsWith("game:")) return openGames(ctx, "", ctx.round.kind);
-      if (params.groupId || ctx.round?.scope.startsWith("group:")) return openGames(ctx, params.groupId || ctx.round.scope.slice(6), params.kind);
-      if (params.date || params.event || ctx.round) return openOuting(ctx, params);
+      if (params.games || params.groupId || /^(group|game|face):/.test(ctx.round?.scope)) {
+        return openGames(ctx, params.groupId, params.kind, params.stage);
+      }
+      if (params.event || ctx.round?.kind === "encounter") return openEncounter(ctx, params.event);
+      if (params.date || ctx.round) return openOuting(ctx, params);
       home(ctx);
     },
     async act(run) {
@@ -133,8 +102,8 @@ function home(ctx) {
     h("section.play-block", {}, h("h3", {}, "约她出门"), pick("双人约会", people, date => ctx.go({ date }))),
     host.groups()?.memories && h("button.play-row", { onclick:()=>{ ctx.box.close(); host.groups().memories(); } }, icon("hist"), h("b",{},"小聚回忆"), icon("chev")),
     h("section.play-block", {}, h("h3", {}, "叫上大家"),
-      action(ctx, "选人玩游戏", () => ctx.go({games:true}), "soft"),
-      groups.length > 0 && pick("群聊游戏", groups.map(g => [g.id, g.name]), groupId => ctx.go({ groupId }))) ],
+      action(ctx, "找人一起玩", () => ctx.go({games:true}), "soft"),
+      groups.length > 0 && pick("在群里玩", groups.map(g => [g.id, g.name]), groupId => ctx.go({ groupId }))) ],
     [action(ctx, "活动手账", () => ctx.go({ notebook: "*" }), "soft"), action(ctx, "故事集", () => ctx.go({ notebook: "stories" }))]);
 }
 

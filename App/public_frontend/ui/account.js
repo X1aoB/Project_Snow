@@ -33,8 +33,9 @@ export async function accountPage(host, redraw) {
     row("加密备份", "用密码保护单聊、群聊、收藏和手账。密码只在本机使用，请单独保管。", h("button.btn.sm", { onclick: () => void exportAll(host, true) }, icon("key"), "加密导出")),
     row("导出全部记录", `明文 JSON 文件，不含 API Key。${offered ? "不登录也能用。" : ""}`, h("button.btn.sm", { onclick: () => void exportAll(host) }, icon("out"), "导出")),
     row("核对备份", "检查文件能否打开，看看还有多少条消息没备份。只在本机核对，不会导入。", h("button.btn.sm", { onclick: () => chooseBackup(host, { checkOnly: true }) }, icon("search"), "核对文件")),
-    row("导入备份", "支持加密备份和旧版 JSON。只补上没有的消息，不覆盖现在的记录。", h("button.btn.sm", { onclick: () => chooseBackup(host) }, icon("inb"), "选择文件")),
+    row("导入备份", "支持 1.x 导出的 JSON、群聊记录和加密备份。重复导入只补缺失的记录。", h("button.btn.sm", { onclick: () => chooseBackup(host) }, icon("inb"), "选择文件")),
     row("这台设备上的记录", "查看消息数量、存储空间或清空记录。", h("button.btn.sm", { onclick: () => void openStorage(host) }, "管理")));
+  if (host.legacyGuest?.()) head.push(h("p.note", {}, "这里有未绑定账号的旧版本记录。请先导出备份，再登录你自己的账号，选择「导入备份」。"));
   if (!me?.signed_in) return [...head, h("p", {}, offline || host.state.config?.local_connected ? "不登录也能导出备份。注册后，可以换一个浏览器试试同步。" : offered ? `登录后，记录能存到云端，${site.voice_credit ? "也能让她开口说话" : "换设备接着聊"}。` : "聊天记录只存在这台设备上，可以随时导出。"),
     offered ? h("section.grp.card", {}, face(host), h("div", {}, h("b", {}, "还没登录")),
       h("div.card-do", {}, h("button.btn", { onclick: async () => { if (await openLogin(host, { mode: "register" })) redraw(); } }, "注册"),
@@ -89,18 +90,25 @@ export async function accountPage(host, redraw) {
   // ---------- 退出 ----------
   const leave = attempt(async () => {
     const cloud = me.records?.enabled, wipe = h("input", { type: "checkbox" });
+    if (leaving.has(host) || host.state.account?.session_id !== me.session_id) return;
+    // A cloud redraw may arrive while the confirmation dialog is open, before
+    // submission. Hold the same snapshot across both the prompt and revocation.
+    const snapshot = { current, sessions };
+    const release = () => {
+      if (!submit.disabled && leaving.get(host) === snapshot) leaving.delete(host);
+    };
     const finish = attempt(async () => {
-      if (leaving.has(host) || host.state.account?.session_id !== me.session_id) return;
-      leaving.set(host, { current, sessions });
+      if (submit.disabled || leaving.get(host) !== snapshot || host.state.account?.session_id !== me.session_id) return;
       cancel.disabled = submit.disabled = wipe.disabled = true;
       try { await signOut(); }
       finally {
-        leaving.delete(host);
         cancel.disabled = submit.disabled = wipe.disabled = false;
+        if (!box.dialog.open) release();
       }
     });
     const cancel = h("button.btn", { onclick: () => box.close() }, "取消"), submit = h("button.btn.primary", { onclick: finish }, "退出");
-    const box = sheet({ title: "退出登录？", note: cloud ? "云端的记录还在，下次登录就能接着聊。" : "记录还留在这台设备上。", body: [h("label.tick", {}, wipe, h("span", {}, h("b", {}, "把这台设备上的聊天记录也删掉"), h("small", {}, cloud ? "公用电脑建议勾选。云端不受影响。" : "云端没有备份，删掉就找不回来了。")))], foot: [cancel, submit] });
+    const box = sheet({ title: "退出登录？", onclose: release, note: cloud ? "云端的记录还在，下次登录就能接着聊。" : "本机记录会单独保存，再次登录这个账号才能看到。", body: [h("label.tick", {}, wipe, h("span", {}, h("b", {}, "把这台设备上的聊天记录也删掉"), h("small", {}, cloud ? "公用电脑建议勾选。云端不受影响。" : "云端没有备份，删掉就找不回来了。")))], foot: [cancel, submit] });
+    leaving.set(host, snapshot);
     async function signOut() {
       const { syncBeforeSignOut, forgetCloud, holdForSignOut, releaseAfterSignOut } = await import("/ui/cloud.js");
       // Whatever is still waiting goes up before the door closes.
@@ -116,10 +124,9 @@ export async function accountPage(host, redraw) {
         host.setAccount({ signed_in: false, documents: me.documents, passkeys: me.passkeys });
       } finally { host.state.changingAccount -= 1; releaseAfterSignOut(); }
       if (host.state.credential !== host.constants.LOCAL_DEMO_SESSION) host.clearCredential();
-      if (wipe.checked) { await host.clearAllHistory({ local: true }); await forgetCloud(); }
-      box.close();
-      toast("退出了");
-      redraw();
+      try {
+        if (wipe.checked) { await host.clearAllHistory({ local: true }); await forgetCloud(host); }
+      } finally { host.leaveAccountSpace(true); }
     }
   });
 

@@ -22,6 +22,7 @@ MODEL = "qwen-audio-3.1-tts-plus"
 BASE = "https://dashscope.aliyuncs.com"
 PREFIX = "/public/v2/voices/private"
 SAMPLE = "分析员，我在这里。今天想聊点什么？"
+SAMPLES = (SAMPLE, "窗边还有个位置，要不要一起坐会儿？", "分析员，先歇一会儿吧。我去倒杯水。")
 
 
 class Choice(StrictModel):
@@ -31,8 +32,13 @@ class Choice(StrictModel):
     revision: StrictInt = Field(ge=0, le=2**53 - 1)
 
 
+class Manage(Choice):
+    action: Literal["save", "unpin", "remove", "restore"]
+
+
 class Preview(Choice):
     accepted_cost: StrictBool
+    line: StrictInt = Field(default=0, ge=0, le=len(SAMPLES) - 1)
 
 
 class Speech(SpeakRequest):
@@ -70,14 +76,22 @@ class PrivateVoices:
         voices = {}
         for character, entry in data["voices"].items():
             keys = [entry["kept"], *(choice["voice"] for choice in entry["hand"])]
-            choices = []
+            choices, removed = [], []
+            saved = set(entry.get("saved", []))
+            hidden = set(entry.get("removed", []))
             for alias in keys:
                 record = data["private_import"]["catalog"].get(alias, {})
                 if (not re.fullmatch(r"v[0-9a-f]{32}", alias) or record.get("character") != character
                         or record.get("source") not in {"selected", "variant", "site"}):
                     raise AccountError("voice_not_kept")
-                choices.append({"voice": alias, "source": record["source"]})
+                choice = {"voice": alias, "source": record["source"]}
+                if alias in saved:
+                    choice["saved"] = True
+                target = removed if alias != entry["kept"] and alias in hidden else choices
+                target.append(choice)
             voices[character] = {"kept": entry["kept"], "choices": choices}
+            if removed:
+                voices[character]["removed"] = removed
         return {"credential": "vkey1." + row["voice_line_id"], "revision": row["revision"],
                 "voices": voices, "expires_ms": row["expires_ms"]}
 
@@ -86,7 +100,7 @@ class PrivateVoices:
             row = self._get(db, user)
             return {"private_voice": self.view(row)} if row else {}
 
-    def use(self, user, payload, action: Literal["select", "preview", "speak"]):
+    def use(self, user, payload, action: Literal["select", "preview", "speak", "manage"]):
         store = self.accounts
         with store._begin() as db:
             row = self._get(db, user, payload)
@@ -101,13 +115,34 @@ class PrivateVoices:
             alternate = next((item for item in entry["hand"] if item["voice"] == alias and item["state"] == "ready"), None)
             if entry["kept"] != alias and (alternate is None or action == "speak"):
                 raise AccountError("voice_not_kept")
-            if action != "select":
-                if action not in ("preview", "speak") or not payload.accepted_cost or entry["paused"] or entry["pending"]:
+            if alias in entry.get("removed", []) and not (action == "manage" and payload.action == "restore"):
+                raise AccountError("voice_not_kept")
+            if action in ("preview", "speak"):
+                if not payload.accepted_cost or entry["paused"] or entry["pending"]:
                     raise AccountError("voice_not_kept")
                 return data["api_key"], record["voice"]
-            if alternate is not None:
-                # Preserve every option and the original expiration, even on repeated swaps.
+            if action == "manage":
+                # Removing from this shelf never deletes a provider resource. Keep
+                # the sealed import intact and let the same admin restore it.
+                saved, removed = set(entry.get("saved", [])), set(entry.get("removed", []))
+                if not alternate or entry["pending"]:
+                    raise AccountError("voice_not_kept")
+                if payload.action == "save":
+                    saved.add(alias)
+                elif payload.action == "unpin":
+                    saved.discard(alias)
+                elif payload.action == "remove" and alias not in saved:
+                    removed.add(alias)
+                elif payload.action == "restore" and alias in removed:
+                    removed.remove(alias)
+                else:
+                    raise AccountError("voice_not_kept")
+                entry.update(saved=sorted(saved), removed=sorted(removed))
+            elif action == "select" and alternate is not None:
                 alternate["voice"], entry["kept"] = entry["kept"], alias
+            elif action != "select":
+                raise AccountError("voice_not_kept")
+            if alternate is not None:
                 line = row["voice_line_id"]
                 cipher = store.keys.seal("voice", user + ":" + line, json.dumps(data).encode())
                 changed = db.execute(text(
@@ -137,6 +172,10 @@ def install_private_voices(app, settings, gate, async_store, provider_http):
     async def select(request: Request, payload: Choice):
         return {"collection": await gate.runtime.run(shelf.use, owner(request), payload, "select")}
 
+    @app.post(PREFIX + "/manage")
+    async def manage(request: Request, payload: Manage):
+        return {"collection": await gate.runtime.run(shelf.use, owner(request), payload, "manage")}
+
     async def audio(request, payload, action, words):
         account = owner(request)
         if not payload.accepted_cost:
@@ -147,11 +186,12 @@ def install_private_voices(app, settings, gate, async_store, provider_http):
             data = await vendor.speak(key, voice, words)
         except VendorError as exc:
             raise problem(exc.code, exc.status) from None
-        return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
+        return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, no-store",
+                                                                "X-Snow-Voice-Characters": str(len(words))})
 
     @app.post(PREFIX + "/preview")
     async def preview(request: Request, payload: Preview):
-        return await audio(request, payload, "preview", SAMPLE)
+        return await audio(request, payload, "preview", SAMPLES[payload.line])
 
     @app.post(PREFIX + "/speak")
     async def speak(request: Request, payload: Speech):

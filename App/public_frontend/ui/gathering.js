@@ -133,6 +133,23 @@ export async function mountGathering(context) {
   if (!signal.aborted) opening();
 
   return {
+    available: () => !closed && !replaying && !roundOpen && !playing && !queue.length,
+    activitySpeaker(cid, key, index) {
+      if (closed || replaying || playing || roundOpen) return;
+      endLine?.();
+      if (!cid || !gathering.participants.includes(cid)) {
+        for (const button of faces.values()) button.classList.remove("speaking");
+        return;
+      }
+      showSpeaker(cid);
+      const lease = beginGroupPresentation(view, { requestId:key,
+        snapshot:{ envelope:{ chat:{ communication_channel:"in_person", gathering_id:gathering.id } } } },
+        { character_id:cid, utterance_index:index }, true, () => !closed);
+      endLine = () => { endLine = null; lease.stop(); };
+    },
+    restoreActivity() {
+      if (!closed && !playing && !roundOpen) { endLine?.(); opening(); }
+    },
     say(item) {
       if (closed || replaying || currentRound !== item.record.requestId) return;
       queue.push(item);

@@ -258,6 +258,24 @@ class ArrivalV2GenerationTests(TestCase):
         self.assertIn("arrival_event", rendered)
         self.assertEqual(result["state_package"], self.joined["state_package"])
 
+    def test_encounter_improvises_once_instead_of_a_greeting(self):
+        self.assertNotIn("arrival_mode", self.payload.model_dump())
+        self.payload = self.payload.model_copy(update={"arrival_mode": "encounter"})
+        result = self.generate()
+        self.assertEqual(result["terminal_error"], "")
+        self.assertEqual(self.mvp._call_model.call_count, 1)
+        context = self.mvp._prompt.call_args.args[2]
+        self.assertEqual(context["arrival_event"]["type"], "chance_encounter")
+        self.assertIn("不要打招呼", context["response_contract"])
+        self.assertNotIn("先自然问候", context["response_contract"])
+        self.assertEqual(context["analyst_content_blocks"], [])
+        self.assertEqual(result["state_package"], self.joined["state_package"])
+        self.mvp.repository = Mock()
+        self.mvp.repository.documents_by_id.return_value = {}
+        rendered = json.loads(MVPService._prompt(self.mvp, self.scene.character, "", context))
+        self.assertIn("即兴创作", rendered["response_contract"])
+        self.assertEqual(rendered["user_message"], "")
+
     def test_empty_output_has_no_second_paid_repair(self):
         def empty(*_args, **_kwargs):
             self.assertEqual(active_generation_budget().max_provider_calls, 1)

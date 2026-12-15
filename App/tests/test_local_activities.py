@@ -85,7 +85,8 @@ def test_reject_incompatible_or_private_material_before_any_call(monkeypatch):
     async def run():
         h = site(monkeypatch, [])
         try:
-            for data in [game(provider="CoDeX_SuBsCrIpTiOn"), game(model="qwen3-tts-flash"), game(credential=""), game(history=[]), game(kind="unknown"),
+            for data in [game(provider="CoDeX_SuBsCrIpTiOn"), game(provider="codex_subscription", reasoning_effort="high"),
+                         game(reasoning_effort="high"), game(model="qwen3-tts-flash"), game(credential=""), game(history=[]), game(kind="unknown"),
                          game(published=["公开的投票之前不能有回答"]), game(options=["x"]), game(options=["x", "x"]),
                          game(phase="topic", published=["秘密"]), game(question="请输入密码"),
                          game(participants=IDS[:1]*2), game(participants=IDS[:7]), game(participants=["unknown"]),

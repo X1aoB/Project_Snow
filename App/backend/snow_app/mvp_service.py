@@ -92,6 +92,7 @@ from .output_validation import (
 from .output_validation import (
     _looks_like_structured_fragment as _looks_like_structured_fragment,
 )
+from .expression_cues import expression_direction, recent_expressions
 from .public_knowledge import CharacterIdentityCatalog, PublicKnowledge
 from .repository import RuntimeRepository
 from .text_rules import _compact, _contains_term
@@ -5688,6 +5689,7 @@ class MVPService:
             "has_prior_turn": True,
             "current_channel": active_channel,
             "previous_channel": previous_channel,
+            "recent_expressions": recent_expressions(continuity_turns, active_channel),
             "channel_changed": previous_channel != active_channel,
             "previous_user_message": str(last_turn.get("user") or "")[-700:],
             "previous_character_reply": str(last_turn.get("assistant") or "")[-1000:],
@@ -7149,6 +7151,7 @@ expression_state 必须返回 "neutral"；文字通讯不显示或推断立绘�
 沉浸式的自然陪伴对话中，只要语境合适，通常先用一条简短的 action 写出你自己的目光、神态或小动作，再用 speech 接住分析员的话；它应当让对话更有在场感，而不是每句都写成舞台剧。不要为了动作强行加入触碰、靠近、戏剧化情绪或剧情回顾。
 先自然完成本轮回答，再根据整轮语境独立选择 stage_motion。可选值只有 none、lean_in、tremble、recoil、startle；大多数普通回复必须使用 none。只有情绪转折、突然反应、主动拉近距离等确实值得强调的时刻才选择非 none。不得为了证明演出合理而刻意增加 action，不得从 action 的有无反推演出，也不得仅因表情变化自动播放演出。
 先自然完成本轮回答，再独立选择本轮结束时持续呈现的 expression_state。可选值只有 neutral、gentle_smile、happy、amused、teasing、relieved、serious、focused、thinking、confused、skeptical、concerned、surprised、embarrassed、sad、disappointed、annoyed、angry。不得为了证明表情合理而增加 action、改写措辞或固定回答模式；表情与 stage_motion 相互独立，单纯表情变化不得自动触发动画。
+{expression_direction(continuity_card.get("recent_expressions") or ())}
 如果本轮“分析员输入块”含 type=action，那是分析员已经明确写下的动作；可以自然回应这一动作，但仍不能补写分析员没有声明的反应、感受或后续动作。
 不要因为历史剧情出现通讯，就把当前回答写成消息；历史剧情中的通讯或见面只能作为回忆，不能改变当前媒介。当前可见空间状态：{json.dumps(scene_for_rules, ensure_ascii=False)}。
 """
@@ -10426,6 +10429,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         remember_session: bool = True,
         presence_arrival: bool = False,
         system_arrival: bool = False,
+        improvise_encounter: bool = False,
         max_tokens_override: int | None = None,
         public_sticker_candidates: list[dict[str, Any]] | None = None,
         voice_message: bool = False,
@@ -10631,6 +10635,16 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 "再用一两句承接当前角色最近的聊天内容。不要虚构新的共同经历，不要解释系统或模型，"
                 "只输出适合直接说出口的简短角色台词。"
             )
+            if improvise_encounter:
+                context["arrival_event"]["type"] = "chance_encounter"
+                context["question_focus"] = "chance_encounter"
+                angle = secrets.choice(("一个刚被注意到的细节", "一个小小的意外", "手头的事", "周围的声音或变化", "突然想到的一件趣事"))
+                context["response_contract"] = (
+                    "你和分析员刚好在此处碰见。结合你此刻的地点、日程与性格，从" + angle
+                    + "即兴创作当下正在发生的一件小事，第一句就从这件事说起，让对方有话可接。"
+                    "不要打招呼或寒暄，不复述上次的偶遇，不替分析员说话、行动或选择，"
+                    "不要列选项、虚构过去的共同经历或更改地点。用自然简短的角色台词，动作可省略。"
+                )
             context["live_scene"] = None
         if self._is_visit_request(message.strip()) and confirmed_location:
             context["question_focus"] = "visit_followup"

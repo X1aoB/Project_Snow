@@ -1,9 +1,10 @@
 // 群聊：和单聊同一套气泡、头部和输入栏。请求、存储和协议在 modules/group-*.mjs，这里只管界面。
 import { h, icon, iconMarkup, toast, menu, ask, sheet, loadStyles, fullTime, clock, dateLabel, dayLabel, ownDay, dayKey } from "/ui/dom.js";
 import { reconcileMarkup } from "/modules/runtime.js";
+import { typingDelay } from "/modules/reply-pace.mjs";
 import { GroupClient } from "/modules/group-client.mjs";
-import { capability, pending, uuid } from "/modules/group-protocol.mjs";
-import { drawGroupCard, inlineMentions, messageText, searchGroups, transcript, unreadMessages } from "/modules/group-history.mjs";
+import { capability, pending, uuid, newGroup } from "/modules/group-protocol.mjs";
+import { drawGroupCard, inlineMentions, groupTags, expandEveryone, EVERYONE, messageText, searchGroups, transcript, unreadMessages } from "/modules/group-history.mjs";
 import { mountGroupComposer } from "/ui/group-composer.js";
 
 const $ = id => document.getElementById(id);
@@ -66,7 +67,7 @@ export async function installGroups(host) {
     if (group && !working()) void ui.openActivities({ groupId: group.groupId });
     else toast("等这一轮说完再开始游戏。");
   };
-  const gameButton = h("button.btn.soft.start-games", { onclick: games, "aria-label": "群聊游戏", title: "群聊游戏" }, icon("play"), h("span", {}, "游戏"));
+  const gameButton = h("button.btn.soft.start-games", { onclick: games, "aria-label": "一起玩", title: "在本群一起玩" }, icon("play"), h("span", {}, "一起玩"));
   const meetButton = h("button.btn.soft.start-gathering", { onclick: () => void invite() }, icon("pin"), "发起小聚");
   const memoryButton = h("button.btn.soft", { onclick: () => memories() }, icon("hist"), "小聚回忆");
   const actions = h("nav.group-activities", {"aria-label":"群聊活动"}, gameButton, meetButton, memoryButton);
@@ -77,7 +78,8 @@ export async function installGroups(host) {
   const timeline = h("section.timeline", { tabIndex: 0, "aria-label": "群聊记录" });
   const newer = h("button.new-replies", { hidden: true, onclick: () => { timeline.scrollTop = timeline.scrollHeight; newer.hidden = true; } }, icon("down"), "有新回复");
   const stopButton = h("button.btn.sm.danger", { onclick: () => void stopRound() }, icon("stop", true), "停止本轮"), roundText = h("span");
-  const round = h("div.round", { role: "status", hidden: true }, roundText, stopButton);
+  const skipButton = h("button.btn.sm", { hidden: true, type: "button", onclick: revealReady }, "看已收到的消息");
+  const round = h("div.round", { role: "status", hidden: true }, roundText, skipButton, stopButton);
   const announcer = h("p.sr-only", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
   const surface = h("section.group-surface", { "aria-label": "群聊", hidden: true }, header, h("div.timeline-wrap", {}, timeline, newer), round, actions);
   const composer = mountGroupComposer(ui, { feature, nameOf,
@@ -103,9 +105,9 @@ export async function installGroups(host) {
   }
   function blocksMarkup(message) {
     const ids = message.role === "user" ? chatOf(recordOf(message))?.mentions || [] : [];
-    const tags = message.contentBlocks.map(block => inlineMentions(block.text, ids, nameOf));
+    const tags = message.contentBlocks.map(block => ids.length > 1 ? groupTags(block.text, ids, nameOf) : inlineMentions(block.text, ids, nameOf));
     const named = new Set(tags.flat().map(tag => tag.id));
-    const at = message.role === "user" ? ids.filter(id=>!named.has(id)).map(id => `<span class="at">@${escapeHtml(nameOf(id))}</span> `).join("") : "";
+    const at = message.role === "user" && !named.has(EVERYONE) ? ids.filter(id=>!named.has(id)).map(id => `<span class="at">@${escapeHtml(nameOf(id))}</span> `).join("") : "";
     let first = true;
     const parts = message.contentBlocks.map((block, index) => {
       if (block.type === "sticker") return stickerMarkup(block);
@@ -125,8 +127,9 @@ export async function installGroups(host) {
   function messageMarkup(message, group, earlier) {
     const user = message.role === "user", id = message.characterId, gone = !user && !group.members.includes(id), usage = user ? null : recordOf(message);
     const quote = message.quote ? `<blockquote class="quoted-line"><b>${escapeHtml(message.quote.character_id ? nameOf(message.quote.character_id) : "我")}</b>${escapeHtml(message.quote.text)}</blockquote>` : "";
+    const voice = !user && !message.presenting && message.replyAs === "voice" ? window.projectSnowVoice?.note(message) : "";
     const calls = ui.state.featurePreferences?.usagePreferences?.showUsage === true && usage?.usage?.provider_calls && message.utteranceIndex === 0 ? `这一轮 ${usage.usage.provider_calls} 次调用` : "";
-    return `<article class="message ${user ? "user" : "assistant"}${earlier ? " earlier-day" : ""}" data-message-id="${escapeHtml(message.id)}"${user ? "" : ` data-snow-character="${escapeHtml(id)}"`}><div class="message-avatar">${user ? ui.analystAvatarMarkup() : `<button type="button" data-member="${escapeHtml(id)}" aria-label="${escapeHtml(nameOf(id))}：更多">${ui.avatarMarkup(ui.characterById(id))}</button>`}</div><div class="message-body">${user ? "" : `<span class="who-said">${escapeHtml(nameOf(id))}${gone ? "（已离开）" : ""}</span>`}${quote}<div class="message-content-stack">${blocksMarkup(message)}</div>${user ? "" : window.projectSnowVoice?.bar(message) || ""}${calls ? `<div class="message-foot">${calls}</div>` : ""}</div>${user ? "" : window.projectSnowVoice?.button(message) || ""}<button type="button" class="ib message-do" data-message-menu="${escapeHtml(message.id)}" aria-label="${user ? "我" : escapeHtml(nameOf(id))}的这条消息：更多操作" aria-haspopup="menu">${iconMarkup("more")}</button></article>`;
+    return `<article class="message ${user ? "user" : "assistant"}${earlier ? " earlier-day" : ""}" data-message-id="${escapeHtml(message.id)}"${user ? "" : ` data-snow-character="${escapeHtml(id)}"`}><div class="message-avatar">${user ? ui.analystAvatarMarkup() : `<button type="button" data-member="${escapeHtml(id)}" aria-label="${escapeHtml(nameOf(id))}：更多">${ui.avatarMarkup(ui.characterById(id))}</button>`}</div><div class="message-body">${user ? "" : `<span class="who-said">${escapeHtml(nameOf(id))}${gone ? "（已离开）" : ""}</span>`}${quote}<div class="message-content-stack${voice ? " voice" : ""}">${voice || blocksMarkup(message)}</div>${user || message.presenting ? "" : window.projectSnowVoice?.bar(message) || ""}${calls ? `<div class="message-foot">${calls}</div>` : ""}</div>${user || message.presenting ? "" : window.projectSnowVoice?.button(message) || ""}<button type="button" class="ib message-do" ${message.presenting ? "hidden" : ""} data-message-menu="${escapeHtml(message.id)}" aria-label="${user ? "我" : escapeHtml(nameOf(id))}的这条消息：更多操作" aria-haspopup="menu">${iconMarkup("more")}</button></article>`;
   }
   function dayMarkup(item) {
     const places = new Map();
@@ -146,11 +149,24 @@ export async function installGroups(host) {
     if (record.phase === "expired" || record.phase === "committed") return problem(record.errorCode) ? box(problem(record.errorCode)) : "";
     return box(problem(record.errorCode), ...(LINE_PROBLEMS.has(record.errorCode) ? [act("connect", "重新接通", true)] : []), act("again", "再发一次"));
   }
-  function timelineMarkup(item) {
+  function roomNotes(group) {
+    const type = dedicated(group) ? "meeting" : "group";
+    return (ui.activityBook()?.entries || []).filter(entry => entry.room?.type === type
+      && entry.room.id === group.groupId && (type === "meeting" || entry.room.revision === group.membershipRevision
+        && entry.room.members.length === group.members.length && entry.room.members.every(id => group.members.includes(id))));
+  }
+  function timelineMarkup(item, notes) {
     const today = host.day(), fresh = host.dayDecision(item.group) === "start_today" || item.group.segmentStartDay === today, parts = [];
     let day = "", shown = "", previous = 0, scene = "";
+    const markNotes = until => {
+      while (notes.length && notes.at(-1).at <= until) {
+        const entry = notes.pop(), key = escapeHtml(entry.id);
+        parts.push(`<div class="day-mark" data-ui-key="activity:${key}"><button type="button" class="chip" data-play-note="${key}">${escapeHtml(clock(entry.at))} · ${entry.kind === "story" ? "故事接龙" : "活动手账"} · 回看</button></div>`);
+      }
+    };
     for (const message of spoken(item.messages)) {
       const at = Date.parse(message.createdAt), key = dayKey(at), own = ownDay(at), chat = chatOf(recordOf(message)), place = message.channel === "in_person" ? chat?.gathering_id || "gathering" : "";
+      markNotes(at);
       if (key === today && day && day !== today) { parts.push(dayMarkup(item)); shown = own; previous = 0; }
       if (own !== shown) { parts.push(`<div class="day-mark" data-ui-key="day:${own}">${escapeHtml(own === ownDay() ? "今天" : dayLabel(at, { weekday: true }))}</div>`); previous = 0; }
       if (place !== scene) parts.push(`<div class="day-mark" data-ui-key="scene:${escapeHtml(message.id)}">${place ? `小聚${chat?.location ? ` · ${escapeHtml(chat.location)}` : ""}` : "回到群聊"}</div>`);
@@ -162,16 +178,19 @@ export async function installGroups(host) {
       previous = at;
       parts.push(messageMarkup(message, item.group, fresh && key < today));
     }
+    markNotes(Infinity);
     if (day && day < today) parts.push(dayMarkup(item));
     const last = item.records.filter(record => record.operation === "chat").at(-1), active = client.active?.record;
     parts.push(troubleMarkup(last));
-    if (active?.groupId === selected && active.operation === "chat") parts.push(typingMarkup(active, item));
+    const waiting = concealed.values().next().value;
+    if (waiting) parts.push(typingMarkup(waiting.record, item, waiting.utterance.character_id));
+    else if (active?.groupId === selected && active.operation === "chat") parts.push(typingMarkup(active, item));
     else if (feature("continue_chat") && caps().text && last && !working() && day === today && !scene) parts.push('<button type="button" class="chip go-on" data-ui-key="go-on" data-round="continue">让她们接着聊</button>');
     return parts.join("");
   }
-  function typingMarkup(record, item) {
+  function typingMarkup(record, item, typing = "") {
     const said = new Set(item.messages.filter(message => message.requestId === record.requestId && message.role === "character").map(message => message.characterId));
-    const next = (chatOf(record)?.mentions || []).find(id => !said.has(id));
+    const next = typing || (chatOf(record)?.mentions || []).find(id => !said.has(id));
     return `<span class="typing-indicator" data-ui-key="typing"${next ? ` data-snow-character="${escapeHtml(next)}"` : ""}>${next ? ui.avatarMarkup(ui.characterById(next)) : ""}<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr-only">${next ? escapeHtml(nameOf(next)) : "有人"}正在输入</span></span>`;
   }
   function emptyMarkup(group) {
@@ -181,41 +200,56 @@ export async function installGroups(host) {
   // Presentation never blocks the stream, persistence or the next speaker.
   // A fast/replayed response can contain several committed lines in one packet.
   const concealed = new Map();
-  let revealTimer = 0, lastPaint = -Infinity;
+  let revealTimer = 0;
   function resetPacing() {
     clearTimeout(revealTimer);
     revealTimer = 0;
-    lastPaint = -Infinity;
     concealed.clear();
   }
-  function revealNext() {
-    revealTimer = 0;
+  function revealReady() {
     if (!concealed.size) return;
-    if (!visible || document.hidden || gathering || location.hash !== "#chat") {
-      resetPacing();
-      render();
-      return;
-    }
-    const [id, label] = concealed.entries().next().value;
-    concealed.delete(id);
-    announcer.textContent = label;
-    lastPaint = performance.now();
+    resetPacing();
     render();
     host.listChanged();
     void readVisible();
-    if (concealed.size) revealTimer = setTimeout(revealNext, 140);
   }
-  function pace({record, utterance}, line) {
-    if (document.hidden || location.hash !== "#chat") return;
-    const label = nameOf(utterance.character_id) + "：" + line;
-    const remaining = 140 - (performance.now() - lastPaint);
-    if (!concealed.size && remaining <= 0) {
-      lastPaint = performance.now();
-      announcer.textContent = label;
-      return;
+  function scheduleBubble() {
+    const pending = concealed.values().next().value;
+    if (revealTimer || !pending) return;
+    const { record, utterance, shown } = pending;
+    const ms = utterance.content_blocks[shown].type === "voice" ? 140 : typingDelay(utterance.content_blocks[shown], record.requestId, utterance.utterance_index + shown);
+    revealTimer = setTimeout(() => {
+      revealTimer = 0;
+      if (!visible || document.hidden || gathering || location.hash !== "#chat" || selected !== record.groupId) return revealReady();
+      const block = utterance.content_blocks[pending.shown++];
+      if (pending.shown >= utterance.content_blocks.length) concealed.delete(pending.id);
+      announcer.textContent = nameOf(utterance.character_id) + "：" + (block.text || block.caption || "表情");
+      render();
+      host.listChanged();
+      void readVisible();
+      scheduleBubble();
+    }, ms);
+  }
+  function pace({ record, utterance, live }) {
+    if (document.hidden || location.hash !== "#chat" || !utterance.content_blocks.length) return;
+    const id = record.requestId + ":" + utterance.utterance_index;
+    if (record.voiceMembers?.includes(utterance.character_id) && utterance.voice_proof) {
+      // Only a fresh, requested response can warm audio. Recovery is tap-to-play.
+      if (live) window.projectSnowVoice?.arrived({ id, groupId: record.groupId, role: "character",
+        requestId: record.requestId, characterId: utterance.character_id, contentBlocks: utterance.content_blocks,
+        voiceProof: utterance.voice_proof, utteranceIndex: utterance.utterance_index });
+      utterance = { ...utterance, content_blocks: [{ type: "voice", text: "语音消息" }] };
     }
-    concealed.set(record.requestId + ":" + utterance.utterance_index, label);
-    if (!revealTimer) revealTimer = setTimeout(revealNext, Math.max(0, remaining));
+    if (!concealed.has(id)) concealed.set(id, { id, record, utterance, shown: 0 });
+    scheduleBubble();
+  }
+  function visibleChat(messages) {
+    return messages.flatMap(message => {
+      if (!inChat(message)) return [];
+      const pending = concealed.get(message.id);
+      if (!pending) return [message];
+      return pending.shown ? [{ ...message, contentBlocks: message.contentBlocks.slice(0, pending.shown), presenting: true }] : [];
+    });
   }
 
   // ---------- 画出来 ----------
@@ -231,7 +265,7 @@ export async function installGroups(host) {
       interruptible: mine && canInterrupt(), ready: ui.configured() });
     if (gathering) return stage?.refresh(item, mine);
     if (dedicated(group)) return void leave();
-    item = { ...item, messages:item.messages.filter(m => inChat(m) && !concealed.has(m.id)),
+    item = { ...item, messages:visibleChat(item.messages),
       records:item.records.filter(r => !local() || chatOf(r)?.communication_channel !== "in_person") };
     gameButton.hidden = !local();
     memoryButton.hidden = !local() || !data.messages.some(m => !inChat(m));
@@ -243,7 +277,8 @@ export async function installGroups(host) {
     title.setAttribute("aria-label", `${group.title}，打开群资料`);
     const changed = shownId !== selected, follow = end || changed || nearEnd(), ids = spoken(item.messages).map(message => message.id);
     const arrived = changed ? [] : ids.filter(id => !seen.has(id));
-    reconcileMarkup(timeline, ids.length ? timelineMarkup(item) : `${emptyMarkup(group)}${troubleMarkup(item.records.at(-1))}${mine ? typingMarkup(active, item) : ""}`);
+    const notes = roomNotes(group);
+    if (!timeline.querySelector(".play-chat-feed")) reconcileMarkup(timeline, ids.length || notes.length ? timelineMarkup(item, notes) : `${emptyMarkup(group)}${troubleMarkup(item.records.at(-1))}${mine ? typingMarkup(active, item) : ""}`);
     ui.bindAvatarImages(surface);
     if (!document.hidden) for (const id of arrived) timeline.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.classList.add("is-new");
     shownId = selected;
@@ -253,15 +288,22 @@ export async function installGroups(host) {
   }
   function renderRound(item, active) {
     const count = active ? item.messages.filter(message => message.requestId === active.requestId && message.role === "character").length : 0;
-    round.hidden = !active || Boolean(gathering);
-    roundText.textContent = stopping ? "正在停下……" : count ? `这一轮已有 ${count} 位回复` : client.active?.recovery ? "正在确认上一轮的结果……" : "她们看到了，正在想怎么回……";
+    round.hidden = (!active && !concealed.size) || Boolean(gathering);
+    skipButton.hidden = !concealed.size;
+    roundText.textContent = concealed.size ? nameOf(concealed.values().next().value.utterance.character_id) + "正在输入…" : stopping ? "正在停下……" : count ? `这一轮已有 ${count} 位回复` : client.active?.recovery ? "正在确认上一轮的结果……" : "她们看到了，正在想怎么回……";
     stopButton.hidden = active?.snapshot?.envelope.protocol !== "public-group-chat-v2";
     stopButton.disabled = Boolean(stopping) || !host.isWriter();
   }
   timeline.addEventListener("scroll", () => { if (nearEnd()) newer.hidden = true; }, { passive: true });
   timeline.addEventListener("click", event => {
+    if (composer.form.dataset.play) return;
     const target = event.target.closest("button"), { messageMenu: messageId, member, day, round: kind, request, hear } = target?.dataset || {};
-    if (messageId) messageMenu(target, messageId);
+    if (target?.dataset.playNote) {
+      const entry = roomNotes(current().group).find(note => note.id === target.dataset.playNote);
+      if (entry) void ui.openActivities({ entry });
+    } else if (target?.dataset.transcript) void window.projectSnowVoice?.transcript(current()?.messages.find(item => item.id === target.dataset.transcript));
+    else if (target?.dataset.selectVoice) void window.projectSnowVoice?.choose(target.dataset.selectVoice);
+    else if (messageId) messageMenu(target, messageId);
     else if (hear) window.projectSnowVoice?.toggle(current()?.messages.find(item => item.id === target.closest("[data-message-id]").dataset.messageId));
     else if (member) memberMenu(target, member);
     else if (day) void attempt(async () => { await chooseDay(selected, day); await client.refresh(); });
@@ -281,7 +323,8 @@ export async function installGroups(host) {
   async function send(blocks, selection, trigger = "user") {
     if (!ui.configured()) return void ui.openConnect();
     const group = current()?.group;
-    if (!group || queued || gathering?.replay || dedicated(group) && !gathering) return;
+    if (!group || queued || composer.form.dataset.play || gathering?.replay || dedicated(group) && !gathering) return;
+    revealReady();
     if (gathering && trigger === "user") window.projectSnowVoice?.prime();
     if (working() || inFlight) {
       if (!canInterrupt() || trigger !== "user") return;
@@ -303,7 +346,10 @@ export async function installGroups(host) {
     }
     const round = inFlight = { stamp:composer.stamp() };
     try {
-      round.work = attempt(() => client.send(group.groupId, { blocks, mentions: selection.mentions || [],
+      const mentions = selection.everyone && !gathering
+        ? expandEveryone(blocks.flatMap(block => groupTags(block.text, group.members, nameOf)), group.members, selection.quote?.character_id, group.nextRoundSeq)
+        : selection.mentions || [];
+      round.work = attempt(() => client.send(group.groupId, { blocks, mentions, voiceMembers: selection.voiceMembers,
         quote: selection.quote || null, gathering, topic: selection.opening ? "小聚开场，和刚到的大家打声招呼" : group.topic || "", trigger }));
       return await round.work;
     } finally { if (inFlight === round) inFlight = null; render(); }
@@ -391,6 +437,7 @@ export async function installGroups(host) {
     composer.form.hidden = !visible || Boolean(gathering?.replay);
     composer.form.classList.toggle("in-scene", Boolean(gathering));
     host.viewChanged();
+    ui.emit("room-changed", {});
   }
   async function openGroup(id, messageId = "") {
     accept(await client.store.state());
@@ -456,9 +503,29 @@ export async function installGroups(host) {
       if (await openGroup(id)) await ui.openActivities({ groupId:id, kind:game });
     } }, null, seed);
   };
+  // A new room is created only at the explicit start action. In particular a
+  // meeting opened by an activity has no separate, billable greeting round.
+  async function startActivityRoom(members, meet, from) {
+    if (!local() || !host.isWriter() || working() || ui.busy() || !members.every(id => ui.characterById(id))
+        || !(meet ? caps().gathering && feature("invite") : caps().text)) throw Error("activity_busy");
+    const location = host.here() || "基地", epoch = ui.state.historyEpoch;
+    const saved = await client.store.create({ ...newGroup(members, nameOf, meet ? "小聚 · " + location : ""),
+      ...(meet ? { createdFromGathering:true } : {}) });
+    await client.refresh();
+    if (!host.isWriter() || epoch !== ui.state.historyEpoch) throw Error("history_busy");
+    if (meet) await startGathering(saved.groupId, { participants:members, location, from, activity:true });
+    else await ui.openGroup(saved.groupId);
+    return saved.groupId;
+  }
+  function activityRoom() {
+    if (!visible || gathering?.replay || !current()) return null;
+    return { id:selected, group:current().group, meeting:gathering, form:composer.form, timeline, stage,
+      ready:!working() && !concealed.size && (!gathering || stage?.available()),
+      restore:() => render({end:true}) };
+  }
   const invite = async () => (await forms()).openInvitation(context, current());
-  async function startGathering(groupId, { participants, location, from = "", backGroup = "", greet = false, replay = false }) {
-    if (greet) {
+  async function startGathering(groupId, { participants, location, from = "", backGroup = "", greet = false, replay = false, activity = false }) {
+    if (greet || activity) {
       composer.close();
       resetPacing();
       if (!visible) focusBack = document.activeElement;
@@ -467,12 +534,12 @@ export async function installGroups(host) {
     } else if (selected !== groupId || !visible) {
       if (!await openGroup(groupId)) return;
     }
-    const item = current(), id = !greet && !replay && gathering?.id || uuid();
+    const item = current(), id = !greet && !activity && !replay && gathering?.id || uuid();
     if (!item) return leave();
     stage?.dispose();
     stage = null;
     const session = gathering = { id, participants, replay, ...(location ? { location } : {}) };
-    if (greet || !origin) origin = { from, backGroup };
+    if (greet || activity || !origin) origin = { from, backGroup };
     window.projectSnowVoice?.hush();
     const { mountGathering } = await import("/ui/gathering.js");
     if (!visible || gathering !== session) return;
@@ -533,7 +600,16 @@ export async function installGroups(host) {
         if (record && pending(record)) entry.pending = record.requestId;
       }
     }
-    return [...sessions.values()].sort((a,b) => b.rows[0].createdAt.localeCompare(a.rows[0].createdAt));
+    for (const {group} of byGroup.values()) {
+      if (!dedicated(group)) continue;
+      const notes = roomNotes(group);
+      if (!notes.length) continue;
+      const entry = sessions.get(group.groupId) || {group, rows:[], place:notes[0].room.place, people:notes[0].room.present};
+      entry.notes = notes;
+      sessions.set(group.groupId, entry);
+    }
+    for (const entry of sessions.values()) entry.at = Date.parse(entry.rows[0]?.createdAt || entry.group.createdAt);
+    return [...sessions.values()].sort((a,b) => b.at - a.at);
   }
   function memories(groupId = "", messageId = "") {
     let all = meetingEntries();
@@ -548,13 +624,17 @@ export async function installGroups(host) {
       box.foot.hidden = false;
       if (!item) {
         for (const e of all) box.body.append(h("button.sr.door", {onclick:()=>show(e)},
-          h("div", {}, h("b", {}, e.place || e.group.title), h("small", {}, fullTime(Date.parse(e.rows[0].createdAt)) + " · " + e.people.map(nameOf).join("、"))), icon("chev")));
+          h("div", {}, h("b", {}, e.place || e.group.title), h("small", {}, fullTime(e.at) + " · " + e.people.map(nameOf).join("、"))), icon("chev")));
         if (!all.length) box.body.append(h("p", {}, "小聚结束后，就能在这里回看了。"));
       } else {
         const {group, rows, place, people} = item;
-        box.body.append(h("h3", {}, place || group.title), h("p", {}, fullTime(Date.parse(rows[0].createdAt)) + " · " + people.map(nameOf).join("、")));
+        box.body.append(h("h3", {}, place || group.title), h("p", {}, fullTime(item.at) + " · " + people.map(nameOf).join("、")));
         for (const row of spoken(rows)) box.body.append(h("article.memory-line", { dataset:{messageId:row.id} },
           h("b", {}, row.role === "user" ? "我" : nameOf(row.characterId)), h("p", {}, messageText(row))));
+        for (const entry of item.notes || []) {
+          box.body.append(h("button.sr.door", { onclick:() => { box.close(); void ui.openActivities({ entry }); } },
+            h("div", {}, h("b", {}, entry.kind === "story" ? "故事接龙" : "活动手账"), h("small", {}, entry.title)), icon("chev")));
+        }
         if (item.pending) {
           if (client.active?.record.requestId === item.pending) box.body.append(h("p", {role:"status"}, "正在收好这一轮已确认的发言……"));
           else box.body.append(h("button.btn", {onclick:async event=>{
@@ -562,7 +642,7 @@ export async function installGroups(host) {
             await attempt(()=>client.recover(item.pending));
             if (box.dialog.open) refreshMeeting();
           }}, "核对本轮结果"));
-        } else if (!spoken(rows).length) box.body.append(h("p", {}, "这次没有收到发言。"));
+        } else if (!spoken(rows).length && !item.notes?.length) box.body.append(h("p", {}, "这次没有收到发言。"));
         box.foot.append(h("button.btn", {onclick:()=>show(null)}, "全部回忆"));
         if (dedicated(group) && !item.pending) box.foot.append(h("button.link",
           {onclick:()=>void forget(true, group.groupId)}, "移除记录"));
@@ -592,10 +672,9 @@ export async function installGroups(host) {
       if (chat?.gathering_id && chat.gathering_id === gathering?.id) stage?.roundStarted(value.record.requestId);
       render({ end: !value.recovery });
     } else if (type === "utterance") {
-      const line = value.utterance.content_blocks.map(block => block.text || `〔${block.caption || "表情"}〕`).join(" ");
       if (value.record.groupId === selected && visible) {
         if (stage && chatOf(value.record)?.gathering_id === gathering?.id) stage.say(value);
-        else if (!stage && chatOf(value.record)?.communication_channel === "text") pace(value, line);
+        else if (!stage && chatOf(value.record)?.communication_channel === "text") pace(value);
       }
       if (value.live && (!local() || chatOf(value.record)?.communication_channel !== "in_person")) ui.emit("group-spoke", { groupId: value.record.groupId, characterId: value.utterance.character_id, trigger: chatOf(value.record)?.trigger || "user" });
     } else if (type === "failure") {
@@ -611,18 +690,19 @@ export async function installGroups(host) {
   document.addEventListener("visibilitychange", wake);
   addEventListener("popstate", wake);
   cleanups.push(() => { document.removeEventListener("visibilitychange", wake); removeEventListener("popstate", wake); },
+    ui.on("activities-changed", () => { if (visible && !gathering) render(); }),
     ui.on("line-changed", () => render()), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
   accept(await client.store.state());
 
-  return { client, openGroup, composeGroup, leave, memories,
+  return { client, openGroup, composeGroup, leave, memories, activityRoom, startActivityRoom,
     get visible() { return visible; }, get selectedId() { return visible ? selected : ""; }, get gathering() { return gathering; },
-    get unresolved() { return client.unresolved; }, get busy() { return Boolean(client.active); }, get typing() { return visible && composer.dirty(); },
+    get unresolved() { return client.unresolved; }, get busy() { return Boolean(client.active); }, get typing() { return visible && (Boolean(composer.form.dataset.play) || composer.dirty()); },
     canCreate: () => caps().text, canGather: () => caps().gathering && feature("invite"),
     rows: () => [...byGroup.values()].filter(item=>!dedicated(item.group)).map(({ group, messages }) => {
-      messages = messages.filter(m => inChat(m) && !concealed.has(m.id));
+      messages = visibleChat(messages);
       const last = messages.findLast(message => message.contentBlocks.length);
       return { id: group.groupId, name: group.title, members: group.members, at: Date.parse(last?.createdAt || group.createdAt) || 0, pinned: Boolean(group.pinned), muted: Boolean(group.muted),
-        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${messageText(last).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`, unread: unreadMessages(group, messages).length };
+        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${last.replyAs === "voice" ? "〔语音消息〕" : messageText(last).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`, unread: unreadMessages(group, messages).length };
     }),
     rowMenu(id, anchor) {
       const group = byGroup.get(id)?.group, change = edit => attempt(async () => { await client.store.updateLocal(id, edit); await client.refresh(); });

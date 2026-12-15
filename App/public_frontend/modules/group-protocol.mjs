@@ -194,10 +194,11 @@ export function chatSnapshot(group, rounds, context, input) {
   }
   return boundedSnapshot({endpoint:CHAT_PATH,envelope:{protocol:v2?CHAT_V2:CHAT,chat}},context.credential);
 }
+export const MIN_SUMMARY_ROUNDS = 11;
 export function summarySnapshot(group, rounds, records, context, {retry=false}={}) {
   const continuity=groupContinuity(group,rounds,context);
   const remaining=continuity.rounds.filter(r=>r.round_seq>group.summaryThroughSeq);
-  if(remaining.filter(r=>r.status==='complete').length<=10||records.some(r=>r.operation==='summary'&&pending(r)))return null;
+  if(remaining.filter(r=>r.status==='complete').length<MIN_SUMMARY_ROUNDS||records.some(r=>r.operation==='summary'&&pending(r)))return null;
   const batch=remaining.slice(0,-2).slice(0,12);if(!batch.length||!context.v2&&batch.some(turn=>turn.utterances.length>3||turn.status==='stopped'))return null;
   const snapshot=boundedSnapshot({endpoint:SUMMARY_PATH,envelope:{protocol:context.v2?SUMMARY_V2:SUMMARY,summary:{...common(group,context,uuid()),...continuity.fields,
     recent_history:clone(compatibleHistory(batch,context.v2)),target_through_seq:batch.at(-1).round_seq}}},context.credential,true);

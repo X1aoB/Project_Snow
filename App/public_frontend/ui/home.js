@@ -126,9 +126,8 @@ function tiles(view) {
     view.activitiesEnabled && h("button.tile", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities() }, icon("star"), h("b", {}, "基地日常"), h("small", {}, "偶遇、约会与手账")),
     h("button.tile.phone-only", { onclick: view.actions.list }, icon("msg"), h("b", {}, "消息"), h("small", {}, unread ? `${unread} 位在等你回复` : "和谁聊聊")),
     view.canGroup ? h("button.tile", { onclick: view.actions.group }, icon("plus"), h("b", {}, "新建群聊"), h("small", {}, "一起在通讯器里聊")) : null,
-    view.canGroup && view.activitiesEnabled && h("button.tile.play-now", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities({ games:true }) },
-      icon("heart"), h("b", {}, "群聊游戏"), h("small", {}, "直接选人，一起玩"),
-      h("span.game-stack", { "aria-hidden":"true" }, icon("bars"), icon("msg"), icon("book"))));
+    view.activitiesEnabled && h("button.tile", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities({ notebook:"*" }) },
+      icon("book"), h("b", {}, "活动手账"), h("small", {}, "重温一起的时光")));
 }
 
 function waiting(view, shown) {

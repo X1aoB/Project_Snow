@@ -3,10 +3,16 @@ import { samples } from "/modules/activity-cast.js";
 
 const post = (host, path, data) => host.v2("/activities/" + path, { method: "POST", cache: "no-store", timeoutMs: 99000, body: JSON.stringify(data) });
 export const previewAllowed = host => Boolean(host.state.config?.offline_preview || host.state.config?.local_connected);
-export function hasLine(host) {
+export function hasLine(host, kind) {
   const state = host.state;
   return !!((state.config?.group_chat?.features?.activities || state.config?.local_connected) && host.configured() && state.credential !== host.constants.LOCAL_DEMO_SESSION
-    && state.provider !== host.constants.SUBSCRIPTION_PROVIDER);
+    && (state.provider !== host.constants.SUBSCRIPTION_PROVIDER || (state.config?.features?.subscription_activities
+      && ["truth", "story", "poll", "match"].includes(kind) && host.subscription.supported(state.model, state.reasoningEffort))));
+}
+function sameLine(host, round) {
+  const s = host.state;
+  return hasLine(host, round.kind) && s.model === round.model && s.provider === round.provider &&
+    (s.provider !== host.constants.SUBSCRIPTION_PROVIDER || s.reasoningEffort === round.effort);
 }
 
 export function bodyFor(round, task) {
@@ -28,23 +34,39 @@ export async function invoke(ctx, phase, members, recovering = false) {
   if (recovering !== Boolean(round.pending)) throw Error("activity_changed");
   const pending = round.pending || { id: host.newId(), phase, members, at: Date.now(), model: host.state.model };
   if (!recovering) {
-    if (!hasLine(host) || host.state.model !== round.model || host.state.provider !== round.provider) throw Error("activity_line");
+    if (!sameLine(host, round)) throw Error("activity_line");
     if (host.busy()) throw Error("activity_busy");
     round.pending = pending;
     await saveRound(host, book, round);
-    if (!current() || host.state.model !== round.model || host.state.provider !== round.provider) throw Error("activity_line");
+    if (!current()) throw Error("history_busy");
+    if (!sameLine(host, round) || host.state.activityPending) {
+      // A switch while persisting the snapshot happened before dispatch.
+      delete round.pending;
+      await saveRound(host, book, round);
+      throw Error("activity_line");
+    }
   }
   let result;
+  if (host.state.activityPending) throw Error("activity_busy");
+  host.state.activityPending = pending.id;
+  host.updateComposerAvailability();
   try {
     result = recovering ? await post(host, "receipt", { request_id: pending.id }) :
-      await post(host, "play", { ...bodyFor(round, pending), model: round.model, provider: round.provider, credential: host.state.credential });
+      await post(host, "play", { ...bodyFor(round, pending), model: round.model, provider: round.provider,
+        ...(round.effort ? {reasoning_effort: round.effort} : {}), credential: host.state.credential });
   } catch (error) {
-    if (!recovering && ["activity_private", "credential_invalid", "subject_generation_busy", "invalid_request"].includes(error.message)) {
+    if (!recovering && ["subscription_busy", "subscription_disabled", "subscription_not_connected", "subscription_model_unavailable",
+      "subscription_effort_unavailable", "activity_private", "credential_invalid", "subject_generation_busy", "invalid_request"].includes(error.message)) {
       delete round.pending;
-      round.problem = error.message;
+      if (error.message === "activity_private" || error.message === "invalid_request") round.problem = error.message;
       await saveRound(host, book, round);
     }
     throw error;
+  } finally {
+    if (host.state.activityPending === pending.id) {
+      host.state.activityPending = "";
+      host.updateComposerAvailability();
+    }
   }
   if (!current() || result.request_id !== pending.id) throw Error("activity_changed");
   round.calls = (round.calls || 0) + (result.usage?.provider_calls || 0);

@@ -6,15 +6,15 @@ const KEYS={groups:'groupId',group_messages:'id',group_records:'requestId',group
 const initialMeta=()=>({key:'global',historyEpoch:0,writerFence:0,clearPending:false});
 
 export class GroupStore {
-  constructor({indexedDB=globalThis.indexedDB,isWriter=()=>false,onMemory=()=>{}}={}) {
-    this.factory=indexedDB;this.isWriter=isWriter;this.onMemory=onMemory;this.db=null;this.memory=null;this.fence=null;this.claimGeneration=0;this.queue=Promise.resolve();this.clearOperation=null;
+  constructor({indexedDB=globalThis.indexedDB,database=GROUP_DB,isWriter=()=>false,onMemory=()=>{}}={}) {
+    this.database=database;this.factory=indexedDB;this.isWriter=isWriter;this.onMemory=onMemory;this.db=null;this.memory=null;this.fence=null;this.claimGeneration=0;this.queue=Promise.resolve();this.clearOperation=null;
     this.ready=this.open();
   }
   async open() {
     try {
       if(!this.factory)throw Error('storage_unavailable');
       this.db=await new Promise((resolve,reject)=>{
-        const request=this.factory.open(GROUP_DB,1);let settled=false;
+        const request=this.factory.open(this.database,GROUP_DB_VERSION);let settled=false;
         request.onupgradeneeded=()=>{
           const db=request.result,g=db.createObjectStore('groups',{keyPath:'groupId'});g.createIndex('updatedAt','updatedAt');
           const m=db.createObjectStore('group_messages',{keyPath:'id'});m.createIndex('groupSeq',['groupId','seq'],{unique:true});m.createIndex('requestId','requestId');m.createIndex('requestUtterance',['requestId','utteranceIndex'],{unique:true});
@@ -150,7 +150,7 @@ export class GroupStore {
   async removeRows(t,groupId) {for(const name of ['group_messages','group_records'])for(const row of await t.all(name))if(row.groupId===groupId)await t.delete(name,row[KEYS[name]]);}
   async remove(groupId) {return this.transaction(true,async t=>{await this.guard(t);await this.removeRows(t,groupId);await t.delete('groups',groupId);});}
   async clear(groupId) {return this.transaction(true,async t=>{await this.guard(t);const g=await t.get('groups',groupId);if(!g)return;await this.removeRows(t,groupId);Object.assign(g,{epoch:uuid(),summary:'',summaryThroughSeq:0,siteDay:null,segmentId:null,segmentStartDay:null,lastReadSeq:0,drafts:{},nextSeq:1,nextRoundSeq:1,lastMessageAt:null,updatedAt:stamp()});await t.put('groups',g);return g;});}
-  async begin(snapshot) {
+  async begin(snapshot, { voiceMembers = [] } = {}) {
     const operation=assertSnapshot(snapshot),d=snapshot.envelope[operation];
     return this.transaction(true,async t=>{
       const meta=await this.guard(t),g=await t.get('groups',d.group_id);
@@ -162,6 +162,10 @@ export class GroupStore {
         historyEpoch:meta.historyEpoch,groupEpoch:g.epoch,membershipRevision:g.membershipRevision,writerFence:meta.writerFence,
         committedSequences:[],usage:null,errorCode:'',createdAt:now,updatedAt:now};
       if(operation==='chat'){
+        // Keep local presentation out of signed snapshots. Adding a voice later
+        // must never convert older text or schedule synthesis on recovery.
+        if(d.communication_channel==='text' && voiceMembers.length)
+          record.voiceMembers=g.members.filter(id=>voiceMembers.includes(id));
         if(g.nextRoundSeq!==d.round_seq)throw Error('invalid_group_history');
         await t.put('group_messages',{id:d.request_id+':-1',groupId:g.groupId,seq:g.nextSeq++,roundSeq:g.nextRoundSeq++,channel:d.communication_channel,
           role:'user',characterId:null,contentBlocks:clone(d.content_blocks),...(d.trigger ? {trigger:d.trigger} : {}),...(d.quote ? {quote:clone(d.quote)} : {}),requestId:d.request_id,utteranceIndex:-1,status:'final',createdAt:now});
@@ -215,7 +219,8 @@ export class GroupStore {
           appended.push(u);
           await t.put('group_messages',{id,groupId:g.groupId,seq:g.nextSeq++,roundSeq:d.round_seq,channel:d.communication_channel,
             role:'character',characterId:u.character_id,contentBlocks:clone(u.content_blocks),...(u.performance?{performance:clone(u.performance)}:{}),...(u.voice_proof?{voiceProof:u.voice_proof}:{}),
-            requestId:r.requestId,utteranceIndex:u.utterance_index,status:terminal?.disposition==='complete'?'final':'partial',createdAt:stamp()});
+            ...(u.voice_proof&&r.voiceMembers?.includes(u.character_id)?{replyAs:'voice'}:{}),
+          requestId:r.requestId,utteranceIndex:u.utterance_index,status:terminal?.disposition==='complete'?'final':'partial',createdAt:stamp()});
         }
         if(terminal)for(const m of await (t.byRequest?t.byRequest(r.requestId):t.all('group_messages')))if(m.requestId===r.requestId&&m.role==='character'){
           if(terminal.utterances&&m.utteranceIndex>=terminal.utterances.length)throw Error('invalid_response');
