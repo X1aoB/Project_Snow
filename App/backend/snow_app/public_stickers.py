@@ -304,6 +304,7 @@ class PublicStickerCatalog:
         *,
         section: str = "",
         character_id: str = "",
+        member_ids: list[str] | None = None,
         emotion_tag: str = "",
         candidate_scope: str = "",
         q: str = "",
@@ -339,8 +340,19 @@ class PublicStickerCatalog:
             values = [
                 item
                 for item in values
-                if character_id in _string_list(item.get("character_ids"))
+                if character_id in _string_list(item.get("character_ids") or item.get("character_scope"))
             ]
+        if member_ids:
+            # Interleave packs before pagination. A prolific first member cannot
+            # crowd out the rest of the group. A shared sticker occurs once.
+            buckets = {cid: [] for cid in member_ids}
+            for item in values:
+                for cid in _string_list(item.get("character_ids") or item.get("character_scope")):
+                    if cid in buckets:
+                        buckets[cid].append(item)
+                        break
+            values = [row[i] for i in range(max(map(len, buckets.values()), default=0))
+                      for row in buckets.values() if i < len(row)]
         if emotion_tag:
             values = [
                 item

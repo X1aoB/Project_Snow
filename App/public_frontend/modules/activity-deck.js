@@ -76,11 +76,11 @@ export function encounters(host, completed, day, period = host.currentPeriod()) 
     const cid = person.character_id, place = host.presenceOf(cid).location;
     if (!place || host.signedPendingRendezvous(cid).value) continue;
     const raw = host.sceneVisualKey(place), zone = raw === "analyst" ? "quarters" : Object.hasOwn(deck, raw) ? raw : "generic";
-    const seed = [day, period, place, cid].join("|"), pool = sceneCards(zone, period);
+    const seed = [day, period, place, cid].join("|");
     if (completed.some(entry => entry.slot === seed)) continue;
-    const fresh = pool.filter(item => !completed.some(entry => entry.card === item.id && entry.people.includes(cid)));
-    const choices = fresh.length ? fresh : pool;
-    const item = { ...choices[roll(seed, choices.length)], slot: seed, period, place, zone, cid, rank: roll(seed, 10000) };
+    // Offer only a time and a person. The verified meeting generates one
+    // improvised opening, never a pre-written situation or answer menu.
+    const item = { title: "即兴偶遇", slot: seed, period, place, zone, cid, rank: roll(seed, 10000) };
     if (!byRoom.has(zone) || item.rank < byRoom.get(zone).rank) byRoom.set(zone, item);
   }
   return [...byRoom.values()].sort((a,b) => a.rank - b.rank).slice(0, 3);

@@ -1,6 +1,6 @@
 // 群聊和小聚的输入栏：@ 人、引用、表情、动作。外观和单聊的输入栏一样。
 import { h, icon } from "/ui/dom.js";
-import { inlineMentions, mentionAt } from "/modules/group-history.mjs";
+import { inlineMentions, mentionAt, EVERYONE, groupTags, expandEveryone } from "/modules/group-history.mjs";
 
 const LIMIT = 2000, phone = matchMedia("(max-width: 820px)"), blank = () => ({ text: "", action: "", mentions: [], quote: null, quoteMention: "", sticker: null });
 
@@ -8,13 +8,19 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
   let group = null, channel = "text", scope = [], draft = blank(), state = { locked: true, ready: true }, range = null, options = [], at = 0, timer = 0, actionOpen = false;
   const gathering = () => channel === "in_person", configured = () => state.ready;
   const inline = () => !gathering() && Boolean(ui.hasActivities?.());
+  const tags = () => inline() && feature("mentions") ? groupTags(input.value, scope, nameOf) : inlineMentions(input.value, scope, nameOf);
+  const everyone = () => inline() && tags().some(tag => tag.id === EVERYONE);
   function syncMentions() {
     if (!inline()) return;
-    const written = inlineMentions(input.value, scope, nameOf).map(m => m.id);
-    if (written.includes(draft.quoteMention)) draft.quoteMention = "";
-    const ids = [...new Set([...written, draft.quoteMention].filter(Boolean))]
+    const written = tags();
+    if (written.some(tag => tag.id === draft.quoteMention)) draft.quoteMention = "";
+    const ids = expandEveryone(written, scope, draft.quoteMention)
       .slice(0,feature("mentions") ? scope.length : 1);
-    if (ids.join() !== draft.mentions.join()) { draft.mentions = ids; paintChips(); }
+    const all = written.some(tag => tag.id === EVERYONE);
+    if (ids.join() !== draft.mentions.join() || all !== chips.hasAttribute("data-everyone")) {
+      draft.mentions = ids;
+      paintChips();
+    }
   }
 
   const input = h("textarea", { rows: 1, maxLength: 4000, "aria-label": "输入消息", "aria-autocomplete": "list", "aria-controls": "group-mentions" });
@@ -23,10 +29,14 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
   const chips = h("div.draft-chips", { hidden: true }), popup = h("div.mentions", { id: "group-mentions", role: "listbox", "aria-label": "想找谁", hidden: true });
   const atButton = h("button.cbtn", { "aria-label": "@ 一位成员", title: "@ 一位成员", onclick: () => insertAt() }, icon("at"));
   const stickerButton = h("button.cbtn", { "aria-label": "表情", title: "表情", "aria-haspopup": "dialog", onclick: () => void pickSticker() }, icon("smile"));
+  let voiceRequested = false;
+  const voiceButton = h("button.cbtn.wide.group-voice", { type: "button", "aria-label": "本轮用语音回复",
+    title: "本轮有音色的成员回语音，其余成员发文字", "aria-pressed": "false", hidden: true,
+    onclick: () => { voiceRequested = !voiceRequested; refresh(); input.focus(); } }, icon("sound"), h("span", {}, "语音回复"));
   const actionButton = h("button.cbtn", { "aria-label": "动作或神态", title: "动作或神态", "aria-expanded": "false", onclick: () => showAction(!actionOpen) }, icon("act"));
   const goOn = h("button.cbtn.wide", { "aria-label": "让她们接着聊", onclick: () => void send([], {}, "continue") }, h("span.wide-only", {}, "让她们"), "接着聊");
   const submit = h("button.csend", { type: "submit" }, icon("send"), h("span", {}, "发送")), count = h("span.input-count", { hidden: true });
-  const form = h("form.composer.group-composer", { autocomplete: "off" }, actionField, chips, popup, h("div.composer-row", {}, atButton, stickerButton, actionButton, input, goOn, submit), count);
+  const form = h("form.composer.group-composer", { autocomplete: "off" }, actionField, chips, popup, h("div.composer-row", {}, atButton, stickerButton, voiceButton, actionButton, input, goOn, submit), count);
 
   // ---------- 草稿 ----------
   function keep() {
@@ -55,9 +65,14 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
   }
   function paintChips() {
     const chip = (label, name, remove) => h("button.chip.on", { "aria-label": `去掉${name}`, onclick: () => { remove(); paintChips(); keep(); refresh(); input.focus(); } }, h("span", {}, label), icon("x"));
-    chips.replaceChildren(...draft.mentions.map(id => chip(gathering() ? `对${nameOf(id)}说` : `@${nameOf(id)}`, nameOf(id), () => { if (draft.quoteMention === id) draft.quoteMention = ""; draft.mentions = draft.mentions.filter(item => item !== id); if (inline()) for (const tag of inlineMentions(input.value, [id], nameOf).reverse()) {
+    const all = everyone();
+    chips.toggleAttribute("data-everyone", all);
+    const broadcast = chip("@所有人" + (scope.length > 3 ? " · 本轮最多 3 位回复" : ""), "所有人", () => {
+      for (const tag of tags().reverse()) if (tag.id === EVERYONE) input.setRangeText("", tag.start, tag.end, "preserve");
+    });
+    chips.replaceChildren(...(all ? [broadcast] : draft.mentions.map(id => chip(gathering() ? `对${nameOf(id)}说` : `@${nameOf(id)}`, nameOf(id), () => { if (draft.quoteMention === id) draft.quoteMention = ""; draft.mentions = draft.mentions.filter(item => item !== id); if (inline()) for (const tag of inlineMentions(input.value, [id], nameOf).reverse()) {
         input.setRangeText("", tag.start, tag.end, "preserve");
-      } })),
+      } }))),
       ...(draft.quote ? [chip(`引用 ${draft.quote.character_id ? nameOf(draft.quote.character_id) : "我"}：${draft.quote.text}`, "引用", dropQuote)] : []),
       ...(draft.sticker ? [chip(`表情：${draft.sticker.caption || "已选好"}`, "表情", () => { draft.sticker = null; })] : []));
     chips.hidden = !chips.childElementCount;
@@ -70,21 +85,26 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     fit();
   }
   async function pickSticker() {
+    const owner = group?.groupId;
     const { openStickers } = await import("/ui/stickers.js");
-    await openStickers(ui, stickerButton, { onPick: sticker => { draft.sticker = { type: "sticker", asset_id: sticker.asset_id, caption: sticker.caption || "表情" }; paintChips(); keep(); refresh(); input.focus(); } });
+    if (!owner || owner !== group?.groupId || gathering()) return;
+    await openStickers(ui, stickerButton, { members: scope, onPick: sticker => {
+      if (owner !== group?.groupId || gathering()) return;
+      draft.sticker = { type: "sticker", asset_id: sticker.asset_id, caption: sticker.caption || "表情" }; paintChips(); keep(); refresh(); input.focus(); } });
   }
 
   // ---------- @ ----------
   function hide() { popup.hidden = true; input.removeAttribute("aria-activedescendant"); options = []; range = null; }
   function mention(id) {
-    if (!scope.includes(id)) return;
+    const all = id === EVERYONE && inline() && feature("mentions");
+    if (!all && !scope.includes(id)) return;
     const limit = gathering() ? 3 : feature("mentions") ? scope.length : 1;
     if (id === draft.quoteMention) draft.quoteMention = "";
-    draft.mentions = [...draft.mentions.filter(item => item !== id), id].slice(-limit);
+    if (!all) draft.mentions = [...draft.mentions.filter(item => item !== id), id].slice(-limit);
     if (inline()) {
       const start = range?.start ?? input.selectionStart;
       const lead = start && !/[\s，。？！、]/.test(input.value[start-1]) ? " " : "";
-      input.setRangeText(lead+"@"+nameOf(id)+" ", start, range?.end ?? input.selectionEnd, "end");
+      input.setRangeText(lead+"@"+(all ? "所有人" : nameOf(id))+" ", start, range?.end ?? input.selectionEnd, "end");
     } else if (range) input.setRangeText("", range.start, range.end, "end");
     hide();
     paintChips();
@@ -100,9 +120,13 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
   function suggest() {
     range = mentionAt(input.value, input.selectionStart);
     options = range ? scope.filter(id => !draft.mentions.includes(id) && [nameOf(id), ...(ui.characterById(id)?.search_tokens || [])].some(text => text.includes(range.query.toLowerCase()))) : [];
+    if (range && inline() && feature("mentions") && !everyone() && "所有人".includes(range.query)) options.push(EVERYONE);
     if (!options.length) return hide();
     at = 0;
     popup.replaceChildren(...options.map((id, index) => {
+      if (id === EVERYONE) return h("button", { role: "option", id: `group-mention-${index}`, tabIndex: -1,
+        onpointerdown: event => event.preventDefault(), onclick: () => mention(id) }, icon("users"), h("b", {}, "所有人"),
+        h("small", {}, scope.length > 3 ? "本轮最多 3 位回复" : "请大家一起聊"));
       const item = h("button", { role: "option", id: `group-mention-${index}`, tabIndex: -1, onpointerdown: event => event.preventDefault(), onclick: () => mention(id) }, h("b", {}, nameOf(id)), h("small", {}, ui.presenceOf(id).location ? `在${ui.presenceOf(id).location}` : ""));
       const face = document.createElement("template");
       face.innerHTML = ui.avatarMarkup(ui.characterById(id), { className: "xs" });
@@ -148,12 +172,19 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     const content = blocks();
     if (!configured()) return void ui.openConnect();
     if (submit.disabled || !content.length) return;
-    void send(content, { mentions: draft.mentions, quote: draft.quote }, "user");
+    const voice = window.projectSnowVoice;
+    const asked = voiceRequested || voice?.asks(input.value);
+    const voiceMembers = !gathering() && asked ? scope.filter(id => voice?.offered(id)) : [];
+    void send(content, { mentions: draft.mentions, quote: draft.quote, everyone: everyone(), voiceMembers }, "user");
   };
   function refresh() {
     fit();
     const busy = state.locked || ui.busy();
     atButton.hidden = gathering();
+    voiceButton.hidden = gathering() || !scope.some(id => window.projectSnowVoice?.offered(id));
+    if (voiceButton.hidden) voiceRequested = false;
+    voiceButton.disabled = busy;
+    voiceButton.setAttribute("aria-pressed", String(voiceRequested));
     stickerButton.hidden = gathering() || !feature("stickers");
     actionButton.hidden = !gathering();
     goOn.hidden = !gathering() || !feature("continue_chat");
@@ -165,12 +196,13 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     input.placeholder = !configured() ? ui.missingLine() : gathering() ? phone.matches ? "说点什么" : "在小聚里说点什么……" : "发消息，输入 @ 找人";
   }
 
-  return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft]),
+  return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft,voiceRequested]),
     open(owner, where, members, saved) {
       if (group) flush();
       group = owner;
       channel = where;
       scope = members;
+      voiceRequested = false;
       draft = { ...blank(), ...(saved && typeof saved === "object" ? structuredClone(saved) : {}) };
       draft.mentions = (draft.mentions || []).filter(id => scope.includes(id));
       if (draft.quote?.character_id && !scope.includes(draft.quote.character_id)) dropQuote();
@@ -179,7 +211,7 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
       if (inline()) {
         const written = new Set(inlineMentions(input.value, scope, nameOf).map(item => item.id));
         const old = draft.mentions.filter(id => id !== draft.quoteMention && !written.has(id));
-        if (old.length) input.value = old.map(id=>"@"+nameOf(id)+" ").join("") + input.value;
+        if (!everyone() && old.length) input.value = old.map(id=>"@"+nameOf(id)+" ").join("") + input.value;
         syncMentions();
       }
       action.value = draft.action || "";
@@ -205,7 +237,7 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     },
     update(next) { state = next; refresh(); },
     /** The message has left; what was typed for it is gone with it. */
-    reset() { clearTimeout(timer); draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
+    reset() { clearTimeout(timer); voiceRequested = false; draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
     close() { if (group) flush(); group = null; },
     dirty: () => Boolean(group && (document.activeElement === input || document.activeElement === action || input.value.trim() || action.value.trim())) };
 }

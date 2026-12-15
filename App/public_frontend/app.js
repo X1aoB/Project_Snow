@@ -1,3 +1,4 @@
+import { typingDelay } from "/modules/reply-pace.mjs";
 import { loadStageRelease, writeDraftsDatabase, MAX_VISIBLE_MESSAGES, historyWindow, reconcileMarkup, createHttpClient, pruneHistoryDatabase, mergeHistoryDatabase, createSafeStorage, compareMessageCursor, beforeMessageCursor, buildIdentity, portableCopy, PRESENTATION_TIMING, remainingNaturalWait, segmentWait, COMMUNICATOR_TIMING, communicatorDelayPlan, CommittedReply, MotionScope, anonymousServerTimings } from "/modules/runtime.js";
 import { DIALOGUE_PROTOCOL, SCENE_PROTOCOL, dialogueRecordKey, decodeSidecar, mergeDialogueReceipts, relevantDialogueReceipts, fitDialogueContext, isPureRendezvousJoin, sceneVisualKey } from "/dialogue-context.js";
 import { h, icon, iconMarkup, toast, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
@@ -6,8 +7,20 @@ import { renderHome } from "/ui/home.js";
 import { privateVoice } from "/ui/voice-access.js";
 import { placePortrait } from "/modules/character-stage/framing.mjs";
 
-const localPreferences = createSafeStorage(() => window.localStorage);
-const tabPreferences = createSafeStorage(() => window.sessionStorage);
+let accountSpace = null, notifyAccount = () => {}, leavingSpace = false;
+const storageName = name => name + (accountSpace?.name || "");
+const deviceSetting = /^project-snow-public:(?:motion|tone|reading:v1|welcome:2|remember-device|dismissed-build|map-landscape)$/;
+const preferenceKey = key => deviceSetting.test(key) ? key : storageName(key);
+function scopedPreferences(resolve) {
+  const storage = createSafeStorage(resolve);
+  return {
+    getItem: key => storage.getItem(preferenceKey(key)),
+    setItem: (key, value) => storage.setItem(preferenceKey(key), value),
+    removeItem: key => storage.removeItem(preferenceKey(key)),
+  };
+}
+const localPreferences = scopedPreferences(() => window.localStorage);
+const tabPreferences = scopedPreferences(() => window.sessionStorage);
 const apiRoot = "/public/v1";
 const publicHttp = createHttpClient(apiRoot);
 const dialogueHttp = createHttpClient("/public/v2");
@@ -758,6 +771,7 @@ function chatVisible() { return !document.hidden && !covered(); }
 function showRoute() {
   const { view, detail } = route(), shell = $("chat-app");
   shell.dataset.view = view;
+  featureEmit("route-changed", { view });
   if (hasActivities() && gatheringOpen() && (view === "home" || view === "list")) groupsRuntime.leave();
   $("home-surface").hidden = view !== "home";
   $("page-surface").hidden = view !== "page";
@@ -1406,7 +1420,7 @@ function openDB() {
   dbPromise = new Promise((resolve, reject) => {
     let request;
     try {
-      request = indexedDB.open(dbName, dbVersion);
+      request = indexedDB.open(storageName(dbName), dbVersion);
     } catch (error) {
       reject(error);
       return;
@@ -1900,7 +1914,10 @@ async function loadDialogueRecord(characterId) {
 }
 let activityJournal;
 const hasActivities = () => Boolean(state.config?.group_chat?.features?.activities || state.config?.local_connected || state.config?.offline_preview);
-const openActivities = (options = {}) => hasActivities() && openLazily("/ui/activities.js", module => module.openActivities(host, options));
+const openActivities = (options = {}) => hasActivities() && openLazily("/ui/activities.js", async module => {
+  activityJournal ||= await import("/modules/activity-journal.js");
+  return module.openActivities(host, options);
+});
 function dialogueCandidates(characterId, text = "") {
   if (!featureEnabled("session_memory_v2")) return [];
   const receipts = featureMemories(state.dialogueByCharacter.get(characterId)?.memories);
@@ -1923,7 +1940,13 @@ async function commitDialogueResult(thread, result, owns = () => true, requestId
   const previous = await loadDialogueRecord(thread.characterId);
   if (!owns() || !state.writerOwned || thread.historyEpoch !== state.historyEpoch) return false;
   const before = decodeSidecar(previous.sessionContextPackage);
-  if (before.segment_id === context.segment_id && (Number(before.scene_epoch) > Number(context.scene_epoch)
+  // Revisions are local to one signed subject. A fresh, independently
+  // verified world can supersede an old visitor's higher scene revision.
+  // Never use that exception to accept a late reply from the old subject.
+  const expected = decodeStatePackage(state.worldPackage || "").subject_binding;
+  const switched = before.subject_binding && context.subject_binding && before.subject_binding !== context.subject_binding;
+  if (expected && context.subject_binding && context.subject_binding !== expected || switched && !expected) return false;
+  if (!switched && before.segment_id === context.segment_id && (Number(before.scene_epoch) > Number(context.scene_epoch)
     || Number(before.revision) > Number(context.revision)
     || Number(before.revision) === Number(context.revision) && previous.sessionContextPackage !== token)) return false;
   const world = plain(result.statePackage || result.state_package);
@@ -2192,7 +2215,7 @@ async function persistDrafts() {
 const composingFields = new Set();
 function editingComposer() {
   const field = document.activeElement;
-  return composingFields.size > 0 || Boolean(document.querySelector("dialog.activity-sheet[open]") ||
+  return composingFields.size > 0 || Boolean(state.playingActivity || document.querySelector("dialog.activity-sheet[open]") ||
     field?.matches?.("textarea, input") && (field.value || field.id === "action-input") && field.closest(".composer, #composer, .group-composer"));
 }
 function captureComposerDraft() {
@@ -2248,6 +2271,14 @@ function setLine({ credential, provider, model = "", expiresAt, retention = "tab
 }
 const ACCOUNT_LINE = "acct1.";
 function lineChanged() {
+  if (state.credential) {
+    for (const [key, action] of state.requestRecoveryByCharacter) if (action === "configure_line") {
+      state.requestRecoveryByCharacter.delete(key);
+      state.requestStatusByCharacter.delete(key);
+      state.requestStatusOwnerByCharacter.delete(key);
+    }
+    if (state.selected) renderRequestStatus();
+  }
   updateComposerAvailability();
   renderHomeSoon();
   featureEmit("line-changed", {});
@@ -2260,6 +2291,8 @@ function clearCredential() {
   lineChanged();
 }
 function isPreview(config) {
+  if (location.port && location.hostname === `snow-preview-${location.port}.localhost`)
+    return config?.offline_preview === true && !config.local_connected;
   return ["localhost", "127.0.0.1", "[::1]", "snow-feedback.localhost"].includes(location.hostname)
     && Boolean(config?.offline_preview || config?.local_connected);
 }
@@ -2353,8 +2386,10 @@ function forgetSubscription(status = "disconnected", error = "") {
   if (state.provider === SUBSCRIPTION_PROVIDER) clearCredential();
 }
 async function refreshSubscriptionStatus(signal) {
-  if (!subscriptionEnabled() || !state.subscription.credential) return;
-  const payload = await api("/subscription/status", { signal, timeoutMs: 10000 });
+  const pending = state.subscription, session = state.account?.session_id;
+  if (!subscriptionEnabled() || !pending.credential) return;
+  const payload = await api("/subscription/status", { signal, timeoutMs: 10000, cache: "no-store" });
+  if (signal?.aborted || pending !== state.subscription || session !== state.account?.session_id) return;
   signal?.throwIfAborted();
   if (payload.status === "connected") {
     try { updateSubscriptionSelection(payload); }
@@ -2362,7 +2397,7 @@ async function refreshSubscriptionStatus(signal) {
     const expiresAt = Date.parse(payload.expires_at);
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new Error("subscription_pairing_expired");
     Object.assign(state.subscription, { status: "connected", error: "", pairingCode: "", pairingExpiresAt: 0, expiresAt });
-    if (state.provider === SUBSCRIPTION_PROVIDER && state.model) {
+    if (state.provider === SUBSCRIPTION_PROVIDER && state.model && state.credential === pending.credential) {
       state.credentialExpiresAt = expiresAt;
       saveCredential();
     }
@@ -2417,16 +2452,39 @@ async function loadConfig(config) {
     state.subscription.error = error?.message || "subscription_not_connected";
   }
 }
-// 登录状态。没有账号功能的服务器、没登录、连不上，都照没登录处理。
-async function loadAccount() {
-  if (!state.config?.accounts?.enabled) return null;
+const readAccount = () => dialogueHttp.request("/account", { timeoutMs: 10000, cache: "no-store" });
+function leaveAccountSpace(announce = false) {
+  if (leavingSpace) return;
+  leavingSpace = true;
+  state.changingAccount++;
+  document.documentElement.style.visibility = "hidden";
+  document.body.inert = true;
+  window.projectSnowVoice?.hush?.();
+  cancelBackgroundSummaries();
+  for (const request of state.chatRequestByCharacter.values()) request.controller.abort();
+  if (announce) notifyAccount();
+  // Never retarget pending writes, old event handlers or an open IDB connection.
+  history.replaceState(null, "", location.pathname + "#home");
+  location.reload();
+}
+async function loadAccount({ signedIn = false, autoSync = false } = {}) {
+  if (!state.config?.accounts?.enabled || leavingSpace) return null;
   const before = state.account;
   try {
-    const account = await dialogueHttp.request("/account", { timeoutMs: 10000, cache: "no-store" });
-    if (state.account === before) setAccount(account);
+    const account = await readAccount();
+    if (state.account !== before || leavingSpace) return state.account;
+    if (accountSpace && !await accountSpace.accepts(account, signedIn)) {
+      if (signedIn) accountSpace.resumeSync(account, autoSync ? "enable" : "restore");
+      leaveAccountSpace(signedIn);
+      return null;
+    }
+    if (state.account !== before || leavingSpace) return state.account;
+    setAccount(account);
+    if (signedIn) notifyAccount();
     if (worldOwnerCheck) await worldOwnerCheck;
+  } catch (error) {
+    if (signedIn || error.message === "record_session_changed") { leaveAccountSpace(signedIn); return null; }
   }
-  catch { /* Signed-out use needs nothing from here. */ }
   return state.account;
 }
 let worldOwnerCheck = null;
@@ -2507,58 +2565,60 @@ function localStickerSectionValues(section = state.stickerSection) {
   const ids = section === "recent" ? state.recentStickerIds : [...state.favoriteStickerIds];
   return ids.map((assetId) => state.stickerCatalog.get(assetId) || state.favoriteStickers.get(assetId)).filter(Boolean);
 }
-function stickerMatchesLoadedFilter(sticker) {
-  const query = normalizedSearch(state.stickerQuery);
+function stickerMatchesLoadedFilter(sticker, picker = state) {
+  const query = normalizedSearch(picker.stickerQuery);
   if (query) {
     const tokens = [sticker.caption, sticker.category, ...(sticker.emotion_tags || [])].map(normalizedSearch);
     if (!tokens.some((token) => token.includes(query))) return false;
   }
-  if (state.stickerSection === "character" && sticker.character_ids?.length && !sticker.character_ids.includes(state.selected)) return false;
-  if (state.stickerSection === "generic" && sticker.character_ids?.length) return false;
+  if (picker.members && picker.stickerSection === "character") return sticker.character_ids?.some(id => picker.members.includes(id));
+  if (picker.stickerSection === "character" && sticker.character_ids?.length && !sticker.character_ids.includes(picker.selected)) return false;
+  if (picker.stickerSection === "generic" && sticker.character_ids?.length) return false;
   return true;
 }
-async function loadStickers({ reset = false } = {}) {
-  if (["recent", "favorites"].includes(state.stickerSection)) {
-    state.stickers = localStickerSectionValues().filter(stickerMatchesLoadedFilter);
-    state.stickerCursor = null;
-    state.stickerHasMore = false;
+async function loadStickers({ reset = false, picker = state } = {}) {
+  if (["recent", "favorites"].includes(picker.stickerSection)) {
+    picker.stickers = localStickerSectionValues(picker.stickerSection).filter(item => stickerMatchesLoadedFilter(item, picker));
+    picker.stickerCursor = null;
+    picker.stickerHasMore = false;
     featureEmit("stickers-changed", {});
-    return state.stickers;
+    return picker.stickers;
   }
   if (reset) {
-    state.stickers = [];
-    state.stickerCursor = null;
-    state.stickerHasMore = true;
+    picker.stickers = [];
+    picker.stickerCursor = null;
+    picker.stickerHasMore = true;
   }
-  if (!state.stickerHasMore && !reset) return state.stickers;
-  const requestKey = `${state.stickerSection}:${state.selected}:${state.stickerQuery}:${plain(state.stickerCursor)}`;
-  if (state.stickerLoadPromise) return state.stickerLoadPromise;
+  if (!picker.stickerHasMore && !reset) return picker.stickers;
+  const requestKey = `${picker.stickerSection}:${picker.selected}:${picker.stickerQuery}:${plain(picker.stickerCursor)}`;
+  if (picker.stickerLoadPromise) return picker.stickerLoadPromise;
   const params = new URLSearchParams({ limit: "40" });
-  if (state.stickerCursor !== null && state.stickerCursor !== "") params.set("cursor", plain(state.stickerCursor));
-  if (state.stickerQuery) params.set("q", state.stickerQuery);
-  if (state.stickerSection === "character" && state.selected) params.set("character_id", state.selected);
-  if (state.stickerSection === "generic") params.set("candidate_scope", "generic");
-  state.stickerLoadPromise = (async () => {
+  if (picker.stickerCursor !== null && picker.stickerCursor !== "") params.set("cursor", plain(picker.stickerCursor));
+  if (picker.stickerQuery) params.set("q", picker.stickerQuery);
+  if (picker.stickerSection === "character" && picker.members) params.set("member_ids", picker.members.join(","));
+  else if (picker.stickerSection === "character" && picker.selected) params.set("character_id", picker.selected);
+  if (picker.stickerSection === "generic") params.set("candidate_scope", "generic");
+  picker.stickerLoadPromise = (async () => {
     try {
       const payload = await api(`/stickers?${params}`, { headers: {} });
-      if (requestKey !== `${state.stickerSection}:${state.selected}:${state.stickerQuery}:${plain(state.stickerCursor)}`) return state.stickers;
+      if (requestKey !== `${picker.stickerSection}:${picker.selected}:${picker.stickerQuery}:${plain(picker.stickerCursor)}`) return picker.stickers;
       const incoming = (Array.isArray(payload.stickers) ? payload.stickers : []).map(normalizeSticker).filter(Boolean);
       for (const sticker of incoming) state.stickerCatalog.set(sticker.asset_id, sticker);
-      const seen = new Set(state.stickers.map((item) => item.asset_id));
-      state.stickers.push(...incoming.filter((item) => !seen.has(item.asset_id) && seen.add(item.asset_id) && stickerMatchesLoadedFilter(item)));
-      state.stickerCursor = payload.next_cursor ?? null;
-      state.stickerHasMore = state.stickerCursor !== null && state.stickerCursor !== undefined && state.stickerCursor !== "";
-      return state.stickers;
+      const seen = new Set(picker.stickers.map((item) => item.asset_id));
+      picker.stickers.push(...incoming.filter((item) => !seen.has(item.asset_id) && seen.add(item.asset_id) && stickerMatchesLoadedFilter(item, picker)));
+      picker.stickerCursor = payload.next_cursor ?? null;
+      picker.stickerHasMore = picker.stickerCursor !== null && picker.stickerCursor !== undefined && picker.stickerCursor !== "";
+      return picker.stickers;
     } catch {
-      if (!state.stickers.length) state.stickerHasMore = false;
-      return state.stickers;
+      if (!picker.stickers.length) picker.stickerHasMore = false;
+      return picker.stickers;
     } finally {
-      state.stickerLoadPromise = null;
+      picker.stickerLoadPromise = null;
       featureEmit("stickers-changed", {});
     }
   })();
   featureEmit("stickers-changed", {});
-  return state.stickerLoadPromise;
+  return picker.stickerLoadPromise;
 }
 const LOCAL_DEMO_SESSION = "snow-local-demo-session-credential";
 async function authorizeDefaultProactive() {
@@ -2661,7 +2721,7 @@ function externalRequestBusy() {
     featureMemoryWrites.size
     || state.chatRequestByCharacter.size
     || [...state.typingByCharacter.values()].some(pending => !pending.networkDone)
-    || state.arrivalPending
+    || state.arrivalPending || state.activityPending
     || state.modeTransitionPending
     || state.presenceResolvePending,
   );
@@ -2689,7 +2749,7 @@ async function inspectLocalGroups(factory = globalThis.indexedDB) {
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("group_storage_timeout")), 3000); }),
       ]);
     } finally { clearTimeout(timer); }
-    if (!databases.some(item => item.name === "project-snow-public-groups")) return empty;
+    if (!databases.some(item => item.name === storageName("project-snow-public-groups"))) return empty;
   }
   return new Promise((resolve, reject) => {
     let request, db, settled = false;
@@ -2699,7 +2759,7 @@ async function inspectLocalGroups(factory = globalThis.indexedDB) {
       if (error) reject(error); else resolve(value);
     };
     const timer = setTimeout(() => finish(new Error("group_storage_timeout")), 3000);
-    try { request = factory.open("project-snow-public-groups"); }
+    try { request = factory.open(storageName("project-snow-public-groups")); }
     catch (error) { finish(error); return; }
     // Old browsers without databases(), or a concurrent deletion: never create a DB.
     request.onupgradeneeded = () => { request.transaction.abort(); finish(null, empty); };
@@ -2800,6 +2860,7 @@ async function installGroupSupport(config, requirePersistent = false) {
   const groupHost = {
     isWriter: () => state.writerOwned,
     persistent: () => state.storageAvailable,
+    storageName,
     requirePersistent,
     capability: () => state.config?.group_chat || config,
     characters: () => state.characters,
@@ -3064,8 +3125,7 @@ async function preloadStickerBlock(block, timeoutMs = 900, signal = undefined) {
   });
   await Promise.race([loading, abortableDelay(timeoutMs, signal)]);
 }
-// A communicator queue owns only a visibility cursor. Local preview keeps
-// reduced-motion replies distinct, without making the user wait for "typing".
+// The visibility cursor never holds a network or database transaction open.
 function skipCommunicatorPacing(characterId, timing) {
   if (characterId !== state.selected || currentThread()?.channel !== "text" || timing?.skip) return true;
   return hasActivities() ? !chatVisible() || groupsRuntime?.visible : Boolean(timing?.recovery || quietPresentation());
@@ -3132,11 +3192,13 @@ async function driveCommunicatorReply(queue) {
       const spentBefore = queue.artificialSpent;
       let plannedVersion = -1;
       let plannedWait = 0;
-      if (index > 0 || timing?.feedbackAllowed) updateTypingPhase(queue.characterId, queue.requestId, "segment");
+      if (index > 0 || timing?.feedbackAllowed || (hasActivities() && !timing?.voice)) updateTypingPhase(queue.characterId, queue.requestId, "segment");
       while (owns() && !queue.skip && !skipCommunicatorPacing(queue.characterId, timing)) {
         // Replan remaining whole bubbles when more confirmed blocks arrive.
         if (plannedVersion !== queue.version) {
-          if (hasActivities()) {
+          if (hasActivities() && !timing?.voice) {
+            plannedWait = typingDelay(queue.blocks[index], queue.requestId, index);
+          } else if (hasActivities()) {
             const gap = reducedMotion() ? 125 : Math.min(420, 170 + plain(queue.blocks[index - 1]?.text).length * 5);
             plannedWait = index ? Math.max(0, gap - elapsedBefore) : 0;
           } else {
@@ -3305,6 +3367,7 @@ function renderRequestStatus() {
   target.textContent = text;
   const recovery = belongsToSegment ? state.requestRecoveryByCharacter.get(statusKey) : "";
   const add = (label, className, run) => target.append(" ", h(`button.btn.sm.${className}`, { disabled: globalRequestBusy(), onclick: run }, label));
+  if (recovery === "configure_line") add("配置 API", "request-recovery", () => void openConnect());
   if (recovery === "refresh_scene") add("重新读取", "request-recovery", async () => {
     if (globalRequestBusy()) return;
     try {
@@ -3495,7 +3558,7 @@ async function openGroup(groupId, messageId = "") {
   showCommunicator(false, { focus: false });
   if (!groupsRuntime) return;
   go("chat");
-  await groupsRuntime.openGroup(groupId, messageId);
+  return groupsRuntime.openGroup(groupId, messageId);
 }
 function rowMenu(button) {
   const characterId = button.dataset.character, groupId = button.dataset.group;
@@ -3530,7 +3593,12 @@ function renderHeader() {
 async function loadCharacters({ select = true } = {}) {
   const payload = await takeBootRequest("characters", "/characters");
   state.characters = payload.characters || [];
-  await Promise.all(state.characters.map((character) => dbGetThread(character.character_id, 1)));
+  // An unclaimed, pre-upgrade history may outlive an anonymous visitor cookie.
+  // Check its scene in parallel with the local reads, keeping messages, drafts
+  // and in-flight recovery snapshots intact even when the subject changed.
+  const verifyLegacy = select && accountSpace?.legacy && state.config?.accounts?.enabled && state.worldPackage
+    ? checkWorldOwner(state.account?.session_id, state.worldPackage) : null;
+  await Promise.all([verifyLegacy, ...state.characters.map((character) => dbGetThread(character.character_id, 1))]);
   await restoreInterruptedChatRequests();
   renderCharacters();
   renderHomeSoon();
@@ -4622,7 +4690,7 @@ async function selectCharacter(characterId) {
 
     let preparedScene = state.sceneByCharacter.get(characterId) || cachedSceneForCharacter(characterId) || null;
     let preparedPackage = "";
-    let recoveredState = false, readDeclined = false;
+    let recoveredState = false, readDeclined = false, needsLine = false;
     if (!state.writerOwned) {
       preparedScene = cachedSceneForCharacter(characterId);
     } else if (globalRequestBusy()) {
@@ -4638,7 +4706,8 @@ async function selectCharacter(characterId) {
         preparedPackage = plain(candidate.result.state_package);
         recoveredState = candidate.recoveredState;
       } catch (error) {
-        if (!error?.sceneReadDeclined) throw error;
+        needsLine = !configured() && ["session_context_conflict", "session_context_subject_mismatch", "session_context_invalid", "state_subject_mismatch", "state_invalid", "credential_invalid"].includes(error?.message);
+        if (!needsLine && !error?.sceneReadDeclined) throw error;
         // The channel is still usable from local history. Do not mistake
         // an unavailable position for a successful visit or play an arrival.
         readDeclined = true;
@@ -4687,7 +4756,8 @@ async function selectCharacter(characterId) {
     renderAll();
     updateComposerAvailability();
     if (readDeclined && state.selected === characterId) {
-      setRequestStatus(characterId, "已打开聊天记录，暂时没有更新她的位置。", "", "refresh_scene");
+      if (needsLine) setRequestStatus(characterId, missingLine(), "", "configure_line");
+      else setRequestStatus(characterId, "已打开聊天记录，暂时没有更新她的位置。", "", "refresh_scene");
     } else if (sceneActionsV2Enabled() && state.selected === characterId) {
       await recoverPresenceArrival(characterId);
     }
@@ -5275,6 +5345,9 @@ function syncSingleSpine(character, message, expressionState, live) {
     }).catch(() => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = "false"; });
   }
   singleSpine.live = Boolean(live);
+  // The body can stream before the final expression is validated. Do not spend
+  // the stage's one event for this turn on an interim neutral placeholder.
+  if (message?.status === "pending") return;
   const value = {requestId:message?.requestId || "entry", utteranceIndex:0, expressionState,
     stageMotion:message?.stageMotion || "none", live:Boolean(live)};
   if(singleSpine.latest?.requestId!==value.requestId)singleSpine.externalSpeaking=null;
@@ -5512,6 +5585,8 @@ function requestHistory(messages, excludedId = "", segmentId = "") {
     role: message.role,
     communication_channel: message.communicationChannel,
     content_blocks: wireBlocks(message.contentBlocks),
+    ...(featureEnabled("expression_history") && message.role === "assistant" && message.communicationChannel === "in_person"
+      ? { expression_state: expressionStateForMessage(message) } : {}),
     created_at: new Date(message.createdAt || Date.now()).toISOString(),
   }));
 }
@@ -5892,6 +5967,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
   metrics.provider = publicProvider;
   metrics.modelProfile = publicProvider !== "other" && Array.isArray(state.config?.model_profiles?.[publicProvider]) && state.config.model_profiles[publicProvider].includes(state.model) ? state.model : "other";
   metrics.channel = userMessage.communicationChannel;
+  metrics.voice = userMessage.replyAs === "voice";
   metrics.characterId = characterId;
   metrics.recovery = Boolean(retrySnapshot);
   const historyLength = requestSnapshot.recent_history?.length || 0;
@@ -6429,7 +6505,7 @@ async function runAutoSummary(thread) {
   }
 }
 
-async function performSceneAction(action, characterId = state.selected, signal = undefined, { rendezvousId = "", userText = "", scopeRecoveryAttempt = 0 } = {}) {
+async function performSceneAction(action, characterId = state.selected, signal = undefined, { rendezvousId = "", userText = "", scopeRecoveryAttempt = 0, encounterId = "" } = {}) {
   if (worldOwnerCheck) await worldOwnerCheck;
   const thread = await dbGetThread(characterId);
   const epoch = state.historyEpoch;
@@ -6438,14 +6514,15 @@ async function performSceneAction(action, characterId = state.selected, signal =
   while (featureMemoryWrites.has(characterId)) await featureMemoryWrites.get(characterId);
   const record = state.dialogueByCharacter.get(characterId);
   const previous = record.sceneActionSnapshot;
+  if (encounterId && previous && previous.envelope.request_id !== encounterId) throw Error("activity_busy");
   const envelope = previous?.envelope || {
-    protocol: SCENE_PROTOCOL, request_id: id(), character_id: characterId, action,
+    protocol: SCENE_PROTOCOL, request_id: encounterId || id(), character_id: characterId, action,
     state_package: state.worldPackage || "", continuity_decision: thread.continuityDecision || "",
     local_day_key: thread.localDayKey || localDayKey(), rendezvous_id: rendezvousId,
     ...fitDialogueContext({ segment_id: segment, session_context_package: dialoguePackage(thread),
       memory_candidates: dialogueCandidates(characterId) }),
   };
-  const snapshot = previous || { endpoint: "/public/v2/scene/action", envelope: structuredClone(envelope) };
+  const snapshot = previous || { endpoint: "/public/v2/scene/action", envelope: structuredClone(envelope), ...(encounterId ? { encounter: true } : {}) };
   const owner = envelope.request_id;
   state.sceneActionByCharacter.set(characterId, owner);
   const owns = () => state.writerOwned && state.historyEpoch === epoch && thread.historyEpoch === epoch
@@ -6476,7 +6553,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
       const reconciled = { ...state.dialogueByCharacter.get(characterId), sceneActionSnapshot: null };
       state.dialogueByCharacter.set(characterId, reconciled);
       await storePut("app_state", reconciled);
-      return performSceneAction(action, characterId, signal, { rendezvousId, userText });
+      return performSceneAction(action, characterId, signal, { rendezvousId, userText, encounterId });
     }
     thread.channel = result.communication_channel === "in_person" && result.scene_state?.co_located ? "in_person" : "text";
     thread.continuityDecision = "";
@@ -6488,7 +6565,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
       if (cleared.arrivalSnapshot) {
         cleared.arrivalRecoveryArchive = [...(cleared.arrivalRecoveryArchive || []), cleared.arrivalSnapshot];
       }
-      cleared.arrivalSnapshot = createPresenceArrivalSnapshot(result, envelope, thread);
+      cleared.arrivalSnapshot = createPresenceArrivalSnapshot(result, envelope, thread, snapshot.encounter);
     }
     state.dialogueByCharacter.set(characterId, cleared);
     if (result.scene_action?.status === "joined") {
@@ -6509,7 +6586,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
       if (characterId === state.selected) { state.scene = result.scene_state; renderScene(); }
     } else throw new Error("session_context_conflict");
     if (previous && envelope.action !== action && action !== "resolve") {
-      return performSceneAction(action, characterId, signal, { rendezvousId, userText });
+      return performSceneAction(action, characterId, signal, { rendezvousId, userText, encounterId });
     }
     return result;
   } catch (error) {
@@ -6519,7 +6596,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
       state.dialogueByCharacter.set(characterId, cleaned);
       await storePut("app_state", cleaned);
       // An earlier page closed before this left, or the answer is long gone. Asking costs nothing, so ask again.
-      if (previous && error.message === "request_result_unavailable" && !signal?.aborted) return performSceneAction(action, characterId, signal, { rendezvousId, userText });
+      if (previous && error.message === "request_result_unavailable" && !signal?.aborted) return performSceneAction(action, characterId, signal, { rendezvousId, userText, encounterId });
     }
     const retired = await retireRejectedDialogueContext(error, thread, envelope, owns);
     if (retired && action === "resolve" && !previous && scopeRecoveryAttempt < 2 && !signal?.aborted) {
@@ -6532,9 +6609,10 @@ async function performSceneAction(action, characterId = state.selected, signal =
     if (state.sceneActionByCharacter.get(characterId) === owner) state.sceneActionByCharacter.delete(characterId);
   }
 }
-function createPresenceArrivalSnapshot(result, join, thread) {
+function createPresenceArrivalSnapshot(result, join, thread, encounter = false) {
   const envelope = fitPublicRequestPayload({
     protocol: "public-presence-arrival-v2", arrival_id: join.request_id,
+    ...(encounter ? { arrival_mode: "encounter" } : {}),
     arrival_ticket: result.arrival_ticket, character_id: thread.characterId,
     segment_id: join.segment_id, state_package: result.state_package,
     session_context_package: result.session_context_package,
@@ -6569,7 +6647,7 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false } = {}) {
     && thread.conversationSegmentId === envelope.segment_id && state.arrivalRequestByCharacter.get(characterId) === requestId;
   const visible = () => owns() && state.selected === characterId && thread.channel === "in_person";
   setTypingState({ characterId, requestId, channel: "in_person", phase: "arrival" });
-  setRequestStatus(characterId, recovering ? "正在取她的回应……" : "她看到你了……", requestId);
+  setRequestStatus(characterId, recovering ? "正在取她的回应……" : envelope.arrival_mode ? "她好像发现了什么……" : "她看到你了……", requestId);
   updateComposerAvailability();
   try {
     const dispatched = { ...record, arrivalSnapshot: { ...snapshot, dispatched: true } };
@@ -6681,7 +6759,7 @@ async function lowerCurtain(characterId = curtainOwner) {
   await delay(480);
   if (curtain.classList.contains("lifting")) { curtain.hidden = true; curtain.classList.remove("lifting"); }
 }
-async function arriveSceneAction(userText = "") {
+async function arriveSceneAction(userText = "", encounter = null) {
   const characterId = state.selected;
   const thread = currentThread();
   const previousChannel = thread?.channel || "text";
@@ -6693,6 +6771,15 @@ async function arriveSceneAction(userText = "") {
   try {
     await saveDraftNow();
     const previousArrival = state.dialogueByCharacter.get(characterId)?.arrivalSnapshot;
+    if (encounter && previousArrival?.envelope?.arrival_id === encounter.id) {
+      if (previousArrival.status === "unavailable") return false;
+      await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched) });
+      return true;
+    }
+    if (encounter && previousArrival && previousArrival.status !== "unavailable") {
+      showBanner("还有上一次见面的回应待核对，请先查看。");
+      return false;
+    }
     if (previousArrival && previousArrival.status !== "unavailable"
       && previousArrival.envelope?.segment_id === thread.conversationSegmentId) {
       await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched) });
@@ -6712,8 +6799,10 @@ async function arriveSceneAction(userText = "") {
       }
     }
     const pending = signedPendingRendezvous(characterId).value;
+    if (encounter && (pending || !configured() || !featureEnabled("encounter_arrival") || !chatVisible()
+        || state.selected !== characterId || presenceOf(characterId).location !== encounter.place)) return false;
     const result = await performSceneAction(pending ? "join_rendezvous" : "join_character", characterId, undefined,
-      { rendezvousId: plain(pending?.rendezvous_id), userText });
+      { rendezvousId: plain(pending?.rendezvous_id), userText, encounterId: encounter?.id });
     joined = result.scene_action?.status === "joined";
     if (state.selected !== characterId || thread.historyEpoch !== state.historyEpoch) return false;
     await setChannel(result.communication_channel === "in_person" ? "in_person" : "text", true, thread);
@@ -6725,7 +6814,11 @@ async function arriveSceneAction(userText = "") {
       setRequestStatus(characterId, "");
     }
     if (joined && result.arrival_ticket) {
-      curtainNote(characterId, `${characterById(characterId)?.display_name || "她"}看到你了……`);
+      if (encounter && (result.request_id !== encounter.id || result.scene_state?.character_location !== encounter.place)) {
+        showBanner("她的位置有变化。已暂停偶遇。");
+        return false;
+      }
+      curtainNote(characterId, encounter ? "好像有什么事发生了……" : `${characterById(characterId)?.display_name || "她"}看到你了……`);
       if (configured()) await sendPresenceArrival(characterId);
       else showBanner("到了。" + missingLine());
     }
@@ -6767,6 +6860,19 @@ function arrivalReactionUnavailableMessage(code = "") {
     return "到了。现在说话的人有点多，直接和她说话吧。";
   }
   return "到了。她还没开口，你先说吧。";
+}
+async function visitEncounter(round) {
+  const cid = round.people[0];
+  if (!configured() || !featureEnabled("encounter_arrival") || !state.writerOwned || !await openCharacter(cid)) return false;
+  if (globalRequestBusy() || groupsRuntime?.visible || !chatVisible() || state.selected !== cid) return false;
+  const thread = currentThread();
+  if (round.phase === "chat" || thread.messages.some(m => m.requestId === round.id && m.source === "presence_arrival")) {
+    const latest = thread.messages.findLast(m => m.source === "scene_action" || m.source === "presence_arrival");
+    return thread.channel === "in_person" && state.scene?.co_located && (!round.segment || round.segment === thread.conversationSegmentId)
+      && (!latest || latest.requestId === round.id);
+  }
+  cancelBackgroundSummaries();
+  return arriveSceneAction("", round);
 }
 async function arriveInPerson() {
   cancelBackgroundSummaries();
@@ -7045,7 +7151,9 @@ $("chat-more").onclick = () => menu($("chat-more"), [
 $("stage-activities").onclick = event => {
   event.stopPropagation();
   const gathering = gatheringOpen();
-  void openActivities({ games: Boolean(gathering), invite: gathering?.participants || [state.selected] });
+  if (gathering?.replay) return;
+  void openActivities({ games:true, stage: true, groupId:gathering ? groupsRuntime.selectedId : "",
+    invite: gathering?.participants || [state.selected] });
 };
 $("stage-wardrobe").onclick = () => void openWardrobe();
 $("stage-more").onclick = () => menu($("stage-more"), [
@@ -7058,7 +7166,7 @@ $("stage-more").onclick = () => menu($("stage-more"), [
 ]);
 $("stage-invite").onclick = () => groupsRuntime?.composeGroup([state.selected], { gathering: true });
 window.addEventListener("storage", (event) => {
-  if (event.key === sessionKey() && !event.newValue && event.storageArea === localStorage && state.credentialRetention !== "tab") clearCredential();
+  if (event.key === preferenceKey(sessionKey()) && !event.newValue && event.storageArea === localStorage && state.credentialRetention !== "tab") clearCredential();
 });
 window.addEventListener("keydown", (event) => {
   if (composingFields.size || event.isComposing || event.keyCode === 229 || document.querySelector("dialog[open], .menu")) return;
@@ -7526,9 +7634,10 @@ const WELCOME_KEY = "project-snow-public:welcome:2";
 // 按需加载的页面只通过这个对象使用引擎。
 const host = {
   wardrobe: () => wardrobe, openWardrobe, homePortrait, hasActivities, openActivities, operationReceipt,
+  activityBook: () => activityJournal?.readBook(host),
   clearActivities: streams => activityJournal?.clearActivities(host, streams),
-  state, api, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
-  on: featureOn, emit: featureEmit, go, missingLine, openCharacter, visitCharacter, openGroup, openDrawer, closeDrawers, openConnect, openFeedback, openTogether, showMessage,
+  state, api, storageName, leaveAccountSpace, legacyGuest: () => !!accountSpace?.legacy, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
+  on: featureOn, emit: featureEmit, go, missingLine, openCharacter, visitCharacter, visitEncounter, openGroup, openDrawer, closeDrawers, openConnect, openFeedback, openTogether, showMessage,
   configured, canRecordNotebook, setLine, clearCredential, saveCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, errorMessages, safeExternalUrl,
   characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, presenceText, worldPresence, sceneVisualKey,
   currentThread, currentCharacter, latestInPersonMessage, renderBlocksText, wireBlocks, normalizeBlocks, normalizeMessage, favoriteRef,
@@ -7553,10 +7662,26 @@ async function boot() {
   syncInterfaceTone.start();
   showRoute();
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
+  const config = await takeBootRequest("config", "/config");
+  let initialAccount = null;
+  // Disabling sign-in cannot make the original (possibly claimed) archive public.
+  try {
+    const [module, account] = await Promise.all([import("/ui/account-space.js"),
+      config.accounts?.enabled ? readAccount() : null]);
+    initialAccount = account;
+    accountSpace = await module.openSpace(account);
+    if (accountSpace.temporary) useMemoryStorage();
+    notifyAccount = module.watchSession(() => {
+      if (state.config && !state.changingAccount) void loadAccount();
+    }, () => leaveAccountSpace());
+  } catch {
+    // A failed identity read must not expose the last visitor's database.
+    showBanner("暂时无法确认登录状态，已保护本机记录。请检查网络后刷新。");
+    return;
+  }
   await startTabCoordination();
   await openDB();
   // Resume a cross-database clear before displaying either old or new history.
-  const config = await takeBootRequest("config", "/config");
   if (!isPreview(config)) {
     delete config.local_connected;
     delete config.offline_preview;
@@ -7572,7 +7697,7 @@ async function boot() {
   if (isPreview(config) && config.group_chat?.local_preview && !configured()) {
     Object.assign(state, { provider: "openai", model: "snow-local-demo", credential: LOCAL_DEMO_SESSION, credentialExpiresAt: Date.now() + 86400000 });
   }
-  const account = loadAccount();
+  if (initialAccount) setAccount(initialAccount);
   await loadCharacters();
   try { await groupsRuntime?.refresh(); }
   catch { disposeGroupSupport(); groupSupportNotice = "群记录暂时读不出来，单聊可以继续。请刷新后再试。"; }
@@ -7588,11 +7713,20 @@ async function boot() {
   showRoute();
   if (!state.storageAvailable) showBanner("浏览器没有开放本地存储，这次聊天不会保存。");
   if (groupSupportNotice) showBanner(groupSupportNotice);
-  await account;
+  if (initialAccount?.signed_in) {
+    const mode = accountSpace?.resumeSync(initialAccount);
+    if (mode && (initialAccount.records?.enabled || mode === "enable")) {
+      void import("/ui/cloud.js").then(m => m.offerRecords(host, { registering: mode === "enable" }))
+        .catch(() => toast("自动同步未完成，请在账号与记录里重试。"));
+    }
+  }
   if (hasActivities()) {
     try {
       activityJournal = await import("/modules/activity-journal.js");
       await activityJournal.installBook(host);
+      if (activityJournal.readBook(host).rounds.some(r => r.kind === "encounter" && r.native)) {
+        void import("/ui/encounter.js").then(m => m.installEncounter(host)).catch(() => {});
+      }
     } catch { toast("活动手账暂时读不出来，聊天仍可使用。"); }
   }
   void fetchWaitingAnswer();

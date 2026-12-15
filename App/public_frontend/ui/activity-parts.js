@@ -27,9 +27,9 @@ export function lineNodes(ctx, lines) {
     h("div.play-line", { dataset: { me: !cid }, style: { "--index": Math.min(i, 5) } },
     cid && person(ctx, cid), h("div", {}, h("small", {}, cid ? ctx.name(cid) : "我"), h("p", {}, text)))]));
 }
-export function needsLine(ctx) {
+export function needsLine(ctx, kind) {
   const { host } = ctx;
-  if (previewAllowed(host) || hasLine(host)) return false;
+  if (previewAllowed(host) || hasLine(host, kind)) return false;
   ctx.show("接通线路再开始", [quiet(host.configured() ? "这条线路暂不支持活动，请配置可用的 API。" : host.missingLine())],
     [back(ctx), action(ctx, "配置 API", () => { ctx.box.close(); return host.openConnect(); }),
       host.state.config?.accounts?.enabled && !host.state.account?.signed_in &&
@@ -37,7 +37,7 @@ export function needsLine(ctx) {
   return true;
 }
 export function modePicker(ctx, round, price, { trip = false } = {}) {
-  const available = hasLine(ctx.host), label = trip ? "即兴剧情" : "即兴出题";
+  const available = hasLine(ctx.host, round.kind), label = trip ? "即兴剧情" : "即兴出题";
   const note = quiet(""), pay = () => { note.textContent = price(); };
   const improvisation = toggle(label, !!round.improvise, value => {
     round.improvise = value;
@@ -54,8 +54,9 @@ export function modePicker(ctx, round, price, { trip = false } = {}) {
   return { node: h("div.play-cost", {}, switches, note, available && quiet("仅发送本轮公开内容和角色资料，不读取私聊。")), pay };
 }
 export function newRound(ctx, kind, scope, people) {
-  const { host } = ctx, online = hasLine(host);
+  const { host } = ctx, online = hasLine(host, kind);
   return { id: host.newId(), kind, scope, people, online, model: online ? host.state.model : "",
+    ...(online && host.state.provider === host.constants.SUBSCRIPTION_PROVIDER ? {effort:host.state.reasoningEffort} : {}),
     provider: online ? host.state.provider : "", day: dayKey(), period: host.currentPeriod(), phase: "setup", step: 0,
     lines: [], calls: 0, createdAt: Date.now() };
 }

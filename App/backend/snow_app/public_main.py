@@ -7,6 +7,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -1214,6 +1215,9 @@ def create_app(
                 "chat_latency_v2": public_settings.chat_latency_v2,
                 "verified_block_stream": public_settings.verified_block_stream,
                 "verified_block_replay": True,
+                "expression_history": True,
+                "encounter_arrival": True,
+                **({"subscription_activities": True} if activities_enabled and subscription_broker.enabled else {}),
                 "motion_v2": public_settings.motion_v2,
                 "dialogue_domains_v2": public_settings.dialogue_domains_v2,
                 "scene_actions_v2": public_settings.scene_actions_v2,
@@ -1333,6 +1337,7 @@ def create_app(
     def stickers(
         section: str = "",
         character_id: str = "",
+        member_ids: str = "",
         emotion_tag: str = "",
         candidate_scope: str = "",
         q: str = "",
@@ -1341,8 +1346,13 @@ def create_app(
     ) -> dict[str, Any]:
         if candidate_scope not in {"", "generic", "character"}:
             raise _error("invalid_sticker_candidate_scope", 422)
+        members = member_ids.split(",") if member_ids else []
+        if (character_id and members or len(members) > 22 or len(set(members)) != len(members)
+                or any(not re.fullmatch(r"[0-9a-f]{12}", member) for member in members)):
+            raise _error("invalid_group_members", 422)
         return chat_service.stickers.list(
             section=section,
+            member_ids=members,
             character_id=character_id,
             emotion_tag=emotion_tag,
             candidate_scope=candidate_scope,
@@ -1678,7 +1688,7 @@ def create_app(
         install(app, public_settings, chat_service, async_store, open_credential=open_request_credential,
                 relay_spec=relay_aware_spec, acquire=acquire_subject_generation, release=release_subject_generation,
                 claim=claim_owned_request, complete=complete_owned_request, drop=release_owned_request,
-                production=activities_enabled)
+                production=activities_enabled, broker=subscription_broker)
 
     if activities_enabled:
         install_activities()

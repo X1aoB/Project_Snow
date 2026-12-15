@@ -52,7 +52,7 @@ export class GroupClient {
   constructor(host,{store=null,fetcher=fetch,requestTimeoutMs=120000}={}) {
     this.host=host;this.fetcher=fetcher;this.requestTimeoutMs=requestTimeoutMs;this.listeners=new Set();this.active=null;this.unresolved=false;this.summaryTimer=null;
     this.summaryIntents=new Set();this.summaryGeneration=0;this.closed=false;this.stopRequests=new Set();
-    this.store=store||new GroupStore({indexedDB:host.persistent?.()===false?null:globalThis.indexedDB,isWriter:host.isWriter,onMemory:()=>host.notice('浏览器不让保存群记录，关掉页面就没有了。')});
+    this.store=store||new GroupStore({database:host.storageName?.('project-snow-public-groups'),indexedDB:host.persistent?.()===false?null:globalThis.indexedDB,isWriter:host.isWriter,onMemory:()=>host.notice('浏览器不让保存群记录，关掉页面就没有了。')});
     this.ready=this.initialize();
   }
   async initialize(){
@@ -133,7 +133,7 @@ export class GroupClient {
       const snapshot=await freezeDaySnapshot(chatSnapshot(group,history,context,input));
       guardMeeting();
       if(input.reserveRound) await input.reserveRound(snapshot.envelope.chat.request_id);
-      const record=await this.store.begin(snapshot);
+      const record=await this.store.begin(snapshot, { voiceMembers: input.voiceMembers });
       try { guardMeeting(); }
       catch (error) {
         // The user left while IndexedDB was writing. No generation was submitted.

@@ -101,6 +101,11 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/reply-pace.mjs",
+      "public_url": "/modules/reply-pace.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/runtime.js",
       "public_url": "/modules/runtime.js"
     },
@@ -174,6 +179,11 @@
     {
       "source": "public_frontend/sky.css",
       "public_url": "/sky.css"
+    },
+    {
+      "source": "public_frontend/ui/account-space.js",
+      "public_url": "/ui/account-space.js",
+      "required_html": false
     },
     {
       "source": "public_frontend/ui/activities.css",
@@ -462,6 +472,14 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/voice-usage.js",
+      "public_url": "/ui/voice-usage.js",
+      "dependencies": [
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/character-stage/approved-source.mjs",
       "public_url": "/modules/character-stage/approved-source.mjs",
       "dependencies": [
@@ -604,7 +622,9 @@
       "public_url": "/ui/usage.js",
       "dependencies": [
         "/ui/dom.js",
-        "/ui/parts.js"
+        "/ui/parts.js",
+        "/ui/voice-access.js",
+        "/ui/voice-usage.js"
       ],
       "required_html": false
     },
@@ -643,12 +663,12 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/ui/activity-games.js",
-      "public_url": "/ui/activity-games.js",
+      "source": "public_frontend/ui/activity-chat.js",
+      "public_url": "/ui/activity-chat.js",
       "dependencies": [
-        "/modules/activity-deck.js",
         "/modules/activity-journal.js",
-        "/modules/activity-turn.js",
+        "/modules/reply-pace.mjs",
+        "/shared/brand/xiaoji-icon-192.png",
         "/ui/activity-parts.js",
         "/ui/dom.js"
       ],
@@ -661,6 +681,18 @@
         "/modules/activity-deck.js",
         "/modules/activity-journal.js",
         "/modules/activity-turn.js",
+        "/ui/activity-parts.js",
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/encounter.js",
+      "public_url": "/ui/encounter.js",
+      "dependencies": [
+        "/modules/activity-journal.js",
+        "/modules/activity-turn.js",
+        "/ui/activities.css",
         "/ui/activity-parts.js",
         "/ui/dom.js"
       ],
@@ -711,7 +743,8 @@
         "/ui/panels.css",
         "/ui/parts.js",
         "/ui/turnstile.js",
-        "/ui/voice-access.js"
+        "/ui/voice-access.js",
+        "/ui/voice-usage.js"
       ],
       "required_html": false
     },
@@ -744,17 +777,15 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/ui/activities.js",
-      "public_url": "/ui/activities.js",
+      "source": "public_frontend/ui/activity-games.js",
+      "public_url": "/ui/activity-games.js",
       "dependencies": [
+        "/modules/activity-deck.js",
         "/modules/activity-journal.js",
-        "/ui/activities.css",
-        "/ui/activity-games.js",
-        "/ui/activity-outing.js",
+        "/modules/activity-turn.js",
+        "/ui/activity-chat.js",
         "/ui/activity-parts.js",
-        "/ui/dom.js",
-        "/ui/panels.css",
-        "/ui/parts.js"
+        "/ui/dom.js"
       ],
       "required_html": false
     },
@@ -803,6 +834,7 @@
         "/ui/dom.js",
         "/ui/login.js",
         "/ui/voice-access.js",
+        "/ui/voice-usage.js",
         "/ui/voices.js"
       ],
       "required_html": false
@@ -814,6 +846,22 @@
         "/modules/character-stage/approved-source.mjs",
         "/modules/character-stage/character-stage.mjs",
         "/modules/character-stage/webgl.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/activities.js",
+      "public_url": "/ui/activities.js",
+      "dependencies": [
+        "/modules/activity-journal.js",
+        "/ui/activities.css",
+        "/ui/activity-games.js",
+        "/ui/activity-outing.js",
+        "/ui/activity-parts.js",
+        "/ui/dom.js",
+        "/ui/encounter.js",
+        "/ui/panels.css",
+        "/ui/parts.js"
       ],
       "required_html": false
     },
@@ -915,6 +963,7 @@
         "/modules/group-client.mjs",
         "/modules/group-history.mjs",
         "/modules/group-protocol.mjs",
+        "/modules/reply-pace.mjs",
         "/modules/runtime.js",
         "/ui/dom.js",
         "/ui/gathering.js",
@@ -938,12 +987,16 @@
         "/modules/character-stage/solo.css",
         "/modules/character-stage/wardrobe-source.mjs",
         "/modules/credential-retention.js",
+        "/modules/reply-pace.mjs",
         "/modules/runtime.js",
         "/modules/snow-feature-logic.js",
         "/modules/snow-feature-runtime.js",
+        "/ui/account-space.js",
         "/ui/activities.js",
+        "/ui/cloud.js",
         "/ui/connect.js",
         "/ui/dom.js",
+        "/ui/encounter.js",
         "/ui/feedback.js",
         "/ui/groups.js",
         "/ui/home.js",

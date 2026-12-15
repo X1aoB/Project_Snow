@@ -62,9 +62,34 @@ OFFLINE_MOMENTS = {
 }
 
 
+# Offline fixtures only. The real service improvises the opening from the
+# verified scene and does not use or receive any of these sample lines.
+OFFLINE_ENCOUNTERS = (
+    ("这张照片拍糊了，光斑倒像一群小鱼。你能数出几条？",
+     "右下角还藏了一条。要不就留这张，清楚的那张反而没意思。"),
+    ("我把纸飞机的机翼折反了，它居然会自己拐回来。你要试一下吗？",
+     "接住！刚才还在我手心打转的那架，这次飞到你那儿了。"),
+    ("听，刚才那段旋律又响了。你说，是不是有人在偷偷练琴？",
+     "这回弹到最后一个音了。隔着这么远，我都替她松了口气。"),
+)
+
+
+def offline_continuation(chat):
+    if chat.communication_channel != "in_person":
+        return None
+    for turn in reversed(chat.recent_history):
+        if turn.role == "assistant":
+            if turn.communication_channel == "in_person":
+                return next((line for opening, line in OFFLINE_ENCOUNTERS if turn.content == opening), None)
+            break
+    return None
+
+
 def offline_turn(name, message, channel):
     """Sample specific cues without echoing arbitrary input or inventing a change of location."""
     prompt = str(message or "").strip().rstrip("。？！!?")
+    if channel == "in_person" and name == "苔丝" and prompt in {"你耳朵红了", "你脸红了"}:
+        return "明明说好看我的手……你怎么偏偏盯着我看呀。", "embarrassed", "none"
     for cue, (text, expression, motion) in OFFLINE_OPENERS.items():
         if prompt == cue.rstrip("。？！!?"):
             if cue == "你刚刚在忙什么？":
@@ -139,6 +164,8 @@ def environment(args):
     if offline and getattr(args, "feedback_review", False):
         # A separate hostname also isolates cookies from the occupied localhost preview.
         origin = f"http://snow-feedback.localhost:{args.port}"
+    elif offline and getattr(args, "isolated_review", False):
+        origin = f"http://snow-preview-{args.port}.localhost:{args.port}"
     os.environ.update(PYTHON_DOTENV_DISABLED="1", PUBLIC_ORIGIN=origin, PUBLIC_DEVELOPMENT_ORIGINS=origin,
         PUBLIC_ALLOW_INSECURE_DEV="true", PUBLIC_AUTO_CREATE_SCHEMA="true", PUBLIC_DATABASE_URL="sqlite+pysqlite:///:memory:",
         PUBLIC_DATA_VERSION="2026.12.01.1", DATA_ROOT=str(data), APP_RUNTIME=str(data), PUBLIC_DATA_ROOT=str(data),
@@ -233,9 +260,11 @@ def build_app(args):
     from backend.snow_app.group_protocol_v2 import apply_continuity, priority_speakers, site_now
     from backend.snow_app.group_memory import attach_group_memories, prepare_group_memories
     from backend.snow_app.voice_marks import mark_round
-    from backend.snow_app.public_contracts import DialogueV2ChatRequest, SceneInvitation
+    from backend.snow_app.public_contracts import DialogueV2ChatRequest, PresenceArrivalV2Request, SceneInvitation
+    from backend.snow_app.arrival_ticket import ArrivalTicketExpired
+    from backend.snow_app.public_security import PublicSecurityError
     from backend.snow_app.dialogue_v2_service import DialogueV2Service
-    from backend.snow_app.public_main import app
+    from backend.snow_app.public_main import app, _model_request_body, _request_hash
 
     if args.frontend:
         from starlette.staticfiles import StaticFiles
@@ -428,13 +457,39 @@ def build_app(args):
         cid = data.get("character_id")
         text = samples.get(characters.get(cid), "我在听，接下来想聊什么？")
         if path.endswith("/presence/arrival"):
-            return JSONResponse({"arrival_id":data.get("arrival_id"),"character_id":cid,"reaction":None,"usage":usage})
+            result = {"arrival_id": data.get("arrival_id"), "character_id": cid, "reaction": None, "usage": usage}
+            if path != "/public/v2/presence/arrival" or not offline:
+                return JSONResponse(result)
+            try:
+                envelope = PresenceArrivalV2Request.model_validate(data)
+                subject = request.state.subject_hash
+                key = (subject, "arrival", str(envelope.arrival_id))
+                digest = _request_hash(_model_request_body(envelope))
+                if key in receipts:
+                    if receipts[key][0] != digest:
+                        return JSONResponse({"detail": {"code": "request_id_conflict"}}, 409)
+                    return JSONResponse({**receipts[key][1], "idempotent_replay": True})
+                if request.headers.get("X-Snow-Recovery-Only") == "1":
+                    return JSONResponse({"detail": {"code": "request_result_unavailable"}}, 410)
+                joined = app.state.public_store.request_result("scene-action:" + str(envelope.arrival_id), subject)
+                solo.prepare_arrival(envelope, subject, joined)
+            except ArrivalTicketExpired:
+                return JSONResponse({"detail": {"code": "arrival_ticket_expired"}}, 410)
+            except (ValueError, PublicSecurityError):
+                return JSONResponse({"detail": {"code": "invalid_arrival_ticket"}}, 422)
+            if envelope.arrival_mode == "encounter":
+                opening, _ = secrets.choice(OFFLINE_ENCOUNTERS)
+                result["reaction"] = {"content_blocks": [{"type": "speech", "text": opening}],
+                                      "expression_state": "gentle_smile", "stage_motion": "none"}
+            retain(key, digest, result)
+            return JSONResponse(result)
         if path.endswith("/summarize"):
             return JSONResponse({"request_id":data.get("request_id"),"summary":"分析员和角色在通讯器中交换了近况。","usage":usage})
         if path.endswith("/stream"):
             channel = data.get("communication_channel","text")
             kind = "speech" if channel == "in_person" else "message"
             expression, motion = "gentle_smile", "none"
+            turn = None
             if (offline or connected) and cid in characters:
                 turn = offline_turn(characters[cid], data.get("message"), channel)
                 if turn:
@@ -459,6 +514,9 @@ def build_app(args):
                     except ValueError:
                         return JSONResponse({"detail":{"code":"invalid_dialogue_context"}},422)
                     chat=envelope.chat
+                    if offline and not turn and (continuation := offline_continuation(chat)):
+                        text = continuation
+                        done["content_blocks"][0]["text"] = text
                     if "记得" in chat.message and context.memories:
                         text="我记得，"+recalled_demo_line(chat.message,[memory.value for memory in context.memories])
                         done["content_blocks"][0]["text"]=text

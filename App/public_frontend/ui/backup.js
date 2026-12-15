@@ -133,8 +133,13 @@ async function checkBackup(host, { single, parsed, counts }, sealed) {
 
 /** Only fills in what is missing: nothing on this device is replaced. */
 export async function importAll(host, text) {
+  const session = host.state.account?.session_id;
+  const checkOwner = () => {
+    if (session !== host.state.account?.session_id || host.state.changingAccount) throw Error("record_session_changed");
+  };
   const { single, notebooks, parsed, counts } = await readBackup(host, text), store = host.groups()?.client.store;
   const requireGroups = () => {
+    checkOwner();
     if (counts.groups && (!store || !host.groupHistoryAvailable() || store !== host.groups()?.client.store))
       throw Error("group_store_unavailable");
   };
@@ -144,11 +149,13 @@ export async function importAll(host, text) {
       requireGroups();
       if (single) await host.importHistory(single);
       if (notebooks.length) {
+        checkOwner();
         const rows = [];
         for (const { characterId, memories } of notebooks) {
           const key = PREFIX + characterId, old = await host.storeGet("app_state", key);
           rows.push({ sessionContextPackage: "", ...old, key, characterId, memories: mergeDialogueReceipts(memories, old?.memories || []) });
         }
+        checkOwner();
         await host.writeHistoryRows({ appState: rows });
         await host.reloadHistory();
       }

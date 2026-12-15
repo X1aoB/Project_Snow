@@ -1,5 +1,7 @@
 // 用量：只在这台设备上统计，分开看你发起的和她们发起的。
 import { h, dateLabel, dayKey, segmented } from "/ui/dom.js";
+import { hasVoices } from "/ui/voice-access.js";
+import { voiceUsage } from "/ui/voice-usage.js";
 import { face } from "/ui/parts.js";
 
 const SVG = "http://www.w3.org/2000/svg", RANGES = [["1", "今天"], ["7", "近 7 天"], ["30", "近 30 天"]], HEIGHT = 200, BASE = 166, TOP = 18, LEFT = 34;
@@ -40,11 +42,37 @@ function chart(days) {
   return box;
 }
 
+function paintVoice(host, body, { total, rows }) {
+  const card = (title, amount, note) => h("div", {}, h("small", {}, title), h("b", {}, amount.toLocaleString("zh-CN")), h("small", {}, note));
+  const figure = item => h("td.r", {}, item.toLocaleString("zh-CN"));
+  const person = item => {
+    const character = host.characterById(item.characterId);
+    return h("tr", {}, h("td", {}, h("span.w", {}, character && face(host, character), character?.display_name || "已下线的角色")),
+      figure(item.speech), figure(item.preview), figure(item.characters), figure(item.draw), figure(item.uncertain));
+  };
+  body.replaceChildren(h("div.hero", {},
+    card("合成次数", total.speech + total.preview, `台词 ${total.speech} · 试听 ${total.preview}`),
+    card("合成字数", total.characters, total.missing ? `另有 ${total.missing} 次字数未知` : "台词和试听的原文字数"),
+    card("抽取次数", total.draw, `另有 ${total.uncertain} 笔语音操作待核对`)),
+    rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "角色"),
+      ["台词", "试听", "字数", "抽取", "待核对"].map(title => h("th.r", {}, title)))), h("tbody", {}, rows.map(person)))) :
+      h("p.none", {}, "这段时间没有语音记录。"),
+    h("p.note", {}, "从更新后开始记录。重播缓存不计次数，待核对的操作不计入成功次数。原文字数与厂商计费单位可能不同。"));
+  host.bindAvatarImages(body);
+}
+
 let range = "7";
 export async function usagePage(host) {
   const logic = await host.logic(), body = h("div"), groups = host.groups();
+  let channel = "chat", revision = 0;
   async function draw() {
+    const mine = ++revision;
     const count = Number(range), today = dayKey(), days = Array.from({ length: count }, (_, index) => new Date(Date.parse(today) - (count - 1 - index) * 86400000).toISOString().slice(0, 10)), owners = new Map(), columns = [];
+    if (channel === "voice") {
+      const summary = await voiceUsage(host, new Set(days));
+      if (mine === revision) paintVoice(host, body, summary);
+      return;
+    }
     let unknown = false;
     for (const key of days) {
       const column = { key, mine: 0, hers: 0 };
@@ -58,11 +86,13 @@ export async function usagePage(host) {
         column.mine += calls - hers;
         column.hers += hers;
       }
+      if (mine !== revision) return;
       columns.push(column);
     }
     const rows = [...owners.values()].filter(item => item.calls || item.tokens).sort((a, b) => b.calls - a.calls), calls = rows.reduce((sum, item) => sum + item.calls, 0), hers = rows.reduce((sum, item) => sum + item.hers, 0), tokens = rows.reduce((sum, item) => sum + item.tokens, 0);
     const named = item => item.characterId ? host.characterById(item.characterId)?.display_name || "已下线的角色" : groups?.group(item.groupId)?.title || "已解散的群";
     const picture = item => item.characterId ? host.characterById(item.characterId) && face(host, host.characterById(item.characterId)) : h("span.faces", {}, (groups?.group(item.groupId)?.members || []).slice(0, 3).map(id => face(host, host.characterById(id))));
+    if (mine !== revision) return;
     body.replaceChildren(h("div.hero", {}, h("div", {}, h("small", {}, "调用次数"), h("b", {}, calls.toLocaleString("zh-CN")), h("small", {}, `你发起 ${calls - hers} · 她们发起 ${hers}`)), h("div", {}, h("small", {}, "Tokens"), h("b", {}, short(tokens)), h("small", {}, unknown ? "有几次厂商没有返回用量，没算进去" : "输入和输出合计")),
       h("div", {}, h("small", {}, "聊得最多"), h("b", {}, rows.length ? named(rows[0]) : "还没有"), h("small", {}, rows.length ? `${rows[0].calls} 次 · ${short(rows[0].tokens)} Tokens` : "去找她们聊聊吧"))),
     count > 1 ? chart(columns) : "", rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "和谁"), h("th.r", {}, "调用"), h("th.r", {}, "Tokens"), h("th.r", {}, "她们发起"))),
@@ -70,6 +100,7 @@ export async function usagePage(host) {
     host.bindAvatarImages(body);
   }
   await draw();
-  const note = host.state.config?.offline_preview ? "前瞻版只用本机模拟回复，不调用付费模型。" : "只在这台设备上统计，以厂商账单为准。按香港时间算一天。";
-  return [h("div.phead", {}, h("div", {}, h("h1", { tabIndex: -1 }, "用量"), h("p", {}, note)), segmented("时间", RANGES, range, async next => { range = next; await draw(); })), body];
+  const note = host.state.config?.offline_preview ? "前瞻版只用本机模拟回复，不调用付费模型。" : "只统计当前账号或访客在本设备上的用量。按香港时间算一天，费用以厂商账单为准。";
+  return [h("div.phead", {}, h("div", {}, h("h1", { tabIndex: -1 }, "用量"), h("p", {}, note)), segmented("时间", RANGES, range, async next => { range = next; await draw(); })),
+    ...((host.state.config?.voice || hasVoices(host)) ? [h("div", {}, segmented("用量类别", [["chat", "聊天用量"], ["voice", "语音用量"]], channel, async next => { channel = next; await draw(); }))] : []), body];
 }

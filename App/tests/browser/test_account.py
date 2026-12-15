@@ -12,7 +12,7 @@ LINES = "return (await host.messagesOf(value)).map(item => [item.role, item.stat
 SYNC = "const { syncNow } = await import('/ui/cloud.js'); await syncNow(host); return true;"
 
 
-def fill_in(me, name, *, new=False, remember=True, username=None, taken=False):
+def fill_in(me, name, *, new=False, remember=True, username=None, taken=False, sync=True):
     """Sign up (12-09: an address proved by a code, a name that may repeat, the password twice) or sign in by address.
 
     The first try of a browser is answered with the human check, which this preview passes by itself. An existing account
@@ -34,6 +34,9 @@ def fill_in(me, name, *, new=False, remember=True, username=None, taken=False):
             return
         sheet.get_by_role("textbox", name="用户名").fill(username or name)
         assert sheet.locator("input[type=password]").count() == 2
+        cloud = sheet.get_by_role("checkbox", name="注册后自动同步聊天记录")
+        assert cloud.is_checked()
+        cloud.set_checked(sync)
     else:
         sheet.get_by_text("邮箱密码").click()
         sheet.get_by_role("textbox", name="邮箱").fill(f"{name}@example.test")
@@ -280,6 +283,8 @@ def test_signing_out_can_leave_nothing_behind(visitor):
     # the device list while the server is revoking our own session.
     device_reads = []
     me.page.on("request", lambda req: device_reads.append(1) if req.url.endswith("/account/sessions") else None)
+    # Simulate a sync-progress redraw before the dialog has been submitted.
+    me.run("await (await import('/ui/account.js')).accountPage(host, () => {})")
     sheet.get_by_role("button", name="退出", exact=True).click()
     me.until("return !host.state.account?.signed_in && (await host.messagesOf(value)).length === 0", LIFU)
     assert not device_reads

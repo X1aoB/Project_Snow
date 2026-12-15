@@ -112,42 +112,45 @@ dialog.sheet.activity-sheet { width:min(580px,calc(100vw - 28px)); margin-inline
 .play-seats [aria-current=true] { color:var(--sky-ink); background:var(--sky-soft); box-shadow:inset 0 0 0 1px var(--sky-line); }
 .play-seats .i { width:14px; color:var(--ok); }
 .play-people:has(> :nth-child(9)) { max-height:min(36dvh,320px); overflow:auto; padding:3px; scroll-padding:4px; overscroll-behavior:contain; }
-/* 偶遇与普通台词轮流使用下方的对白区。保留原框尺寸，便于翻页器测量。 */
-#in-person-surface:has(.encounter-panel) :is(#stage-dialogue,#stage-presence-status) { visibility:hidden; pointer-events:none; }
-/* 普通到场提示随聊天收起。取回结果、重试等可操作的提示放在偶遇面板上方。 */
-#talk:has(.encounter-panel) { --encounter-h:clamp(168px,38dvh,340px); }
-#talk:has(.encounter-panel) .request-status-row { bottom:calc(100% + var(--encounter-h) + 16px); max-width:calc(100% - 24px); }
-#talk:has(.encounter-panel) .request-status-row:not(:has(button:not([hidden]))) { display:none; }
-.encounter-panel { position:absolute; z-index:10; left:50%; transform:translateX(-50%); bottom:calc(var(--stage-b) + var(--talk-h) + 10px);
-  width:var(--stage-w); max-height:var(--encounter-h); display:flex; flex-direction:column; gap:6px;
-  border-radius:var(--r-xl); padding:12px 20px; outline-offset:-3px; }
-.encounter-panel header,.encounter-foot { display:flex; align-items:center; gap:8px; }
-.encounter-panel header h2 { flex:1; font-size:15px; line-height:1.45; }
-.encounter-panel header button { min-height:38px; gap:4px; font-size:14px; }
-.encounter-panel header .plate { flex:none; }
-.encounter-panel .play-lines .play-line p { font-size:calc(16px * var(--fs)); }
-.encounter-panel header > .i { color:var(--sky-ink); }
-.encounter-body { overflow:auto; overscroll-behavior:contain; padding:2px; }
-.encounter-panel :is(.play-page,.play-lines,.play-custom[open]) { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; }
-.encounter-panel .play-story { font-size:calc(15px * var(--fs)); line-height:1.6; }
-.encounter-panel .play-options { grid-template-columns:1fr 1fr; gap:6px; }
-.encounter-panel .play-options .btn { padding:7px; }
-.encounter-foot { justify-content:flex-end; flex-wrap:wrap; }
-.encounter-foot .btn { min-height:40px; }
-.ui-hidden .encounter-panel { display:none; }
-@media (max-width:820px) {
-  #talk:has(.encounter-panel) { --encounter-h:clamp(200px,39dvh,350px); }
-  .encounter-panel { padding:8px 12px 10px; }
-  .encounter-panel header h2 { font-size:14px; }
+/* The conversation remains visible and editable for the entire encounter. */
+.encounter-strip { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:0 2px 6px; font-size:14px; }
+.encounter-strip strong { color:var(--sky-ink); margin-right:auto; }
+
+/* The two modes share the chat form. Preserve its regular unsent draft. */
+.composer[data-play] > :not(.play-chat-controls),
+#stage-dialogue[data-play] > :not(.play-chat-stage),
+#talk:has(.play-chat-feed) .group-activities,
+.timeline:has(.play-chat-feed) > .greet { display:none !important; }
+#talk:has(.play-chat-feed) .timeline > :not(.play-chat-feed) button { pointer-events:none; }
+.play-chat-controls { display:grid; gap:6px; min-width:0; max-height:min(42dvh,360px); overflow:auto; overscroll-behavior:contain; }
+.play-chat-bar,.play-after,.play-chat-choices,.play-chat-pager { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.play-chat-bar { gap:6px; font-size:14px; }
+.play-chat-bar strong,.play-after > span { color:var(--sky-ink); }
+.play-chat-bar small,.play-after > span { margin-right:auto; }
+.play-after,.play-chat-note { font-size:13px; line-height:1.56; overflow-wrap:anywhere; }
+.play-chat-bar .link,.play-after .link { min-height:36px; padding-inline:5px; font-size:13px; }
+.play-chat-choices { gap:6px; }
+.play-chat-choices .btn { min-height:38px; white-space:normal; height:auto; max-width:100%; padding:7px 12px; overflow-wrap:anywhere; }
+.play-chat-feed { display:flex; flex-direction:column; gap:14px; padding-block:9px 6px; }
+.play-chat-feed .message-avatar > img { border-radius:50%; }
+.play-chat-feed .message-avatar > .i { margin:7px; }
+.play-chat-feed [data-speaker=host] .content-message { background:var(--sky-soft); color:var(--sky-ink); }
+#stage-dialogue[data-play] > .play-chat-stage { grid-template-rows:auto minmax(0,1fr); padding-bottom:0; }
+#stage-dialogue[data-play] { padding-bottom:15px; }
+.play-chat-stage .stage-speech { grid-row:2; padding-right:3px; overflow-wrap:anywhere; overscroll-behavior:contain; }
+.play-chat-pager { margin-left:auto; gap:4px; }
+.play-chat-pager small { min-width:36px; font-variant-numeric:tabular-nums; text-align:center; }
+.play-chat-pager .ib { width:36px; height:36px; }
+.play-people button[disabled][aria-pressed=true] { opacity:1; }
+@media(max-width:480px) {
+  .play-chat-bar { gap:4px; font-size:13px; }
+  .play-chat-choices .btn { font-size:13px; padding:6px 10px; }
+  .play-chat-controls { gap:4px; }
 }
-@media (max-height:600px) {
-  #talk:has(.encounter-panel) { --encounter-h:max(143px,calc(100dvh - var(--talk-h) - var(--stage-b) - var(--safe-t) - 90px)); }
-  #talk:has(.encounter-panel):has(.request-status-row:not([hidden]) button:not([hidden])) {
-    --encounter-h:max(120px,calc(100dvh - var(--talk-h) - var(--stage-b) - var(--safe-t) - 142px));
-  }
-  .encounter-panel { padding-block:4px 7px; }
-  .encounter-foot { position:absolute; right:12px; top:6px; }
-  .encounter-panel header { padding-right:106px; }
-  .encounter-panel header button { min-height:34px; }
-  .encounter-foot .btn { min-height:34px; height:auto; }
+@media(max-height:600px) {
+  .play-chat-controls { max-height:36dvh; }
+  .play-chat-controls:has(textarea) .play-chat-bar { display:none; }
 }
+
+.encounter-strip .btn { min-height:38px; }
+@media(max-width:480px) { .encounter-strip { gap:5px; font-size:13px; } .encounter-strip .btn { padding:5px 9px; } }

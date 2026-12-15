@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline/promises';
 export const MODEL = 'gpt-5.6-luna';
 export const EFFORT = 'max';
 export const PROTOCOL_VERSION = 2;
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const MAX_WIRE_BYTES = 1024 * 1024;
@@ -53,6 +53,12 @@ function commandFor(file) {
     : { command: file, args: [] };
 }
 
+export function supportedCli(label) {
+  const version = label.match(/^codex-cli (\d+)\.(\d+)\.(\d+)/);
+  return Boolean(version && (Number(version[1]) > 0 || Number(version[2]) > 153 ||
+    (Number(version[2]) === 153 && Number(version[3]) >= 4)));
+}
+
 export function resolveCodex(explicit) {
   const candidates = [];
   if (explicit) candidates.push(path.resolve(explicit));
@@ -73,6 +79,7 @@ export function resolveCodex(explicit) {
       }
     }
   }
+  let outdated = false;
   for (const file of [...new Set(candidates)]) {
     if (!existsSync(file)) continue;
     const command = commandFor(file);
@@ -80,10 +87,11 @@ export function resolveCodex(explicit) {
       const version = execFileSync(command.command, [...command.args, '--version'], {
         encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      if (/^codex-cli \d+\.\d+\.\d+/.test(version)) return { ...command, version };
+      if (supportedCli(version)) return { ...command, version };
+      if (/^codex-cli \d+\.\d+\.\d+/.test(version)) outdated = true;
     } catch { /* Try another installed official launcher; never echo process output. */ }
   }
-  throw new ConnectorError('codex_unavailable');
+  throw new ConnectorError(outdated ? 'codex_update_required' : 'codex_unavailable');
 }
 
 export class CodexRpc {
@@ -247,14 +255,19 @@ export async function postSite(site, route, body, timeout = 30000, fetcher = fet
   }
   let payload;
   try { payload = JSON.parse(Buffer.concat(parts).toString('utf8')); }
-  catch { throw new ConnectorError('subscription_protocol_error'); }
+  catch {
+    const code = response.status === 429 ? 'rate_limit_exceeded' :
+      [403, 503].includes(response.status) ? 'site_waiting' : 'subscription_protocol_error';
+    throw new ConnectorError(code);
+  }
   if (!response.ok) {
     const known = new Set(['credential_invalid', 'subscription_disabled', 'subscription_pairing_expired',
       'subscription_not_connected', 'subscription_result_unknown', 'subscription_model_unavailable',
       'rate_limit_exceeded', 'subscription_busy', 'subscription_pairing_invalid']);
     if (payload?.code === 'site_waiting') throw new ConnectorError('site_waiting');
-    const code = payload?.detail?.code;
-    throw new ConnectorError(known.has(code) ? code : 'subscription_protocol_error');
+    const code = payload?.detail?.code || payload?.code;
+    throw new ConnectorError(known.has(code) ? code :
+      response.status === 429 ? 'rate_limit_exceeded' : 'subscription_protocol_error');
   }
   return payload;
 }
@@ -353,9 +366,7 @@ async function initialize(rpc) {
 }
 
 export async function openIsolatedCodex(command, cwd) {
-  const version = command.version.match(/^codex-cli (\d+)\.(\d+)\.(\d+)/);
-  if (!version || (Number(version[1]) === 0 && (Number(version[2]) < 153 ||
-      (Number(version[2]) === 153 && Number(version[3]) < 4)))) {
+  if (!supportedCli(command.version)) {
     throw new ConnectorError('codex_update_required');
   }
   // Reading config metadata creates no thread and starts no model call. Never print its contents.
@@ -492,6 +503,13 @@ export async function generate(rpc, cwd, job) {
 }
 
 export const FRIENDLY = {
+  node_update_required: '请安装 Node.js 22 或更新版本。',
+  subscription_protocol_error: '站点没有接受本次连接。请确认打开的是小吉终端，并更新电脑上的连接器。',
+  subscription_network_error: '无法连接站点。请先确认网页能正常打开。若已发送消息，请先在网页核对结果。',
+  subscription_busy: '上次请求还在进行中，请稍后查看结果。',
+  subscription_rate_limited: '订阅暂时达到用量上限，请稍后再试。',
+  rate_limit_exceeded: '配对或连接过于频繁，请稍后再试。',
+  subscription_generation_failed: '本机订阅未生成回复。请先核对网页中的状态，再决定是否重试。',
   codex_start_failed: 'Codex 启动或读取配置失败。没有发送对话，请检查官方客户端和配置后重试。',
   site_waiting: '本站暂未开放。站主请使用本机专属订阅入口。',
   invalid_site: '请填写完整 HTTPS 网站地址；本地测试需要 --allow-local。',
@@ -546,7 +564,8 @@ export async function main(argv = process.argv.slice(2), { fetcher = fetch, askP
       const prompt = createInterface({ input: process.stdin, output: process.stdout });
       try { pairingCode = (await prompt.question('配对码：')).trim(); } finally { prompt.close(); }
     }
-    if (!/^[A-Za-z0-9_-]{32,64}$/.test(pairingCode)) throw new ConnectorError('subscription_pairing_invalid');
+    pairingCode = String(pairingCode || '').replace(/[ \t\r\n]/g, '');
+    if (!/^[A-Za-z0-9_-]{43}$/.test(pairingCode)) throw new ConnectorError('subscription_pairing_invalid');
     const connection = await postSite(site, 'connector/connect', { pairing_code: pairingCode,
       protocol_version: PROTOCOL_VERSION, models: rpc.models }, 30000, fetcher);
     pairingCode = '';
@@ -555,7 +574,7 @@ export async function main(argv = process.argv.slice(2), { fetcher = fetch, askP
     }
     const token = connection.connector_token;
     const runner = new JobRunner((job) => generate(rpc, cwd, job));
-    console.log('连接成功。返回网站选择模型和推理强度，再点击“使用所选模型”即可聊天。');
+    console.log('连接成功。回到生成配对码的标签页，确认型号和推理强度后点“就用它”。');
     let failures = 0;
     while (!interrupted) {
       let polled;

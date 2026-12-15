@@ -53,7 +53,7 @@ def preview(me, *, demo=False):
     else:
         me.connect()
     me.run("host.go('home');host.renderHome()")
-    me.page.locator(".play-now").wait_for()
+    me.page.locator(".home-tiles").get_by_text("活动手账", exact=True).wait_for()
     return me.page
 
 
@@ -82,32 +82,42 @@ def test_home_entry_and_truth_without_a_communicator_group(visitor, site, phone)
         p.locator("#home-surface").wait_for()
         p.locator("#open-settings").click()
         home.click()
-    p.locator(".play-now").click()
+    p.locator(".home-tiles").get_by_text("基地日常").click()
     sheet = p.locator("dialog.activity-sheet[open]")
+    click(sheet, "找人一起玩")
     sheet.locator("[data-kind=truth]").click()
     assert not sheet.locator(".play-page").evaluate(
         "node=>Array.from(node.childNodes).some(n=>n.nodeType===3 && n.textContent.trim()==='0')")
-    assert not sheet.get_by_role("button", name="开始游戏").is_enabled()
+    sheet.get_by_role("radio", name="面对面小聚").click()
+    assert not sheet.get_by_role("button", name="进入小聚并开始").is_enabled()
     for cid in (LIFU, FENNI):
         sheet.locator(f'.play-people button[data-cid="{cid}"]').click()
     shot(me, "truth-pick-" + ("touch" if phone else "desktop"))
-    click(sheet, "开始游戏")
-    sheet.get_by_text("小吉 · 真心话").wait_for()
-    assert "里芙" in sheet.locator(".play-host").inner_text()
-    click(sheet, "跳过我的回答")
-    sheet.locator(".play-line").first.wait_for()
-    assert "芬妮" in sheet.locator(".play-host").inner_text()
-    click(sheet, "关闭")
-    p.locator(".play-now").click()
-    sheet.locator(".play-row").first.click()
+    click(sheet, "进入小聚并开始")
+    room = p.locator(".group-composer .play-chat-controls")
+    stage = p.locator("#stage-dialogue .play-chat-stage")
+    stage.get_by_text("小吉", exact=True).wait_for()
+    assert room.is_visible() and not sheet.count()
+    assert "里芙" in room.inner_text()
+    click(room, "跳过我的回答")
+    stage.get_by_text("里芙", exact=True).wait_for()
+    assert "芬妮" in room.inner_text()
+    click(room, "暂停")
+    p.locator("#stage-activities").click()
+    stage.get_by_text("里芙", exact=True).wait_for()
     shot(me, "truth-game-" + ("touch" if phone else "desktop"))
-    click(sheet, "问芬妮")
-    sheet.get_by_role("button", name="结束本轮", exact=True).wait_for()
-    assert not sheet.get_by_role("button", name="记入手账").count()
-    assert sheet.locator(".play-line").count() == 2
-    click(sheet, "结束本轮")
+    click(room, "问芬妮")
+    room.get_by_role("button", name="结束并继续聊", exact=True).wait_for()
+    assert not room.get_by_role("button", name="记入手账").count()
+    assert stage.locator(".plate").inner_text() == "芬妮"
+    click(stage, "前一句")
+    assert stage.locator(".plate").inner_text() == "里芙"
+    click(room, "结束并继续聊")
+    room.wait_for(state="detached")
     me.until("return !(await host.storeGet('app_state','activity_book_v1:guest'))?.entries?.length")
-    assert not me.run("return (await host.groups().client.store.state()).groups.length")
+    assert not me.run("return host.groups().rows().length")
+    assert me.run("return host.groups().gathering.participants.length === 2")
+    assert p.locator(".group-composer textarea[aria-label]").first.is_editable()
     assert not site.spent
 
 
@@ -231,33 +241,93 @@ def test_encounter_uses_real_stage_and_returns_to_memory(visitor, phone):
     p.locator(".home-tiles").get_by_text("基地日常").click()
     sheet = p.locator("dialog.activity-sheet[open]")
     sheet.locator(".play-spot").first.click()
-    sheet.get_by_role("switch", name="角色用当前模型回答").click()
+    assert sheet.locator(".play-options, [role=switch]").count() == 0
+    opening, modes, histories = "鞋边这颗亮片，看起来像从你那儿跑来的。", [], []
+
+    def arrival(route):
+        body = route.request.post_data_json
+        modes.append(body.get("arrival_mode"))
+        route.fulfill(json={"arrival_id": body["arrival_id"], "character_id": body["character_id"],
+                            "decision": "noticed", "model_called": True, "usage": {"provider_calls": 1},
+                            "reaction": {"expression_state": "amused", "stage_motion": "none",
+                                         "content_blocks": [{"type": "speech", "text": opening}]}})
+
+    def sent(req):
+        if req.url.endswith("/public/v2/chat/stream"):
+            data = req.post_data_json
+            histories.append(data.get("chat", data).get("recent_history", []))
+
+    p.route("**/public/v2/presence/arrival", arrival)
+    p.on("request", sent)
     click(sheet, "过去看看")
-    stage = p.locator("#in-person-surface .encounter-panel")
-    stage.locator(".play-options").wait_for()
-    assert not sheet.count()
+    stage = p.locator("#composer .encounter-strip")
+    stage.get_by_role("button", name="记入手账").wait_for()
+    assert not sheet.count() and p.locator(".encounter-panel").count() == 0
     assert p.locator("#chat-app").get_attribute("data-channel") == "in_person"
     assert p.locator("#message-input").is_editable() and p.locator("#toggle-action").is_visible()
     assert me.run("return host.state.scene.co_located && host.presenceOf(host.state.selected).location === host.here()")
     p.locator("#arrival-curtain").wait_for(state="hidden")
-    # A short arrival with no first line used to cover this button permanently.
-    assert stage.locator("header .link").evaluate("""el => {
-        const b = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2));
-    }""")
+    me.until("return !host.busy()")
+    assert modes == ["encounter"] and p.locator("#stage-dialogue").is_visible()
     shot(me, "encounter-" + ("touch" if phone else "desktop"))
-    click(stage, "收起偶遇，稍后继续")
-    p.locator("#stage-activities").click()
-    sheet.locator(".play-row").first.click()
-    stage.locator(".play-options button").first.click()
-    stage.locator(".play-line").nth(1).wait_for()
+    me.say("亮片是哪里来的？")
+    me.until("return !host.busy() && host.currentThread().messages.some(m=>m.role==='assistant' && m.source!=='presence_arrival' && m.source!=='scene_action' && m.status==='sent')")
+    assert opening in str(histories[0])
     click(stage, "记入手账")
+    stage.wait_for(state="detached")
+    with p.expect_request("**/public/v2/chat/stream"):
+        me.say("那就先留着吧")
+    me.until("return !host.busy()")
+    assert modes == ["encounter"] and len(histories) == 2
+    assert opening in str(histories[1]) and "亮片是哪里来的" in str(histories[1])
+    p.locator("#stage-activities").click()
+    click(sheet, "活动手账")
+    sheet.locator(".play-shelf button").first.click()
     sheet.locator(".play-page-card").wait_for()
-    assert sheet.locator(".play-line").count() == 2
-    click(sheet, "返回日常")
-    assert sheet.get_by_text("继续上次", exact=True).count() == 0
+    assert sheet.locator(".play-line").count() == 3
+    assert "那就先留着吧" not in sheet.inner_text()
     click(sheet, "关闭")
     assert p.locator("#stage-activities").is_visible() and not stage.count()
+
+
+def test_older_encounter_clips_across_pages_and_stops_at_the_next_visit(visitor):
+    me = visitor(phone=True)
+    p = preview(me)
+    sheet = p.locator("dialog.activity-sheet[open]")
+    seen = []
+
+    def first_line(route):
+        body = route.request.post_data_json
+        seen.append(body["arrival_mode"])
+        route.fulfill(json={"arrival_id": body["arrival_id"], "character_id": body["character_id"],
+                            "decision": "noticed", "usage": {"provider_calls": 1}, "reaction": {
+                                "expression_state":"amused", "stage_motion":"none",
+                                "content_blocks":[{"type":"speech","text":"只收进这次偶遇。"}]}})
+
+    p.route("**/public/v2/presence/arrival", first_line)
+    p.on("request", lambda req: seen.append("note") if req.url.endswith("/activities/note") else None)
+    p.locator(".home-tiles").get_by_text("基地日常").click()
+    sheet.locator(".play-spot").first.click()
+    click(sheet, "过去看看")
+    p.locator("#composer .encounter-strip").wait_for()
+    me.until("""const lib=await import('/modules/activity-journal.js');
+      return !host.busy() && lib.readBook(host).rounds.some(r=>r.phase==='chat' && r.segment);""")
+    me.run("""const lib=await import('/modules/activity-journal.js'), t=host.currentThread();
+      const opener=t.messages.find(m=>m.source==='presence_arrival'), at=Date.now()+50;
+      const messages=Array.from({length:69},(_,i)=>({...opener, id:host.newId(), requestId:host.newId(), createdAt:at+i,
+        source:i===66?'scene_action':'chat', content:'', contentBlocks:[{type:'speech',text:i<66?'第'+i+'句。':'后一次的场景。'}]}));
+      await host.writeHistoryRows({messages}); t.messages=messages.slice(-60); t.hasOlderMessages=true;
+      await lib.writeBook(host,lib.session(host),v=>{v.rounds[0].day='2020-01-01';});
+      host.emit('history-changed'); host.go('home');""")
+    p.locator(".home-tiles").get_by_text("基地日常").click()
+    sheet.locator("section").filter(has_text="继续上次").locator(".play-row").first.click()
+    assert sheet.get_by_role("button", name="回到她身边").count() == 0
+    click(sheet, "把上次偶遇记入手账")
+    sheet.locator(".play-page-card").wait_for()
+    assert sheet.locator(".play-line").count() == 67
+    assert "只收进这次偶遇" in sheet.inner_text() and "第65句" in sheet.inner_text()
+    assert "后一次的场景" not in sheet.inner_text()
+    assert seen == ["encounter"]
 
 
 def test_activity_notes_fold_without_truncating_earlier_entries(visitor):
@@ -301,8 +371,9 @@ def test_distinct_bubble_frames_and_switch_without_replay(visitor, site, monkeyp
     me.say("阳台上呢？")
     samples = me.until("return window.bubbleLog.at(-1)?.count===3 && window.bubbleLog")
     assert [s["count"] for s in samples] == [1,2,3]
-    assert all(b["at"]-a["at"] >= 65 for a,b in zip(samples, samples[1:]))
-    assert samples[-1]["at"] < (6500 if recover else 2500)
+    assert samples[0]["at"] >= 630
+    assert all(b["at"]-a["at"] >= 600 for a,b in zip(samples, samples[1:]))
+    assert samples[-1]["at"] < (6800 if recover else 5000)
     me.say("再飞一圈")
     me.until("return document.querySelector('#timeline').innerText.split(value).length===3", parts[0])
     me.run("return host.openCharacter(value)", MIYA)
@@ -469,7 +540,8 @@ def test_group_confirmed_speakers_painted_one_at_a_time(visitor, site, recover):
     order=[r["who"] for r in rows if r["role"]=="character"]
     assert len(order)==3 and len(set(order))==3 and site.count("group")==3
     assert [s["ids"] for s in frames]==[order[:1],order[:2],order]
-    assert all(b["at"]-a["at"]>=65 for a,b in zip(frames,frames[1:]))
+    assert frames[0]["at"] >= 600
+    assert all(b["at"]-a["at"] >= 600 for a,b in zip(frames, frames[1:]))
     assert len({r["request"] for r in rows})==1
 
 
@@ -568,21 +640,24 @@ def test_all_truth_topics_have_specific_offline_answers(visitor):
 def test_everyone_skips_truth_keeps_seats_for_a_fresh_question(visitor, site):
     me = visitor(phone=True)
     p = preview(me, demo=True)
-    p.locator(".play-now").tap()
+    p.locator(".home-tiles").get_by_text("基地日常").tap()
     sheet = p.locator("dialog.activity-sheet[open]")
+    click(sheet, "找人一起玩")
     sheet.locator("[data-kind=truth]").tap()
     for cid in (MIYA, FENNI):
         sheet.locator(f'.play-people button[data-cid="{cid}"]').tap()
     assert sheet.locator(".play-order").inner_text() == "米娅 → 芬妮"
     sheet.locator(".play-custom summary").tap()
     sheet.get_by_label("自己出题").fill("测试专用题，大家都跳过。")
-    click(sheet, "开始游戏")
-    click(sheet, "跳过我的回答")
-    click(sheet, "跳过这一位")
-    sheet.get_by_text("重新选题").wait_for()
-    assert sheet.locator(".play-line").count() == 2
-    assert not sheet.get_by_text("记入手账").count()
-    click(sheet, "重新选题")
+    click(sheet, "建群并开始")
+    room = p.locator(".play-chat-controls")
+    click(room, "跳过我的回答")
+    click(room, "跳过这一位")
+    room.get_by_text("这题大家都跳过啦。", exact=False).wait_for()
+    assert p.locator(".play-chat-feed article").count() == 3
+    assert not room.get_by_text("记入手账", exact=True).count()
+    click(room, "再来一局")
+    sheet.locator(".play-order").wait_for()
     assert sheet.locator(".play-order").inner_text() == "米娅 → 芬妮"
     assert "测试专用" not in sheet.locator(".play-question").inner_text()
     assert not me.run("return (await host.storeGet('app_state','activity_book_v1:guest'))?.entries?.length")

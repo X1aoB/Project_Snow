@@ -45,6 +45,7 @@ def test_a_voice_is_drawn_kept_and_then_reads_only_her_lines(visitor, site):
     card.get_by_role("button", name="抽一个").click()
     key = me.page.locator("dialog[open]")  # 12-10 「声音说明不需要」: straight to the key, no notice first
     assert key.get_by_role("heading", name="填写百炼 Key").count() == 1
+    assert key.get_by_role("checkbox", name="保存后自动合成语音").is_checked()
     key.get_by_label("百炼 API Key").fill(VOICE_KEY)
     key.get_by_role("button", name="保存").click()
     card.get_by_text("第 1 个").wait_for()
@@ -52,15 +53,29 @@ def test_a_voice_is_drawn_kept_and_then_reads_only_her_lines(visitor, site):
     assert eventually(me, spoken)[-1].startswith("合成的试听台词")
 
     for drawn in (2, 3, 4):
-        card.get_by_role("button", name="再抽一个" if drawn < 4 else "再抽一个（换掉最早的一个）").click()
+        card.get_by_role("button", name="再抽一个", exact=True).click()
         eventually(me, lambda: site.vendor.calls.count("create_voice") == drawn)
-        card.get_by_text(f"第 {min(drawn, 3)} 个").wait_for()
+        card.get_by_text(f"第 {drawn} 个").wait_for()
     me.until("return !document.querySelector('#info-panel .vdo button[disabled]')")
-    assert len(site.vendor.voices) == 3  # the oldest went back when the fourth came
+    assert len(site.vendor.voices) == 4  # no implicit provider deletion
     hand = me.run("return host.state.featurePreferences.voices[value].hand.map(item => item.voice)", FENNI)
     card.get_by_role("button", name="就是她了").nth(1).click()
     card.get_by_text("现在的声音").wait_for()
-    eventually(me, lambda: list(site.vendor.voices) == [hand[1]])
+    assert set(site.vendor.voices) == set(hand)
+    assert me.run("return host.state.featurePreferences.voices[value].kept", FENNI) == hand[1]
+    assert card.get_by_role("button", name="就是她了").count() == 3
+    candidate = card.locator(".vcard:not(.kept)").first
+    candidate.get_by_role("button", name="保留", exact=True).click()
+    candidate.get_by_text("已保留", exact=True).wait_for()
+    assert candidate.get_by_role("button", name="删除").count() == 0
+    candidate.get_by_role("button", name="取消保留").click()
+    candidate.get_by_role("button", name="删除", exact=True).click()
+    me.page.get_by_role("button", name="删除备选").click()
+    me.until("return host.state.featurePreferences.voices[value].hand.length === 2", FENNI)
+    assert set(site.vendor.voices) == set(hand)
+    candidate.get_by_role("button", name="换句合成").click()
+    me.page.get_by_role("button", name="确认合成").click()
+    eventually(me, lambda: len(spoken()) == 2)
 
     me.run("host.closeDrawers()")
     assert me.page.locator(".hear, .voice-note").count() == 0  # a text message is never read out
@@ -91,6 +106,16 @@ def test_a_voice_is_drawn_kept_and_then_reads_only_her_lines(visitor, site):
     assert len(spoken()) == paid  # heard before: from this device, not paid again
 
     assert profile(me, MIYA).get_by_text("她的声音").count() == 0
+    me.run("host.closeDrawers();host.go('page','usage')")
+    me.page.get_by_role("radio", name="语音用量").click()
+    me.page.get_by_text("台词 2 · 试听 2", exact=True).wait_for()
+    me.page.get_by_role("radio", name="今天", exact=True).click()
+    row = me.page.locator(".pbody tbody tr").filter(has_text="芬妮")
+    data = row.locator("td").all_text_contents()
+    assert data[1:3] == ["2", "2"] and data[4:] == ["4", "0"]
+    assert int(data[3]) == sum(map(len, spoken()))
+    me.page.get_by_role("radio", name="聊天用量").click()
+    me.page.get_by_text("调用次数", exact=True).wait_for()
 
 
 def test_voice_requests_are_affirmative_and_addressed_to_the_speaker(visitor):
@@ -154,6 +179,7 @@ def test_chat_line_needs_explicit_voice_opt_in_and_never_reuses_a_replacement(vi
     assert not me.run(read) and len(issued) == 1
     calls = len(site.vendor.calls)
     reuse.click()
+    page.get_by_role("button", name="确认关联").click()
     page.get_by_text("已关联当前百炼 API", exact=True).wait_for()
     assert me.run(read) == "line" and len(issued) == 1 and len(site.vendor.calls) == calls
     assert me.run("""return [sessionStorage,localStorage].every(s=>!s.getItem('project-snow-public:voice-line')
@@ -166,6 +192,7 @@ def test_chat_line_needs_explicit_voice_opt_in_and_never_reuses_a_replacement(vi
     reuse.wait_for()
     assert not me.run(read)
     reuse.click()
+    page.get_by_role("button", name="确认关联").click()
     page.get_by_role("button", name="取消关联").click()
     assert not me.run(read) and me.run("return host.configured()")
 
@@ -191,25 +218,54 @@ def test_separate_voice_credential_survives_refresh_but_not_an_account_switch(vi
     me.page.reload()
     me.started()
     me.until("""return window.projectSnowVoice && (await import('/ui/voices.js')).voiceLine(host)?.source==='own'""")
-    me.run("""window.savedVoice=sessionStorage.getItem("project-snow-public:voice-line");
+    saved = me.run("""const saved=sessionStorage.getItem("project-snow-public:voice-line");
         host.state.config.local_connected=true;
         window.projectSnowVoice.setAutomatic(true);
-        host.go("page","account");""")
+        host.go("page","account");return saved;""")
     me.page.locator(".pbody .card").get_by_role("button", name="退出", exact=True).click()
-    me.page.locator("dialog[open]").get_by_role("button", name="退出", exact=True).click()
-    me.until("return !host.state.account?.signed_in")
+    with me.page.expect_event("domcontentloaded"):
+        me.page.locator("dialog[open]").get_by_role("button", name="退出", exact=True).click()
+    me.started()
+    me.until("return host.state.account?.signed_in === false && !!window.projectSnowVoice")
     assert me.run("""const voice=await import('/ui/voices.js');
         const name="project-snow-public:voice-line";
         if(voice.voiceLine(host)||localStorage.getItem(name)||sessionStorage.getItem(name)
            || !window.projectSnowVoice.automatic() || window.projectSnowVoice.expects(host.state.selected))return false;
         // A stale copy in a second tab cannot silently resume using the prior session.
-        sessionStorage.setItem(name,window.savedVoice);
+        sessionStorage.setItem(name,value);
         await voice.restoreVoiceLink(host);
-        return !voice.voiceLine(host);""")
+        return !voice.voiceLine(host);""", saved)
     assert len(site.vendor.calls) == calls
 
 
-@pytest.mark.parametrize("failure", ["lost", "timeout", "truncated"])
+def test_bailian_automatic_default_respects_explicit_refusal_on_replacement(visitor, site):
+    me = visitor(phone=True)
+    me.until("return !!window.projectSnowVoice")
+    me.run("host.go('page','voices')")
+    before = len(site.vendor.calls)
+    for index, label in enumerate(["填写", "换一个"]):
+        me.page.get_by_role("button", name=label, exact=True).click()
+        sheet = me.page.locator("dialog[open]")
+        switch = sheet.get_by_role("checkbox", name=re.compile("^保存后自动合成语音"))
+        assert switch.is_checked() == (index == 0)
+        if index == 0:
+            switch.uncheck()
+        sheet.get_by_label("百炼 API Key").fill(VOICE_KEY)
+        sheet.locator("select").select_option("tab")
+        sheet.get_by_role("button", name="保存").click()
+        sheet.wait_for(state="hidden")
+        me.page.get_by_text("已经填好", exact=True).wait_for()
+        assert not me.run("return window.projectSnowVoice.automatic()")
+        me.until("return !host.busy()")
+        me.page.reload()
+        me.started()
+        me.until("return !!window.projectSnowVoice")
+        assert not me.run("return window.projectSnowVoice.automatic()")
+        me.run("host.go('page','voices')")
+    assert len(site.vendor.calls) == before
+
+
+@pytest.mark.parametrize("failure", ["lost", "timeout", "truncated", "uncertain-409"])
 def test_uncertain_synthesis_cannot_be_repeated_automatically_after_a_reload(visitor, failure):
     me = visitor()
     audio = tone(.01, 200)
@@ -224,6 +280,7 @@ def test_uncertain_synthesis_cannot_be_repeated_automatically_after_a_reload(vis
         ++window.attempts;await wait(40);
         if(!window.resumeVoice&&value.failure==='lost') throw Error("no reply");
         if(!window.resumeVoice&&value.failure==='timeout') return new Response('',{status:408});
+        if(!window.resumeVoice&&value.failure==='uncertain-409') return Response.json({detail:{code:'voice_result_unknown'}},{status:409});
         const samples=window.resumeVoice?value.wave:value.wave.slice(0,-8);
         return new Response(new Uint8Array(samples),{headers:{'Content-Type':'audio/wav'}});
       };
@@ -238,6 +295,10 @@ def test_uncertain_synthesis_cannot_be_repeated_automatically_after_a_reload(vis
     me.run(setup, fixture)
     assert me.run("return Promise.all([tryVoice(true),tryVoice(true)])") == ["voice_receipt_unknown"] * 2
     assert me.run("return window.attempts") == 1
+    totals = """const {voiceUsage}=await import('/ui/voice-usage.js'), {dayKey}=await import('/ui/dom.js');
+        const {total}=await voiceUsage(host,new Set([dayKey()]));
+        return [total.speech,total.preview,total.characters,total.uncertain];"""
+    assert me.run(totals) == [0, 0, 0, 1]
     me.page.reload()
     me.started()
     me.run(setup, fixture)
@@ -251,6 +312,8 @@ def test_uncertain_synthesis_cannot_be_repeated_automatically_after_a_reload(vis
     me.page.get_by_role("button", name="已核对，重新合成", exact=True).click()
     assert me.run("return await window.result") == len(audio)
     assert me.run("return window.attempts===1&&!Object.keys(localStorage).some(k=>k.includes('unconfirmed-voice'))")
+    # This was a new synthesis. We cannot infer whether the first one was billed.
+    assert me.run(totals) == [1, 0, 4, 1]
 
 
 def test_slow_preview_cannot_interrupt_a_new_choice_or_start_after_cancellation(visitor):

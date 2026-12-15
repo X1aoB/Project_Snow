@@ -97,6 +97,33 @@ def test_only_admin_receives_local_aliases_and_can_select(private, caplog):
     assert not vendor.calls
 
 
+def test_pinned_and_current_voices_are_protected_and_removals_are_reversible(private):
+    owner, user, store, uid, vendor = private
+    view = owner.get()["private_voice"]
+    route = PREFIX + "/manage"
+    assert user.post(route, 404, **choice(view, B), action="save") == "voice_unavailable"
+    assert owner.post(route, 409, **choice(view, A), action="remove") == "voice_not_kept"
+    pinned = owner.post(route, **choice(view, B), action="save")["collection"]
+    assert pinned["voices"][FIRST]["choices"][1]["saved"] is True
+    assert owner.post(route, 409, **choice(pinned, B), action="remove") == "voice_not_kept"
+    assert owner.post(route, 409, **choice(view, B), action="unpin") == "voice_conflict"
+    unpinned = owner.post(route, **choice(pinned, B), action="unpin")["collection"]
+    hidden = owner.post(route, **choice(unpinned, B), action="remove")["collection"]
+    assert [r["voice"] for r in hidden["voices"][FIRST]["choices"]] == [A]
+    assert hidden["voices"][FIRST]["removed"] == [{"voice": B, "source": "variant"}]
+    assert owner.get()["private_voice"] == hidden
+    assert owner.post(PREFIX + "/preview", 409, **choice(hidden, B), accepted_cost=True) == "voice_not_kept"
+    assert owner.post(PREFIX + "/select", 409, **choice(hidden, B)) == "voice_not_kept"
+    restored = owner.post(route, **choice(hidden, B), action="restore")["collection"]
+    assert restored["voices"] == view["voices"] and restored["expires_ms"] == view["expires_ms"]
+    assert SECRET_PREFIX not in json.dumps(hidden) and not vendor.calls
+    for index in (0, 1):
+        result = owner.client.post(PREFIX + "/preview", headers={"Origin": owner.origin},
+                                   json={**choice(restored, B), "line": index, "accepted_cost": True})
+        assert result.status_code == 200 and int(result.headers["X-Snow-Voice-Characters"]) > 0
+    assert len(vendor.calls) == 2 and vendor.calls[0] != vendor.calls[1]
+
+
 def test_proof_cost_opt_in_and_cipher_expiry(private, caplog):
     owner, user, store, uid, vendor = private
     view = owner.get()["private_voice"]

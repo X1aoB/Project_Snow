@@ -38,7 +38,8 @@ async function run() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   run().catch(error => {
-    console.error(FRIENDLY[error?.code] || '专属连接没有完成，请检查站点与本机连接器版本。');
+    const code = error instanceof ConnectorError && Object.hasOwn(FRIENDLY, error.code) ? error.code : 'subscription_protocol_error';
+    console.error('snow-error ' + code);
     process.exitCode = 1;
   });
 }

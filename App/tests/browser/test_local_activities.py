@@ -1,4 +1,5 @@
 """Local activities run on a synthetic site with a scrubbed model boundary."""
+import re
 from uuid import uuid4
 
 import pytest
@@ -33,30 +34,45 @@ def test_four_local_games_reveal_pause_and_save_separately(visitor, site, kind):
     sheet = setup(user, kind)
     # Keep the synthetic game offline. This visitor has now configured a synthetic line.
     user.run("Object.assign(host.state,{credential:'fixture-local-line',model:'fixture-model'})")
-    click(sheet, "开始游戏")
+    click(sheet, "在这里开始")
+    room = user.page.locator(".group-composer .play-chat-controls")
+    feed = user.page.locator(".group-surface .timeline .play-chat-feed")
+    room.wait_for()
+    assert not sheet.count()
+    assert feed.locator("[data-speaker=host]").is_visible()
+    click(room, "暂停")
+    user.page.locator(".start-games").click()
+    room.wait_for()
     if kind in {"match", "poll"}:
-        sheet.locator(".play-options button").first.click()
-        sheet.locator(".play-sealed").wait_for()
-        assert not sheet.locator(".play-reveal,.play-result").count()
-        click(sheet, "一起翻牌" if kind == "match" else "公布票数")
+        room.locator(".play-chat-choices button").first.click()
+        reveal = "一起翻牌" if kind == "match" else "公布票数"
+        room.get_by_role("button", name=reveal).wait_for()
+        assert feed.locator("article").count() == 1
+        click(room, reveal)
         if kind == "match":
-            sheet.locator(".play-reveal").nth(3).wait_for()
+            feed.locator("article").nth(4).wait_for()
         else:
-            sheet.locator(".play-result").first.wait_for()
-            assert not sheet.locator(".play-tally .portrait").count()
-            assert sum(int(text.split(" ")[0]) for text in sheet.locator(".play-result span").all_inner_texts()) == 4
+            room.get_by_role("button", name="记入手账", exact=True).wait_for()
+            assert feed.locator("article").count() == 1
+            assert sum(map(int, re.findall(r"(\d+) 票", room.inner_text()))) == 4
     elif kind == "story":
-        sheet.locator("textarea").fill("这是一个虚构开头。")
-        click(sheet, "交给她")
-        click(sheet, "停在这句")
-        click(sheet, "继续接龙")
-        sheet.locator(".play-line").nth(3).wait_for()
+        room.locator("textarea").fill("这是一个虚构开头。")
+        click(room, "交给她")
+        # A quick response must still allow stopping during the typing delay.
+        room.get_by_role("button", name="直接看", exact=True).wait_for()
+        click(room, "停在这句")
+        click(room, "继续接龙")
+        feed.locator("article").nth(4).wait_for()
     else:
-        click(sheet, "跳过我的回答")
-        click(sheet, "跳过这一位")
-        sheet.locator(".sheet-foot .primary").click()
-        sheet.locator(".play-line").nth(2).wait_for()
-    click(sheet, "收入故事集" if kind == "story" else "记入手账")
+        click(room, "跳过我的回答")
+        click(room, "跳过这一位")
+        room.locator(".play-chat-choices .primary").click()
+        feed.locator("article").nth(3).wait_for()
+    click(room, "收入故事集" if kind == "story" else "记入手账")
+    room.wait_for(state="detached")
+    assert not user.run("return (await host.groups().client.store.state()).messages.length")
+    user.run("await host.openActivities({notebook:value})", "stories" if kind == "story" else "*")
+    sheet.locator(".play-shelf button").first.click()
     sheet.locator(".play-page-card").wait_for()
     entry = user.run("return (await host.storeGet('app_state','activity_book_v1:guest')).entries[0]")
     assert entry["kind"] == kind and "credential" not in entry
@@ -87,17 +103,17 @@ def test_model_receipt_after_disconnection_never_resubmits_even_on_resume(visito
     sheet.locator("summary").click()
     sheet.get_by_label("选项1").fill("一")
     sheet.get_by_label("选项2").fill("二")
-    click(sheet, "开始游戏")
-    sheet.locator(".play-options button").last.click()
-    sheet.get_by_text("上一条结果还没取到").wait_for()
-    click(sheet, "关闭")
+    click(sheet, "在这里开始")
+    room = me.page.locator(".play-chat-controls")
+    room.locator(".play-chat-choices button").last.click()
+    room.get_by_text("上一条结果还没取到", exact=False).wait_for()
+    click(room, "暂停")
     me.page.locator(".start-games").click()
-    click(sheet, "查询原结果")
-    # Lost anonymous vote remains private; casting the user's vote again costs no call.
-    sheet.locator(".play-options button").last.click()
-    click(sheet, "公布票数")
-    sheet.locator(".play-result").first.wait_for()
-    assert sheet.locator(".play-result span").all_inner_texts() == ["1 票","3 票"]
+    click(room, "查询原结果")
+    # Lost anonymous vote remains private. Recasting never calls the model.
+    click(room, "二")
+    click(room, "公布票数")
+    room.get_by_text("一 1 票 · 二 3 票", exact=False).wait_for()
     assert len(ids) == 1
     assert me.run("""const book=await host.storeGet("app_state","activity_book_v1:guest");
         return !JSON.stringify(book).includes(host.state.credential) && !book.rounds[0].pending;""")
@@ -114,10 +130,11 @@ def test_story_improvisation_is_one_topic_then_each_reader_sees_the_real_prefix(
     me.page.route("**/public/v2/activities/play", model)
     sheet = setup(me, "story", offline=False)
     sheet.get_by_role("switch", name="即兴出题").click()
-    click(sheet, "请模型出题")
-    sheet.locator(".play-input textarea").fill("我的开头")
-    click(sheet, "交给她")
-    sheet.get_by_role("button", name="收入故事集").wait_for()
+    click(sheet, "在这里开始")
+    room = me.page.locator(".play-chat-controls")
+    room.locator("textarea").fill("我的开头")
+    click(room, "交给她")
+    room.get_by_role("button", name="收入故事集").wait_for()
     assert seen == [("topic",3,[]), ("react",1,["我的开头"]), ("react",1,["我的开头","片段2"]),
                     ("react",1,["我的开头","片段2","片段3"])]
 
@@ -253,23 +270,28 @@ def test_home_games_choose_first_then_create_or_reuse_a_group_without_sending(vi
     posted = []
     page.on("request", lambda r: posted.append(True) if r.method == "POST" and
         any(path in r.url for path in ("/chat/", "/activities/", "/presence/")) else None)
-    page.locator(".play-now").click()
+    assert not page.locator(".play-now").count()
+    page.locator(".home-tiles").get_by_text("基地日常").click()
     sheet = page.locator("dialog.activity-sheet[open]")
-    sheet.locator(".play-game").first.wait_for()
+    click(sheet, "找人一起玩")
     assert sheet.locator(".play-game").count() == 4
     sheet.locator("[data-kind=story]").click()
-    click(sheet, "新建群聊")
     for cid in [LIFU, FENNI]:
-        page.locator(f'#group-editor .pick[data-id="{cid}"]').click()
-    page.get_by_role("button", name="创建群聊", exact=True).click()
-    sheet.get_by_role("button", name="开始游戏").wait_for()
-    assert "故事接龙" in sheet.locator("h2").inner_text()
-    click(sheet, "关闭")
+        sheet.locator(f'.play-people [data-cid="{cid}"]').click()
+    click(sheet, "建群并开始")
+    room = page.locator(".group-composer .play-chat-controls")
+    room.get_by_text("故事接龙").wait_for()
+    click(room, "结束本局")
+    click(page.get_by_role("dialog"), "结束")
     me.run("host.go('home')")
-    page.locator(".play-now").click()
+    page.locator(".home-tiles").get_by_text("基地日常").click()
+    click(sheet, "找人一起玩")
     sheet.locator("[data-kind=poll]").click()
     sheet.locator(".play-row").first.click()
     assert "匿名投票" in sheet.locator("h2").inner_text()
+    click(sheet, "在这里开始")
+    room.get_by_text("匿名投票").wait_for()
+    assert len(me.run("return host.groups().rows()")) == 1
     assert not posted
 
 

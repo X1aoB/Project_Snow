@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+from .expression_cues import expression_direction
 from .group_contracts import EXPRESSIONS, MOTIONS, GroupError
 from .group_delivery import receipt
 from .group_generation import BudgetedProvider, normalize_output
@@ -173,6 +174,7 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
               '只输出一个 JSON 对象 {"speaker":"本人ID","content_blocks":[{"type":"频道类型","text":"正文"}],"used_document_ids":[]}。')
     if data["communication_channel"] == "in_person":
         system += "聚会最多 speech/action 各一块，总共2000字，另附 expression_state 和 stage_motion。不改变位置或日程。"
+        system += expression_direction()
     else:
         system += "文字群只用一个 message 块，最多200字，不带表现字段。"
     if data.get("trigger") == "proactive":

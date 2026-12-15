@@ -54,6 +54,22 @@ def test_guide_covers_the_roster_and_only_uses_stage_motion_in_person():
         assert communicator.offline_turn("里芙", cue, "text") == (text, "neutral", "none")
     assert communicator.offline_turn("里芙", "  你刚刚在忙什么?  ", "text")[0] in answers
     assert communicator.offline_turn("里芙", "普通合成样例", "text") is None
+    assert communicator.offline_turn("苔丝", "晚安，明天见。", "in_person")[1] == "relieved"
+    assert communicator.offline_turn("苔丝", "你脸红了。", "in_person")[1] == "embarrassed"
+    assert communicator.offline_turn("苔丝", "你脸红了。", "text") is None
+
+
+def test_offline_encounter_follows_the_most_recent_speaker_in_the_same_channel_only():
+    from types import SimpleNamespace
+    for opening, reply in communicator.OFFLINE_ENCOUNTERS:
+        turn = SimpleNamespace(content=opening, role="assistant", communication_channel="in_person")
+        chat = SimpleNamespace(recent_history=[turn], communication_channel="in_person")
+        assert communicator.offline_continuation(chat) == reply
+        chat.communication_channel = "text"
+        assert communicator.offline_continuation(chat) is None
+        chat.communication_channel = "in_person"
+        chat.recent_history.append(SimpleNamespace(content=reply, role="assistant", communication_channel="in_person"))
+        assert communicator.offline_continuation(chat) is None
 
 
 def test_offline_keeps_event_loop_wakeup_but_blocks_external_requests():
@@ -77,6 +93,10 @@ def test_standalone_preview_keeps_account_settings_together(tmp_path, monkeypatc
     assert not {"PUBLIC_ACCOUNT_KEYS", "PUBLIC_VOICE_LIBRARY_ROOT", "PUBLIC_CLOUD_OBJECT_ROOT"} & env.keys()
     args.offline, args.extra_environment = True, environment(tmp_path, None, "off")
     assert communicator.environment(args) == "http://localhost:8888"
+    args.isolated_review = True
+    assert communicator.environment(args) == "http://snow-preview-8888.localhost:8888"
+    assert env["PUBLIC_ORIGIN"] == "http://snow-preview-8888.localhost:8888"
+    args.isolated_review = False
     assert env["PUBLIC_ACCOUNTS_V1"] == env["PUBLIC_CLOUD_RECORDS_V1"] == "true"
     assert env["PUBLIC_ACCOUNT_KEYS"] == args.extra_environment["PUBLIC_ACCOUNT_KEYS"]
     assert env["PUBLIC_VOICE_V1"] == env["PUBLIC_VOICE_DRAW_V1"] == "false"
@@ -119,6 +139,10 @@ def test_offline_copy_requires_the_expected_release_index(tmp_path, monkeypatch)
     ["--feedback-review","--offline","--voice","demo"],
     ["--feedback-review","--offline","--state","forbidden"],
     ["--feedback-review","--offline","--port","8903"],
+    ["--isolated-review","--connected","--port","8888"],
+    ["--isolated-review","--offline","--feedback-review","--port","8904"],
+    ["--isolated-review","--offline"],
+    ["--isolated-review","--offline","--port","8888","--voice","demo"],
 ])
 def test_feedback_is_only_the_isolated_offline_origin(monkeypatch,args):
     monkeypatch.setattr("sys.argv",["launcher",*args])

@@ -70,6 +70,7 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
   const again = h("input", { type: "password", autocomplete: "new-password", maxLength: 128, placeholder: "再输一次密码", "aria-label": "再输一次密码" });
   const recovery = h("input", { autocomplete: "off", maxLength: 40, placeholder: "恢复码，例如 ABCD-EFGH-JKLM-NPQR", "aria-label": "恢复码", spellcheck: false });
   const agreed = h("input", { type: "checkbox", checked: prefs.getItem(AGREED) === versions });
+  const sync = h("input", { type: "checkbox", checked: true });
   const remember = h("input", { type: "checkbox", checked: prefs.getItem(REMEMBER) !== "off" });
   const human = h("div.human", { hidden: true }), hint = h("p.note", { hidden: true, role: "status" }), error = h("p.error", { role: "alert" });
   const submit = h("button.btn.primary.lg", { type: "submit" });
@@ -166,6 +167,9 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
     if (!confirm) {
       box.dialog.querySelector("h2").textContent = view === "register" ? "注册账号" : view === "recovery" ? "用恢复码登录" : "登录";
       extra.replaceChildren(agreement(["terms", "privacy"], agreed), h("label.tick", {}, remember, h("span", {}, "记住本设备", h("small", {}, "30 天内在这台设备上不用再登录。公用电脑上别勾。"))));
+      if (view === "register" && host.state.config?.accounts?.cloud_records) {
+        extra.append(h("label.tick", {}, sync, h("span", {}, "注册后自动同步聊天记录", h("small", {}, "换设备登录也能接着聊。导入本机已有的记录前会再次确认。"))));
+      }
       switcher.replaceChildren(...(view === "register" ? ["已经有账号了？", h("button.link", { type: "button", onclick: () => goTo("sign-in") }, "去登录")]
         : view === "sign-in" ? ["还没有账号？", h("button.link", { type: "button", onclick: () => goTo("register") }, "注册一个")] : [back]));
     }
@@ -254,7 +258,7 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
       box.close();
       if (confirm) return;
       if (reply.recovery_codes) await showRecoveryCodes(reply.recovery_codes);
-      await welcome(host, reply.created);
+      await welcome(host, reply.created, registering && sync.checked);
     } catch (problem) {
       if (problem.name === "AbortError" || problem.name === "NotAllowedError") return;
       // The code proved the address but there is no account yet: finish signing up with the same code.
@@ -315,12 +319,15 @@ export async function confirmed(host, action, why) {
   }
 }
 
-async function welcome(host, created) {
+async function welcome(host, created, autoSync = false) {
   const kept = host.configured() && !host.state.credential.startsWith(host.constants.ACCOUNT_LINE) && host.state.credential !== host.constants.LOCAL_DEMO_SESSION;
-  await host.loadAccount();
+  if (!await host.loadAccount({ signedIn: true, autoSync: created && autoSync })) return;
   // A new account keeps this browser's identity. An existing one brings its own, and the line opened before does not fit it.
   const said = created ? "注册好了，欢迎。" : "登录好了。";
   if (kept && !created && !host.state.account?.line) { host.clearCredential(); toast(`${said}线路要重新接通一次。`); } else toast(said);
+  // An existing account which disabled sync must not be silently opted back in.
+  if (!host.state.account?.records?.enabled && !(created && autoSync)) return;
   const { offerRecords } = await import("/ui/cloud.js");
-  await offerRecords(host);
+  try { await offerRecords(host, { registering: created && autoSync }); }
+  catch { toast("登录成功，自动同步未完成。请在账号与记录里重试。"); }
 }

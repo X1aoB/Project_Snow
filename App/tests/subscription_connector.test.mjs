@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { siteFetch } from '../scripts/owner_connector.mjs';
-import { CodexRpc, JobRunner, siteOrigin, validateJob, postSite, ISOLATED_CONFIG, isLegacyConfigError, verifyIsolation,
+import { fileURLToPath } from 'node:url';
+import { main, supportedCli, CodexRpc, JobRunner, siteOrigin, validateJob, postSite, ISOLATED_CONFIG, isLegacyConfigError, verifyIsolation,
   verifyAccountAndModel, generate } from '../public_frontend/downloads/snow-codex-connector.mjs';
 
 const MODEL = 'gpt-5.6-luna';
@@ -19,6 +20,42 @@ const rawModel = (id, efforts, extra = {}) => ({ id: `catalog-entry-${id}`, mode
 
 const job = (id = 'job_012345678901234567890') => ({ job_id: id, model: MODEL, effort: EFFORT,
   messages: [{ role: 'system', content: '角色规则' }, { role: 'user', content: '你好' }] });
+
+test('an outdated but executable CLI does not prevent trying later official installations', () => {
+  for (const version of ['0.151.0', '0.153.3']) assert.equal(supportedCli('codex-cli ' + version), false);
+  for (const version of ['0.153.4', '0.178.0-alpha.5', '1.0.0']) assert.equal(supportedCli('codex-cli ' + version), true);
+});
+
+test('owner bridge pairs, polls and submits the result once per delivery without rerunning the CLI turn', async () => {
+  const site = 'https://snow.xiaob.dev', pair = 'x'.repeat(43), token = 'f'.repeat(48);
+  let deliveries = 0, sent = 0;
+  const fetcher = siteFetch('a'.repeat(64), async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith('/connect')) {
+      assert.equal(body.pairing_code, pair);
+      assert.deepEqual(body.models[0].reasoning_efforts, ['persistent']);
+      return Response.json({ connector_token: token });
+    }
+    assert.equal(body.connector_token, token);
+    if (url.endsWith('/poll')) {
+      if (++deliveries > 2) return Response.json({ detail: { code: 'credential_invalid' } }, { status: 401 });
+      return Response.json({ job: { ...job(), model: 'gpt-6.3-astra', effort: 'persistent' } });
+    }
+    assert.equal(body.content, '合成答复');
+    sent++;
+    return Response.json({});
+  });
+  const stub = fileURLToPath(new URL('./fixtures/subscription_app_server.mjs', import.meta.url));
+  await assert.rejects(main(['--site', site, '--codex', stub], { fetcher, askPairing: async () => pair }), /credential_invalid/);
+  assert.equal(sent, 2);
+});
+
+test('private gate and rate responses explain recovery without echoing the response', async () => {
+  for (const [status, code] of [[503, 'site_waiting'], [429, 'rate_limit_exceeded']]) {
+    await assert.rejects(postSite('https://snow.example', 'connector/connect', {}, 500,
+      async () => new Response('fixture private response', { status })), error => error.message === code);
+  }
+});
 
 test('site accepts only a root HTTPS origin; local HTTP is an explicit development option', () => {
   assert.equal(siteOrigin('https://snow.example/'), 'https://snow.example');

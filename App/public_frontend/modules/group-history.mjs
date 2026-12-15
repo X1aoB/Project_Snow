@@ -41,6 +41,22 @@ export function inlineMentions(text, ids, nameOf) {
   return result;
 }
 
+// Local UI shorthand only. The v2 wire and saved snapshots contain real IDs.
+export const EVERYONE = "@all";
+export function groupTags(text, members, nameOf) {
+  return inlineMentions(text, [...members, EVERYONE], id => id === EVERYONE ? "所有人" : nameOf(id));
+}
+export function expandEveryone(tags, members, quote, round = 1) {
+  const explicit = tags.map(t => t.id).filter(id => members.includes(id));
+  const priority = [...explicit, ...(members.includes(quote) ? [quote] : [])];
+  if (tags.some(t => t.id === EVERYONE)) {
+    // Rotate the first speaker in a large group, preserving explicitly named members.
+    const start = (Math.max(1, round) - 1) * 3 % Math.max(1, members.length);
+    priority.push(...members.slice(start), ...members.slice(0, start));
+  }
+  return [...new Set(priority)];
+}
+
 export function mentionAt(text, caret) {
   const match = text.slice(0,caret).match(/(?:^|[^\w@＠])[@＠]([^\s@＠]*)$/u);
   if (!match) return null;

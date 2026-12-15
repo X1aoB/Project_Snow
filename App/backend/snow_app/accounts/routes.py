@@ -253,7 +253,10 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         if session is None:
             return {"signed_in": False, **common}
         consents = await run(accounts.consents, session.account_id)
-        result = {"signed_in": True, **common, "session_id": session.session_id,
+        # The browser needs the same opaque owner even with sync disabled.
+        # Never use a display name, address or a short-lived session as an archive identifier.
+        scope = hashlib.sha256(f"project-snow-record-owner-1\x1f{session.account_id}".encode()).hexdigest()
+        result = {"signed_in": True, **common, "session_id": session.session_id, "history_scope": scope,
                   "account": await run(accounts.profile, session.account_id),
                   "accepted": {name: version in consents[name] for name, version in DOCUMENTS.items()},
                   "line": line_view(await run(accounts.line, session.account_id))}

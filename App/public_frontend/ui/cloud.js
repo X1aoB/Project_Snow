@@ -12,10 +12,10 @@ const without = (value, names) => Object.fromEntries(Object.entries(value).filte
 // ---------- 这台设备知道服务器有什么 ----------
 /** Kept in its own small database, so the history database stays at version 4. */
 export class CloudBook {
-  static async open(factory = indexedDB) {
+  static async open(factory = indexedDB, name = DATABASE) {
     const book = new CloudBook();
     book.db = await new Promise((resolve, reject) => {
-      const request = factory.open(DATABASE, 1);
+      const request = factory.open(name, 1);
       request.onupgradeneeded = () => { request.result.createObjectStore("meta", { keyPath: "key" }); request.result.createObjectStore("entries", { keyPath: ["stream", "id"] }); };
       request.onsuccess = () => resolve(request.result);
       request.onerror = request.onblocked = () => reject(request.error || new Error("storage_unavailable"));
@@ -229,8 +229,8 @@ const ready = host => !leaving && Boolean(account(host)?.records?.enabled && !ac
 /** Signing out: nothing goes up or comes down until the page knows nobody is signed in, or the server would answer 401. */
 export async function holdForSignOut() { leaving = true; clearTimeout(timer); await running?.catch?.(() => {}); await clearQueue; }
 export function releaseAfterSignOut() { leaving = false; }
-const openBook = async () => {
-  opening ||= CloudBook.open().catch(error => { opening = null; throw error; });
+const openBook = async host => {
+  opening ||= CloudBook.open(indexedDB, host?.storageName?.(DATABASE)).catch(error => { opening = null; throw error; });
   book = await opening;
   return book;
 };
@@ -248,7 +248,7 @@ const readable = host => host.state.storageAvailable && host.groupHistoryAvailab
 async function persistClears(host, owner) {
   const batch = outstanding.get(owner);
   if (!batch || !owner || ownerOf(host) !== owner || !host.state.writerOwned) return;
-  await openBook();
+  await openBook(host);
   if (book.meta.owner !== owner || ownerOf(host) !== owner) return;
   const streams = batch.all ? [...new Set(["shared", ...book.streams(), ...batch.streams])] : [...batch.streams];
   await book.queueClear(streams);
@@ -275,7 +275,7 @@ export function syncNow(host) {
   running ||= (async () => {
     if (!ready(host) || host.busy()) return false;
     await barrier;
-    await openBook();
+    await openBook(host);
     if (!ready(host) || account(host)?.session_id !== session) return false;
     if (!ownerOf(host) || book.meta.owner !== ownerOf(host)) {
       if (!host.state.cloud?.paused) report(host, { working: false, paused: true, problem: PAUSED, at: 0 });
@@ -398,10 +398,10 @@ async function contents(host) {
     messages: messages.length + (state?.messages.length || 0), notebooks, favourites };
 }
 /** After signing in: should what is on this device join the account? Asked once per account and device. */
-export async function offerRecords(host) {
+export async function offerRecords(host, { registering = false } = {}) {
   const me = account(host);
   if (!me?.records || !host.state.storageAvailable) return;
-  await openBook();
+  await openBook(host);
   if (account(host)?.session_id !== me.session_id) return;
   if (me.records.enabled && ownerOf(host) && book.meta.owner === ownerOf(host)) return soon(host, 300);
   // Missing records are not the same as an empty device. A failed boot can hide
@@ -416,6 +416,13 @@ export async function offerRecords(host) {
     if (me.records.enabled) await begin(host); else await turnOn(host);
     return;
   }
+  if (registering && !me.records.enabled) {
+    // Enable the new account without linking unconfirmed guest content.
+    const reply = await recordsClient(host)("/enable", {});
+    if (account(host)?.session_id !== me.session_id) return;
+    host.setAccount({ ...host.state.account, ...reply });
+    report(host, { paused: true, problem: PAUSED, at: 0 });
+  }
   await loadStyles("/ui/panels.css");
   if (account(host)?.session_id !== me.session_id) return;
   const extras = [have.notebooks && `${have.notebooks} 本手账`, have.favourites && `${have.favourites} 项收藏`].filter(Boolean).join("、");
@@ -427,14 +434,14 @@ export async function offerRecords(host) {
     foot: [h("button.btn", { onclick: () => box.close() }, "先不用"), h("button.btn.primary", { onclick: async () => {
       box.close();
       if (me.session_id !== account(host)?.session_id) return;
-      try { if (me.records.enabled) await begin(host); else await turnOn(host); }
+      try { if (account(host)?.records?.enabled) await begin(host); else await turnOn(host); }
       catch (error) { toast(host.displayError(error)); }
     } }, "放进账号")] });
 }
 async function begin(host) {
   const session = account(host)?.session_id;
   if (running) await running;
-  await openBook();
+  await openBook(host);
   if (!ownerOf(host) || session !== account(host)?.session_id) return false;
   if (!readable(host)) return waitForStorage(host);
   await book.reset(ownerOf(host));
@@ -456,8 +463,8 @@ export async function turnOff(host) {
   try {
     const reply = await call("/disable", {});
     host.setAccount({ ...host.state.account, ...reply });
-    await forgetCloud();
+    await forgetCloud(host);
   } finally { releaseAfterSignOut(); }
   toast("云端的副本删掉了，这台设备上的还在");
 }
-export const forgetCloud = async () => { await clearQueue; await openBook(); outstanding.delete(book.meta.owner); await book.reset(); };
+export const forgetCloud = async host => { await clearQueue; await openBook(host); outstanding.delete(book.meta.owner); await book.reset(); };

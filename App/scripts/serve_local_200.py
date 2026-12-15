@@ -395,6 +395,8 @@ def main() -> None:
     modes.add_argument("--offline", action="store_true", help="independent launch preview, no external calls or voices")
     modes.add_argument("--connected", action="store_true", help="localhost with user-supplied model access, private voice and optional SMTP")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--isolated-review", action="store_true",
+                        help="offline only, with a separate hostname, account store and cookies per port")
     parser.add_argument("--feedback-review", action="store_true",
                         help="separate offline feedback review on snow-feedback.localhost, without a seeded account")
     parser.add_argument("--state", type=Path, help="accounts, records and keys of this copy")
@@ -407,6 +409,8 @@ def main() -> None:
     parser.add_argument("--voice-library", type=Path, help="a library built by scripts/build_voice_library.py")
     parser.add_argument("--bailian-workspace", default="", help="a Beijing workspace id, for its own domain instead of dashscope.aliyuncs.com")
     args = parser.parse_args()
+    if args.isolated_review and (not args.offline or args.feedback_review or not args.port or not 1024 <= args.port <= 65535):
+        parser.error("--isolated-review requires --offline and an explicit port from 1024 to 65535")
     if args.feedback_review and (not args.offline or args.port not in (None, 8904)):
         parser.error("--feedback-review requires --offline and its own port 8904")
     if args.offline:
@@ -414,6 +418,8 @@ def main() -> None:
             parser.error("--offline owns its state and does not accept voice options")
         args.port = 8904 if args.feedback_review else args.port or 8903
         args.state = APP / "runtime" / ("offline-feedback-2.0.0-8904" if args.feedback_review else f"offline-2.0.0-{args.port}")
+        if args.isolated_review:
+            args.state = APP / "runtime" / f"offline-review-2.0.0-{args.port}"
         args.voice = "off"
         sys.addaudithook(offline_network)
     else:
@@ -460,7 +466,7 @@ def main() -> None:
         let_the_demo_speak(app)
     elif args.voice == "demo":
         let_the_demo_draw(app)
-    if not args.feedback_review:
+    if not args.feedback_review and not args.isolated_review:
         seat_the_admin(app, args.state)
     import uvicorn
 

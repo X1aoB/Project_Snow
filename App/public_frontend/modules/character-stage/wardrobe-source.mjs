@@ -8,7 +8,8 @@ const CID = /^[0-9a-f]{12}$/;
 const ID = /^look-[a-z0-9-]{1,36}$/;
 const KEY = "project-snow-public:wardrobe:1:";
 const RELEASE = /^\/wardrobe\/(\d{4}\.\d{2}\.\d{2}\.\d{1,4})\/$/;
-const localPath = value => ["localhost", "snow-feedback.localhost", "127.0.0.1", "[::1]"].includes(location.hostname) && BASE.test(value);
+const localPath = value => (["localhost", "snow-feedback.localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+  || (location.port && location.hostname === `snow-preview-${location.port}.localhost`)) && BASE.test(value);
 export const hasLocalWardrobe = config => (config?.local_connected === true || config?.offline_preview === true) && localPath(config.local_wardrobe?.base);
 
 function checked(file, format) {
