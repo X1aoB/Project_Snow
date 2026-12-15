@@ -33,8 +33,14 @@ const prepare = {
   profile: () => [import("/ui/profile.js"), panels()],
 };
 function prepareHome(root) {
-  const allowed = () => !document.hidden && navigator.onLine !== false && !navigator.connection?.saveData &&
-    !["slow-2g", "2g", "3g"].includes(navigator.connection?.effectiveType);
+  const allowed = () => {
+    const link = navigator.connection;
+    if (document.hidden || navigator.onLine === false || link?.saveData) return false;
+    if (["slow-2g", "2g"].includes(link?.effectiveType)) return false;
+    // A long round trip alone can yield "3g". Keep an idle UI budget only on
+    // links with known throughput. Unknown or slower connections stay on demand.
+    return link?.effectiveType !== "3g" || (link.downlink >= 1 && link.rtt <= 600);
+  };
   const warm = key => {
     if (!Object.hasOwn(prepare, key) || ready.has(key) || !allowed()) return;
     ready.add(key);
