@@ -26,6 +26,7 @@
   --r-m: 16px; --r-l: 22px; --r-xl: 28px;
   --fs: 1; --gap: 1;
   --sky-1: #bfe0fb; --sky-2: #e9f5ff; --sky-3: #fdf6ea; --cloud: rgba(255, 255, 255, .9);
+  --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
   color-scheme: light;
 }
@@ -320,6 +321,12 @@ a { color: var(--sky-ink); }
 #toggle-voice-ask .i { width:16px; height:16px; }
 @media(max-width:480px) { #toggle-voice-ask { padding-inline:8px; font-size:12px; } #toggle-voice-ask .i { display:none; } }
 .voice-note-foot { flex-wrap:wrap; }
+.replay-speech, .replay-unavailable { display:inline-flex; width:fit-content; max-width:100%; margin-block-start:5px; align-items:center; gap:6px; }
+.replay-speech { min-height:36px; padding-inline:12px; }
+.replay-speech[aria-pressed="true"] { color:var(--sky-ink); outline:1px solid currentColor; }
+.replay-unavailable, .speaking-status { color:var(--sub); font-size:.88em; line-height:1.45; }
+.typing-indicator:has(.speaking-status) { width:auto; max-width:100%; height:auto; flex-wrap:wrap; }
+@media (pointer: coarse) { .replay-speech { min-height:44px; } }
 .voice-note-foot [aria-busy="true"] { color:var(--sky-ink); cursor:progress; }
 #toggle-voice-ask[aria-pressed="true"] { color: var(--sky-ink); border-color: var(--sky-a); background: color-mix(in oklab, var(--sky-a) 14%, var(--surface)); }
 .message.is-target .message-content-stack > * { box-shadow: 0 0 0 3px color-mix(in oklab, var(--sky-a) 45%, transparent); }
@@ -359,6 +366,33 @@ dialog.sheet { width: min(440px, calc(100vw - 32px)); max-height: min(88dvh, 860
 
 /* ---------- 面对面：占满整个窗口，细节在 ui/scene.css ---------- */
 .in-person-surface { position: absolute; inset: 0; }
+/* The safe area is underneath the keyboard while it is open. On resize
+   only the chat layout follows visualViewport, never the stage canvas. */
+.app[data-view="chat"][data-keyboard="open"] {
+  --safe-b: 0px;
+  top: var(--visible-top);
+  bottom: auto;
+  height: var(--visible-height);
+  overflow: hidden;
+}
+.app[data-keyboard="open"] .scene-stage {
+  height: var(--actor-height);
+  bottom: auto;
+  --actor-inset: calc(var(--safe-t) + min(36px, var(--actor-height) * .05));
+}
+.app[data-keyboard="open"] .gathering-actors {
+  top: var(--seats-top, 64px);
+  height: var(--seats-height, calc(100% - 64px));
+}
+.app[data-keyboard="open"] #stage-dialogue {
+  height: min(var(--box-h), max(130px, calc(var(--visible-height) - var(--composer-height, 66px) - var(--safe-t) - 88px)));
+}
+.app[data-keyboard="open"] .composer textarea { max-height: max(64px, min(128px, calc(var(--visible-height) * .24))); }
+@media (max-width: 820px) {
+  .app[data-view="chat"] > .chat-panel { left: var(--safe-l); right: var(--safe-r); }
+  .composer .composer-row textarea { min-height: max(44px, calc(1.5em + 20px)); padding-block: 8px; }
+}
+
 .in-person-surface:has(> .scene-opening) { overflow: hidden; }
 .in-person-surface:has(> .scene-opening) > :not(.scene-opening) { visibility: hidden; }
 .app[data-channel="in_person"] .in-person-surface:has(> .scene-opening) ~ .composer { opacity: 0; pointer-events: none; }

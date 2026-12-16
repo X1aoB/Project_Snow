@@ -182,10 +182,15 @@ def install_private_voices(app, settings, gate, async_store, provider_http):
             raise problem("agreement_required", 403)
         await async_store.call("consume_limits", request.state.subject_hash, [("voice_private_hour", "hour", 300)])
         key, voice = await gate.runtime.run(shelf.use, account, payload, action)
+        if action == "speak":
+            from .routes import reserve_speech
+            await reserve_speech(request, gate, payload)
         try:
             data = await vendor.speak(key, voice, words)
         except VendorError as exc:
             raise problem(exc.code, exc.status) from None
+        if action == "speak":
+            await reserve_speech(request, gate, payload, served=True)
         return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, no-store",
                                                                 "X-Snow-Voice-Characters": str(len(words))})
 

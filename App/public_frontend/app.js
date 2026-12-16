@@ -1,8 +1,10 @@
+import { apiRoot, publicHttp, takeBootRequest } from "/modules/first-screen.mjs";
+import { quietHours, speechHeaders } from "/modules/proactive-clock.mjs";
 import { typingDelay } from "/modules/reply-pace.mjs";
 import { loadStageRelease, writeDraftsDatabase, MAX_VISIBLE_MESSAGES, historyWindow, reconcileMarkup, createHttpClient, pruneHistoryDatabase, mergeHistoryDatabase, createSafeStorage, compareMessageCursor, beforeMessageCursor, buildIdentity, portableCopy, PRESENTATION_TIMING, remainingNaturalWait, segmentWait, COMMUNICATOR_TIMING, communicatorDelayPlan, CommittedReply, MotionScope, anonymousServerTimings } from "/modules/runtime.js";
 import { DIALOGUE_PROTOCOL, SCENE_PROTOCOL, dialogueRecordKey, decodeSidecar, mergeDialogueReceipts, relevantDialogueReceipts, fitDialogueContext, isPureRendezvousJoin, sceneVisualKey } from "/dialogue-context.js";
 import { h, icon, iconMarkup, toast, loadOptionalModule, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
-import { installDock, installPressLight } from "/ui/interaction.js";
+import { installDock, installPressLight, installChatViewport } from "/ui/interaction.js";
 import { renderHome } from "/ui/home.js";
 import { privateVoice } from "/ui/voice-access.js";
 import { placePortrait } from "/modules/character-stage/framing.mjs";
@@ -21,8 +23,6 @@ function scopedPreferences(resolve) {
 }
 const localPreferences = scopedPreferences(() => window.localStorage);
 const tabPreferences = scopedPreferences(() => window.sessionStorage);
-const apiRoot = "/public/v1";
-const publicHttp = createHttpClient(apiRoot);
 const dialogueHttp = createHttpClient("/public/v2");
 let groupsRuntime = null;
 let groupNetworkBusy = false;
@@ -101,6 +101,7 @@ const state = {
   autoSummaryEnabled: true,
   dayContinuityPreference: "start_today",
   selectionSequence: 0,
+  selectingLocal: 0,
   selectionController: null,
   stageArtRequestSequence: 0,
   stageRelease: null,
@@ -162,7 +163,151 @@ const state = {
 const featureListeners = new Map(), featureMemoryWrites = new Map();
 let featureModulePromise, featurePreferenceWrite = Promise.resolve(), featurePreferenceEpoch = 0, snowFeatureLogic;
 const featureModule = () => featureModulePromise ||= import("/modules/snow-feature-logic.js");
-function featureEmit(type, detail) {
+// Android subscribes to these events in the top-level page. Never send a chat
+// payload, notification text, account identifier, credential or snapshot.
+const newDeviceReplies = new WeakSet();
+const hasDeviceBridge = () => window.top === window && typeof window.SnowNative?.postMessage === "function";
+// Only the native transport gets the account digest and records cursor.
+// Neither belongs in DOM events. A notification check never starts a sync.
+let cloudReloads = 0, phoneId = 1000000, trackingRecords = false, lastPhoneScope = "";
+const phoneBridge = () => hasDeviceBridge() && window.SnowPhone;
+function conversationHeaders(id, previous = null) {
+  const messages = id && state.threads.get(id)?.messages;
+  const last = messages && messages.findLast(m => m.role === "assistant" && m.status === "sent" && !m.partial && !m.createdAtEstimated);
+  return speechHeaders(state.featurePreferences, previous ?? last?.createdAt);
+}
+function phoneOwner() {
+  const account = !leavingSpace && state.account?.signed_in && state.account;
+  return /^[a-f0-9]{64}$/.test(account?.history_scope) ? account.history_scope : "";
+}
+const phoneEnabled = () => Boolean(phoneOwner() && state.account.records?.enabled
+  && !state.account.account?.purge_after_ms && !state.cloud?.paused);
+function phonePost(op, args) {
+  try {
+    if (!phoneBridge()) return false;
+    window.SnowNative.postMessage(JSON.stringify({ v: 1, id: ++phoneId, op, args }));
+    return true;
+  } catch { return false; }
+}
+function phoneScope(force = false) {
+  if (!phoneBridge()) return;
+  const args = {
+    owner: phoneOwner(), enabled: phoneEnabled(),
+    actors: state.characters.map(person => [person.character_id, person.display_name]),
+    muted: (groupsRuntime?.rows() || []).filter(group => group.muted).map(group => group.id).sort(),
+    quiet: quietHours(state.featurePreferences)
+  };
+  const key = JSON.stringify(args);
+  if ((force || lastPhoneScope !== key) && phonePost("phoneScope", args)) lastPhoneScope = key;
+}
+function phoneCursor(cursor, session) {
+  if (!trackingRecords || !phoneBridge() || !phoneEnabled() || state.account?.session_id !== session) return;
+  if (typeof cursor === "string" && /^[a-zA-Z0-9_.-]{1,64}$/.test(cursor))
+    phonePost("phoneCursor", { owner: phoneOwner(), cursor });
+}
+function deviceEvent(type, detail, live) {
+  if (!hasDeviceBridge()) return;
+  if (type === "account-changed" && live) {
+    window.dispatchEvent(new CustomEvent("snow:device-event", { detail: { type: "account" } }));
+    return;
+  }
+  if (leavingSpace || state.changingAccount || !state.storageAvailable) return;
+  const group = type === "group-spoke";
+  if (!group && (!live || detail.role !== "assistant" || detail.partial || detail.status !== "sent"
+      || detail.communicationChannel !== "text" || !newDeviceReplies.delete(detail))) return;
+  const sender = detail.characterId, name = characterById(sender)?.display_name;
+  const room = group ? detail.groupId : sender;
+  const id = group ? detail.messageId : detail.id || detail.requestId;
+  if (!name || ![sender, room, id].every(value => typeof value === "string" && /^[\w:.-]{1,160}$/.test(value))) return;
+  if (group && (!detail.messageId || groupsRuntime?.speech(room)?.muted)) return;
+  const reading = chatVisible() && !document.querySelector("dialog[open]") &&
+    (group ? groupsRuntime?.selectedId === room : !groupsRuntime?.visible && state.selected === room);
+  window.dispatchEvent(new CustomEvent("snow:device-event", { detail: {
+    type: "message", kind: group ? "group" : "thread", room, sender, name, id, reading, at: Date.now()
+  } }));
+}
+function installDeviceNavigation() {
+  if (!hasDeviceBridge()) return;
+  window.addEventListener("snow:phone-sync", event => {
+    if (!phoneBridge()) return;
+    trackingRecords = event.detail?.tracking === true;
+    phoneScope(true);
+  });
+  for (const type of ["account-changed", "preferences-changed", "group-changed", "group-speech-changed", "quiet-hours-changed", "cloud-changed"])
+    featureOn(type, () => phoneScope());
+  phoneScope();
+  let latest = 0;
+  const blocked = () => document.hidden || document.body.inert || globalRequestBusy() || editingComposer()
+    || document.querySelector("dialog[open], .menu") || $("chat-app").classList.contains("ui-hidden")
+    || Boolean(gatheringOpen() && !gatheringOpen().replay);
+  window.addEventListener("snow:open-room", async event => {
+    if (!hasDeviceBridge() || leavingSpace || state.changingAccount) return;
+    const owner = phoneOwner();
+    try {
+      if (typeof window.SnowPhone?.acceptsRoom === "function" && !window.SnowPhone.acceptsRoom(event.detail, owner)) return;
+    } catch { return; }
+    const { kind, room, remote } = event.detail || {}, request = ++latest;
+    // A pull may itself replace the view. Every other history change (including
+    // clear/import or account handover) invalidates the pending destination.
+    const epoch = state.historyEpoch - cloudReloads, session = state.account?.session_id;
+    const until = Date.now() + 45000;
+    const current = () => hasDeviceBridge() && latest === request && !state.changingAccount && !leavingSpace
+      && session === state.account?.session_id && owner === phoneOwner() && epoch === state.historyEpoch - cloudReloads
+      && Date.now() <= until;
+    const waitForView = async () => {
+      while (current() && blocked()) await delay(250);
+      return current();
+    };
+    if (!await waitForView()) return;
+    if (typeof room === "string" && /^[\w.-]{1,96}$/.test(room) && ["group", "thread"].includes(kind)) {
+      if (remote === true && phoneEnabled()) {
+        try {
+          const cloud = await loadOptionalModule("/ui/cloud.js");
+          if (!await waitForView()) return;
+          if (phoneEnabled()) await cloud.syncNow(host); // joins a manual or first-open pull
+        } catch { /* The local copy can still be opened offline. */ }
+      }
+      if (!await waitForView()) return;
+      try {
+        if (kind === "group" && groupsRuntime?.rows().some(row => row.id === room)) {
+          await openGroup(room);
+          return;
+        }
+        if (kind === "thread" && characterById(room) && await messageCount(room)) {
+          if (await waitForView()) await openCharacter(room);
+          return;
+        }
+      } catch { /* A notification can outlive its conversation. */ }
+    }
+    if (current() && !blocked()) go("list", "", { replace: true });
+  });
+  // The native shell can exit when dispatchEvent returns true. Tab changes
+  // never need to be unwound. A standard browser still uses its own history.
+  window.addEventListener("snow:back", event => {
+    if (!hasDeviceBridge() || !event.cancelable || event.defaultPrevented) return;
+    const { view, detail } = route(), menus = document.querySelectorAll(".menu"), dialogs = document.querySelectorAll("dialog[open]");
+    if (menus.length) menus[menus.length - 1].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    else if (dialogs.length) {
+      const dialog = dialogs[dialogs.length - 1];
+      if (dialog.requestClose) dialog.requestClose();
+      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+    } else if (communicatorOpen()) showCommunicator(false);
+    else if (state.actionComposerOpen || state.invitationPopoverKey) { closeImmersivePopovers({ restoreFocus: false }); void saveDraftNow(); }
+    else if (!$("info-panel").hidden || !$("transcript-panel").hidden) closeDrawers();
+    else if ($("chat-app").classList.contains("ui-hidden")) hideStageInterface(false);
+    else if (view === "chat") {
+      if (gatheringOpen() && !gatheringOpen().replay) void groupsRuntime.endGathering();
+      else go("list", "", { replace: true });
+    } else if (view === "page" && detail !== "me") go("page", "me", { replace: true });
+    else return;
+    event.preventDefault();
+  });
+  window.dispatchEvent(new Event("snow:device-ready"));
+}
+function featureEmit(type, detail, live = false) {
+  if (type === "message-saved" || type === "group-spoke" || type === "account-changed") {
+    try { deviceEvent(type, detail, live); } catch { /* The optional bridge never blocks a save. */ }
+  }
   for (const listener of featureListeners.get(type) || []) {
     try { listener(structuredClone(detail)); } catch {}
   }
@@ -236,7 +381,7 @@ function ensureFeatures() {
 async function installFeatures() {
   const logic = await ensureMemoryLogic();
   const { installFeatureRuntime } = await import("/modules/snow-feature-runtime.js");
-  await installFeatureRuntime(logic, { snapshot: featureSnapshot, on: featureOn, emit: featureEmit,
+  await installFeatureRuntime(logic, { conversationHeaders, snapshot: featureSnapshot, on: featureOn, emit: featureEmit,
     request: (path, options) => dialogueHttp.request(path, options), savePreferences: patch => saveUiPreferences(patch, true),
     preferences: () => structuredClone(state.featurePreferences), loadState: key => storeGet("app_state", key), saveState: saveFeatureState,
     readRequests: async () => structuredClone((await storeAll("app_state")).filter(record => record.key.startsWith("proactive_request_v1:"))),
@@ -303,6 +448,7 @@ async function saveProactiveMessage(result, record) {
         requestId: result.request_id, source: record.letter ? "letter" : "proactive_reminder", status: "sent", contentBlocks: result.content_blocks, voiceProof: result.voice_proof,
         communicationChannel: "text", conversationSegmentId: segment, createdAt: record.letter ? Date.now() : record.createdAt,
         usage: { ...result.usage, model: record.envelope.model } }));
+      newDeviceReplies.add(thread.messages.at(-1));
       thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
       if (!looking()) {
         count = Number(prefs?.unread?.[id] || 0) + 1;
@@ -774,6 +920,7 @@ function chatVisible() { return !document.hidden && !covered(); }
 function showRoute() {
   const { view, detail } = route(), shell = $("chat-app");
   shell.dataset.view = view;
+  if (view !== "chat") releaseChatViewport();
   featureEmit("route-changed", { view });
   if (hasActivities() && gatheringOpen() && (view === "home" || view === "list")) groupsRuntime.leave();
   $("home-surface").hidden = view !== "home";
@@ -800,7 +947,7 @@ function showRoute() {
   if (view === "page") void openPage(detail);
   syncSurface();
   syncContactPhotos();
-  if (view === "chat") markRead(state.selected);
+  if (view === "chat" && !groupsRuntime?.visible && !wantedCharacter) markRead(state.selected);
 }
 // 面对面和小聚共用一个舞台，占满整个窗口；被首页、设置盖住时舞台停下，回来再继续。
 function gatheringOpen() { return groupsRuntime?.visible && groupsRuntime.gathering || null; }
@@ -875,21 +1022,24 @@ function renderHomeSoon() {
     renderHome(homeRoot, homeView());
   });
 }
-let wantedCharacter = "", reloadingHistory = null;
+let wantedCharacter = "", reloadingHistory = null, roomIntent = 0;
 async function openCharacter(characterId, { input = "" } = {}) {
   showCommunicator(false, { focus: false });
+  const intent = ++roomIntent;
+  wantedCharacter = characterId;
   groupsRuntime?.leave();
   go("chat");
-  wantedCharacter = characterId;
   // A new writer owns the lock before its local databases have been reloaded.
   // Do not focus an editable draft that the pending refresh would replace.
   if (writerTakeover) await writerTakeover.ready;
   // Records from another device replace every row underneath. The reload ends by opening whoever is wanted then.
-  await reloadingHistory;
-  if (wantedCharacter === characterId) await selectCharacter(characterId);
-  await reloadingHistory;
-  if (wantedCharacter === characterId) wantedCharacter = "";
-  if (state.selected !== characterId) return false;
+  if (reloadingHistory) await reloadingHistory;
+  if (intent !== roomIntent || groupsRuntime?.visible) return false;
+  await selectCharacter(characterId);
+  if (reloadingHistory) await reloadingHistory;
+  if (intent !== roomIntent || groupsRuntime?.visible) return false;
+  wantedCharacter = "";
+  if (state.selected !== characterId || covered()) return false;
   markRead(characterId);
   if (input && !$("message-input").value.trim()) {
     $("message-input").value = input;
@@ -988,6 +1138,8 @@ function homeView() {
     connected: state.config?.local_connected, demo: state.credential === LOCAL_DEMO_SESSION,
     voices: Boolean(state.config?.voice_draw?.characters?.length), privateVoices: Boolean(privateVoice(host)),
     accounts: Boolean(state.config?.accounts?.enabled), activitiesEnabled: hasActivities(),
+    wardrobePending: Boolean(pendingClothing),
+    retryWardrobe: (state.config?.wardrobe || state.config?.local_wardrobe) ? retryWardrobe : null,
     calendar: state.birthdayCalendar || [], outfit: wardrobe && (id => wardrobe.current(id)?.title || "病号服"),
     places: [...people].sort((a, b) => b[1].length - a[1].length), birthdays: state.birthdaysToday || [], update: state.update || null, people: state.characters,
     recent: recent && { character: characterById(recent.thread.characterId), at: recent.last.createdAt,
@@ -1816,7 +1968,7 @@ async function dbPutThread(thread, { appState = [] } = {}) {
     messageCount: Math.max(Number(thread.messageCount || 0), thread.messages.length),
   };
   state.memoryStores.threads.set(thread.characterId, structuredClone(metadata));
-  const changes = thread.messages.map((message) => ({ message, signature: JSON.stringify(message) }))
+  const changes = thread.messages.map((message) => ({ message, signature: JSON.stringify(message), live: newDeviceReplies.has(message) }))
     .filter(({ message, signature }) => state.persistedMessages.get(message.id) !== signature);
   for (const { message } of changes) state.memoryStores.messages.set(message.id, structuredClone(message));
   for (const entry of appState) state.memoryStores.app_state.set(entry.key, structuredClone(entry));
@@ -1844,7 +1996,7 @@ async function dbPutThread(thread, { appState = [] } = {}) {
   if (epoch === state.historyEpoch) for (const { message, signature } of changes) state.persistedMessages.set(message.id, signature);
   thread.messageCount = metadata.messageCount;
   if (epoch === state.historyEpoch) {
-    for (const {message} of changes) featureEmit("message-saved", message);
+    for (const { message, live } of changes) featureEmit("message-saved", message, live);
     for (const entry of appState) if (entry.key.startsWith("operation_usage_v1:")) featureEmit("usage-saved", entry);
   }
 }
@@ -2437,25 +2589,68 @@ async function refreshSubscriptionStatus(signal) {
   lineChanged();
 }
 
-const bootRequests = { config: null, characters: null };
-function takeBootRequest(name, path) {
-  const early = bootRequests[name];
-  bootRequests[name] = null;
-  return early || api(path, { headers: {} });
-}
 let wardrobe = null;
 async function loadClothing(config) {
   if (config.wardrobe || config.local_wardrobe) {
     try {
-      const { readWardrobe } = await import("/modules/character-stage/wardrobe-source.mjs");
+      const { readWardrobe } = await loadOptionalModule("/modules/character-stage/wardrobe-source.mjs");
       return await readWardrobe(config, localPreferences);
     } catch { /* A missing costume catalog does not block the communicator. */ }
   }
   return null;
 }
+let pendingClothing = null;
+// A slow optional catalogue must not hold the entire communicator behind its
+// object timeout. Accept a late result only in the same space that started it.
+async function initialClothing(config, clothing) {
+  const space = accountSpace;
+  let timer;
+  const late = Symbol();
+  const first = await Promise.race([clothing, new Promise(resolve => {
+    timer = setTimeout(() => resolve(late), 350);
+  })]).finally(() => clearTimeout(timer));
+  if (first !== late) return first;
+  pendingClothing = clothing;
+  void clothing.then(value => {
+    if (pendingClothing !== clothing) return;
+    pendingClothing = null;
+    if (state.config !== config || accountSpace !== space || leavingSpace || state.changingAccount) return;
+    if (value) {
+      wardrobe = value;
+      $("stage-wardrobe").hidden = false;
+      if (!homeRoot.hidden || !state.selected) renderCharacters();
+      else if (!groupsRuntime?.visible && !state.playingActivity && chatVisible() &&
+          currentThread()?.channel === "in_person" && !globalRequestBusy()) renderStage();
+    }
+    renderHomeSoon();
+  });
+  return null;
+}
+let wardrobeRetry = null;
+async function retryWardrobe() {
+  const config = state.config, space = accountSpace;
+  if (wardrobeRetry || leavingSpace || state.changingAccount || homeRoot.hidden ||
+      !(config?.wardrobe || config?.local_wardrobe)) return null;
+  if (wardrobe) return homeView();
+  const job = wardrobeRetry = pendingClothing || loadClothing(config);
+  try {
+    const restored = await job;
+    if (state.config !== config || accountSpace !== space || leavingSpace || state.changingAccount) return null;
+    if (!restored) {
+      if (!homeRoot.hidden) toast("衣橱暂时没加载成功，点「切换皮肤」可以重试。");
+      return null;
+    }
+    wardrobe = restored;
+    $("stage-wardrobe").hidden = false;
+    renderHomeSoon();
+    return homeRoot.hidden ? null : homeView();
+  } finally {
+    if (wardrobeRetry === job) wardrobeRetry = null;
+  }
+}
 async function loadConfig(config, clothing = loadClothing(config)) {
   state.config = config;
-  wardrobe = await clothing;
+  wardrobe = await initialClothing(config, clothing);
   $("stage-wardrobe").hidden = !wardrobe;
   syncMotionState();
   syncReadingSize();
@@ -2489,6 +2684,7 @@ const readAccount = () => dialogueHttp.request("/account", { timeoutMs: 10000, c
 function leaveAccountSpace(announce = false) {
   if (leavingSpace) return;
   leavingSpace = true;
+  featureEmit("account-changed", { signedIn: false }, true);
   state.changingAccount++;
   document.documentElement.style.visibility = "hidden";
   document.body.inert = true;
@@ -2514,7 +2710,21 @@ async function loadAccount({ signedIn = false, autoSync = false, verifyOnly = fa
     if (state.account !== before || leavingSpace) return state.account;
     // On focus only verify ownership. Re-issuing the same route/voice credentials
     // looks like an account switch to the composer, playback and activity views.
-    if (verifyOnly && before && before.session_id === account?.session_id && before.signed_in === account?.signed_in) return before;
+    if (verifyOnly && before && before.session_id === account?.session_id && before.signed_in === account?.signed_in) {
+      if (account.voice_auto?.revision > (before.voice_auto?.revision ?? -1)) {
+        before.voice_auto = account.voice_auto;
+        featureEmit("voice-choice-changed", {});
+      }
+      const choices = before.group_speech ||= {};
+      let updated = false;
+      for (const [room, setting] of Object.entries(account.group_speech || {})) {
+        if (setting.revision <= (choices[room]?.revision || 0)) continue;
+        choices[room] = setting;
+        updated = true;
+      }
+      if (updated) featureEmit("group-speech-changed", {});
+      return before;
+    }
     setAccount(account);
     if (signedIn) notifyAccount();
     if (worldOwnerCheck) await worldOwnerCheck;
@@ -2572,7 +2782,7 @@ function setAccount(account) {
   } else if (state.credential.startsWith(ACCOUNT_LINE) && !line) clearCredential();
   updateComposerAvailability();
   renderHomeSoon();
-  featureEmit("account-changed", { signedIn: Boolean(account?.signed_in) });
+  featureEmit("account-changed", { signedIn: Boolean(account?.signed_in) }, Boolean(changed));
 }
 function recordStatus() {
   if (!state.account?.signed_in) return "";
@@ -2761,7 +2971,7 @@ function externalRequestBusy() {
     || [...state.typingByCharacter.values()].some(pending => !pending.networkDone)
     || state.arrivalPending || state.activityPending
     || state.modeTransitionPending
-    || state.presenceResolvePending,
+    || state.selectingLocal || state.presenceResolvePending,
   );
 }
 function globalRequestBusy() {
@@ -2904,8 +3114,21 @@ async function installGroupSupport(config, requirePersistent = false) {
     characters: () => state.characters,
     busy: externalRequestBusy,
     notice: showBanner,
+    clockHeaders: chat => ({
+      ...conversationHeaders("", chat.recent_history?.at(-1)?.utterances?.at(-1)?.created_at),
+      ...(chat.trigger === "proactive" ? {
+        "X-Snow-Group-Interval": String(groupsRuntime?.speech(chat.group_id)?.minutes || 0),
+        "X-Snow-Record-Session": state.account?.session_id || "guest"
+      } : {})
+    }),
     context: groupContext, feature, day: groupDay, dayDecision: groupDayDecision, ui: () => host,
     viewChanged: () => {
+      if (groupsRuntime?.visible) {
+        roomIntent++;
+        wantedCharacter = "";
+        window.projectSnowVoice?.hush();
+        state.selectionController?.abort();
+      }
       if (groupsRuntime?.visible && covered()) go("chat");
       closeDrawers({ restoreFocus: false });
       if (gatheringOpen()) { disposeSingleSpine(); cancelStageArt({ hide: true }); snowFeatureLogic?.reading.cancel(); }
@@ -2915,7 +3138,11 @@ async function installGroupSupport(config, requirePersistent = false) {
       renderScene();
       markRead(state.selected);
     },
-    liveGathering: (id, meeting) => groupsRuntime?.selectedId === id && gatheringOpen()?.id === meeting && !gatheringOpen()?.replay,
+    liveGathering: (id, meeting, participants) => {
+      const live = gatheringOpen();
+      return live && groupsRuntime?.selectedId === id && live.id === meeting && !live.replay &&
+        (!participants || live.participants.length === participants.length && participants.every(cid => live.participants.includes(cid)));
+    },
     enterScene: async location => { await loadScenery(); scenery?.move({ key: sceneVisualKey(location), location, activity: "小聚" }, () => {}); },
     sceneControls: value => scenery?.controls(value),
     listChanged: () => { renderCharacters(); renderHomeSoon(); },
@@ -3144,7 +3371,7 @@ function timelineTypingMarkup(characterId = state.selected) {
   if (queue?.skip || replyTiming(pending.requestId)?.skip) return "";
   const request = currentThread()?.messages.find(item => item.requestId === pending.requestId && item.role === "user");
   if (request?.replyAs === "voice" && queue?.visibleCount) return "";
-  return typingIndicatorMarkup(characterById(characterId));
+  return typingIndicatorMarkup(characterById(characterId), { voice: request?.replyAs === "voice" });
 }
 function stickerDisplaySource(block) {
   return plain(block?.displaySrc || block?.display_src || block?.thumbnailSrc || block?.thumbnail_src || block?.src);
@@ -3406,8 +3633,8 @@ function ownsTypingState(characterId, requestId) {
   const pending = typingStateFor(characterId);
   return Boolean(pending && pending.requestId === requestId);
 }
-function typingIndicatorMarkup(character, { includeAvatar = true } = {}) {
-  return `<span class="typing-indicator" role="status" aria-busy="true">${includeAvatar ? avatarMarkup(character, { priority: true }) : ""}<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr-only">${escapeHtml(character?.display_name || "她")}正在输入</span></span>`;
+function typingIndicatorMarkup(character, { includeAvatar = true, voice = false } = {}) {
+  return `<span class="typing-indicator" role="status" aria-busy="true">${includeAvatar ? avatarMarkup(character, { priority: true }) : ""}<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="${voice ? "speaking-status" : "sr-only"}">${escapeHtml(character?.display_name || "她")}${voice ? "正在说话中…" : "正在输入"}</span></span>`;
 }
 function renderRequestStatus() {
   const target = $("request-status"), thread = currentThread(), channel = thread?.channel || "text";
@@ -3654,8 +3881,11 @@ async function searchMessages(query, run) {
 async function openGroup(groupId, messageId = "") {
   showCommunicator(false, { focus: false });
   if (!groupsRuntime) return;
-  go("chat");
-  return groupsRuntime.openGroup(groupId, messageId);
+  wantedCharacter = "";
+  ++roomIntent;
+  const opened = groupsRuntime.openGroup(groupId, messageId);
+  if (route().view !== "chat") go("chat");
+  return opened;
 }
 function rowMenu(button) {
   const characterId = button.dataset.character, groupId = button.dataset.group;
@@ -3688,7 +3918,7 @@ function renderHeader() {
   delete $("stage-dialogue").dataset.snowCharacter;
 }
 async function loadCharacters({ select = true } = {}) {
-  const payload = await takeBootRequest("characters", "/characters");
+  const payload = await takeBootRequest("/characters");
   state.characters = payload.characters || [];
   // An unclaimed, pre-upgrade history may outlive an anonymous visitor cookie.
   // Check its scene in parallel with the local reads, keeping messages, drafts
@@ -4592,7 +4822,9 @@ function playStageMotion(node, message, presentation, requestSequence = state.st
   const stageMotion = normalizeStageMotion(message?.stageMotion, message?.communicationChannel);
   if (!node || !presentation || presentation.cancelled || stageMotion === "none") return false;
   if (requestSequence !== state.stageMotionRequestSequence) return false;
-  if (message?.id !== presentation.messageId || message?.id !== latestInPersonMessage("assistant")?.id) return false;
+  if (message?.id !== presentation.messageId) return false;
+  if (presentation.activity ? activeGameLine !== message || state.playingActivity !== presentation.activity :
+      message?.id !== latestInPersonMessage("assistant")?.id) return false;
   if (message?.characterId !== state.selected || node.hidden || !node.getAttribute("src")) return false;
   const releaseCharacter = stageReleaseCharacterForExpressions(currentCharacter());
   if (releaseCharacter && !releaseCharacter.motions.includes(stageMotion)) return false;
@@ -4740,7 +4972,7 @@ function cancelModeTransition() {
 }
 let pendingSelectionRead = null;
 /** Load somebody's conversation. Going there is openCharacter; a reload behind an open group must not leave the group. */
-async function selectCharacter(characterId) {
+async function selectCharacter(characterId, { fromCloud = false } = {}) {
   if (!characterId || characterId === state.selected && !state.selectionController) return;
   // Another person's chat slides in, instead of the words changing under the reader.
   const swap = $("text-surface");
@@ -4752,15 +4984,15 @@ async function selectCharacter(characterId) {
   closeImmersivePopovers({ restoreFocus: false });
   cancelSnowScenePresentation();
   cancelBackgroundSummaries();
-  if (state.selected) await saveDraftNow();
+  // Capture the old owner's draft synchronously. The write can finish while
+  // the next header and cached messages are already visible.
+  const draftWrite = state.selected && saveDraftNow();
   const sequence = ++state.selectionSequence;
+  state.selectingLocal = sequence;
   // Aborting a fetch doesn't release the server's per-user reservation. Give
   // an already dispatched lookup a short grace period, never a slow network's
   // whole timeout. Only the most recent selection may change the open chat.
-  if (pendingSelectionRead) {
-    await Promise.race([pendingSelectionRead.catch(() => {}), delay(300)]);
-    if (sequence !== state.selectionSequence) return;
-  }
+  const previousRead = pendingSelectionRead;
   state.selectionController?.abort();
   cancelModeTransition();
   state.selectionController = new AbortController();
@@ -4778,9 +5010,41 @@ async function selectCharacter(characterId) {
   const flushNeutralWarm = deferUntilFirstScreenSettled(() => { if (!constrainedNetwork) warmNeutral(); }, controller.signal);
   const previousId = state.selected;
   cancelPresentationQueue(previousId);
-  if (previousId && previousId !== characterId) cancelStageArt();
+  if (previousId && previousId !== characterId) cancelStageArt({hide:true});
+  const active = () => sequence === state.selectionSequence && !controller.signal.aborted;
+  const showLocal = () => {
+    state.selected = characterId;
+    featureEmit("selected-changed", { selected: characterId });
+    if (state.featurePreferences?.lastCharacterId !== characterId) void saveUiPreferences({ lastCharacterId: characterId }).catch(() => {});
+    state.timelineVisibleLimit = 60;
+    state.timelineEndId = "";
+    state.transcriptEndId = "";
+    state.selectedSticker = null;
+    state.actionComposerOpen = false;
+    if (state.stickerSection === "character") {
+      state.stickers = [];
+      state.stickerCursor = null;
+      state.stickerHasMore = true;
+    }
+    window.clearTimeout(state.typewriter.timer);
+    state.typewriter = { key: "", timer: 0, fullText: "", displayedText: "" };
+    state.scene = state.sceneByCharacter.get(characterId) || cachedSceneForCharacter(characterId) || null;
+    $("chat-app").dataset.snowCharacter = characterId;
+    restoreDraft();
+    syncSurface();
+    renderScene();
+    renderTimeline();
+    renderTranscript();
+    renderRequestStatus();
+    updateComposerAvailability();
+  };
   try {
-    const thread = await dbGetThread(characterId);
+    const cached = state.threads.get(characterId);
+    if (cached) showLocal();
+    const [thread] = await Promise.all([dbGetThread(characterId), draftWrite]);
+    if (!active()) return;
+    if (!cached) showLocal();
+    else if (thread.messages.length > 1) renderTimeline();
     if (thread.channel === "in_person") { flushNeutralWarm(); if (constrainedNetwork) warmNeutral(); }
     if (dialogueV2Enabled()) await loadDialogueRecord(characterId);
     if (sequence !== state.selectionSequence) return;
@@ -4788,15 +5052,19 @@ async function selectCharacter(characterId) {
     if (visibleStage() && previousReply && (expressionStateForMessage(previousReply) !== "neutral" || previousReply.performanceId)) {
       void warmCharacterStage(characterById(characterId), expressionStateForMessage(previousReply), previousReply.performanceId, controller.signal);
     }
-    if (!(await ensureContinuityDecision(thread)) || sequence !== state.selectionSequence) return;
-    thread.lastActiveAt = Date.now();
-    await dbPutThread(thread);
-    if (sequence !== state.selectionSequence) return;
+    // Restoring a cloud view is a read. Resolving presence here used to mint a
+    // new signed dialogue revision, which the other device would echo forever.
+    if (!fromCloud) {
+      if (!(await ensureContinuityDecision(thread)) || !active()) return;
+      if (previousRead) await Promise.race([previousRead.catch(() => {}), delay(300)]);
+    }
+    if (!active()) return;
+    state.selectingLocal = 0;
 
     let preparedScene = state.sceneByCharacter.get(characterId) || cachedSceneForCharacter(characterId) || null;
     let preparedPackage = "";
     let recoveredState = false, readDeclined = false, needsLine = false;
-    if (!state.writerOwned) {
+    if (fromCloud || !state.writerOwned) {
       preparedScene = cachedSceneForCharacter(characterId);
     } else if (globalRequestBusy()) {
       state.deferredPresenceCharacter = characterId;
@@ -4830,25 +5098,8 @@ async function selectCharacter(characterId) {
     }
     if (sequence !== state.selectionSequence || controller.signal.aborted) return;
 
-    state.selected = characterId;
-    featureEmit("selected-changed", { selected: characterId });
-    if (state.featurePreferences?.lastCharacterId !== characterId) void saveUiPreferences({ lastCharacterId: characterId }).catch(() => {});
-    state.timelineVisibleLimit = 60;
-    state.timelineEndId = "";
-    state.transcriptEndId = "";
-    state.selectedSticker = null;
-    state.actionComposerOpen = false;
-    if (state.stickerSection === "character") {
-      state.stickers = [];
-      state.stickerCursor = null;
-      state.stickerHasMore = true;
-    }
-    window.clearTimeout(state.typewriter.timer);
-    state.typewriter = { key: "", timer: 0, fullText: "", displayedText: "" };
     if (preparedScene) state.sceneByCharacter.set(characterId, preparedScene);
     state.scene = preparedScene;
-    $("chat-app").dataset.snowCharacter = characterId;
-    renderCharacters();
     renderScene();
     if (globalRequestBusy() && !preparedPackage) {
       await setChannel("text", false, thread);
@@ -4863,7 +5114,7 @@ async function selectCharacter(characterId) {
     if (readDeclined && state.selected === characterId) {
       if (needsLine) setRequestStatus(characterId, missingLine(), "", "configure_line");
       else setRequestStatus(characterId, "已打开聊天记录，暂时没有更新她的位置。", "", "refresh_scene");
-    } else if (sceneActionsV2Enabled() && state.selected === characterId) {
+    } else if (!fromCloud && sceneActionsV2Enabled() && state.selected === characterId) {
       await recoverPresenceArrival(characterId);
     }
   } catch (error) {
@@ -4871,7 +5122,9 @@ async function selectCharacter(characterId) {
     showBanner(displayError(error));
   } finally {
     if (state.selectionSequence === sequence && state.selectionController === controller) {
+      state.selectingLocal = 0;
       state.selectionController = null;
+      updateComposerAvailability();
     }
   }
 }
@@ -5461,8 +5714,37 @@ function syncSingleSpine(character, message, expressionState, live) {
   }
   singleSpine.latest = value; singleSpine.stage?.present(value);
 }
+// An activity temporarily owns the same portrait, without manufacturing a chat
+// message or permanently replacing the last performance in the conversation.
+let activeGameLine = null;
+function gameSpeaker(gameId, line, live = false) {
+  if (!gameId || gameId !== state.playingActivity || groupsRuntime?.visible ||
+      !line || line.characterId !== state.selected || currentThread()?.channel !== "in_person") return;
+  const message = { ...line, communicationChannel: "in_person", status: "sent",
+    stageMotion: line.performance?.stage_motion || "none", expressionState: line.performance?.expression_state || "neutral" };
+  const stillHere = () => activeGameLine === message && gameId === state.playingActivity &&
+    message.characterId === state.selected && !groupsRuntime?.visible && currentThread()?.channel === "in_person";
+  activeGameLine = message;
+  const actor = currentCharacter(), art = $("stage-character-art"), expression = expressionStateForMessage(message);
+  syncSingleSpine(actor, message, expression, live);
+  const seq = state.stageMotionRequestSequence;
+  void updateStageCharacterArt(art, actor, expression, "").then(ready => {
+    if (!ready || !stillHere()) return;
+    applyStageActorAnchor(art);
+    if (live) playStageMotion(art, message, {messageId:message.id, activity:gameId}, seq);
+  }).catch(() => {});
+  return {
+    setSpeaking(speaking) { if (stillHere()) setMouth(message.requestId, speaking); },
+    stop() {
+      if (activeGameLine !== message) return;
+      setMouth(message.requestId, false);
+      activeGameLine = null;
+      cancelStageMotion();
+    }
+  };
+}
 function renderStage() {
-  if (gatheringOpen()) return;
+  if (gatheringOpen() || (activeGameLine && state.playingActivity)) return;
   const renderSequence = ++state.stageRenderSequence;
   const character = currentCharacter();
   const assistantMessage = latestInPersonMessage("assistant");
@@ -5475,7 +5757,7 @@ function renderStage() {
     const node = $("stage-speech");
     node.classList.remove("is-revealing", "snow-paged");
     node.setAttribute("aria-busy", "true");
-    node.textContent = "正在准备声音…";
+    node.textContent = "正在说话中…";
     return;
   }
   syncSingleSpine(character, assistantMessage, expressionState, motionPresentation);
@@ -5572,7 +5854,7 @@ function renderStageSpeech(assistantMessage) {
       animate: !quietPresentation() && (!featureEnabled("chat_latency_v2") || Boolean(liveReply)),
       onFirstPaint: () => recordReplyPaint(assistantMessage.requestId, speechNode) });
   if (!paged) renderTypewriter(speech, speechKey, !featureEnabled("chat_latency_v2") || Boolean(liveReply));
-  if (waitsForVoice) speechNode.textContent = "正在准备声音…";
+  if (waitsForVoice) speechNode.textContent = "正在说话中…";
   if (assistantMessage?.partial) {
     $("stage-presence-status").hidden = false;
     $("stage-presence-status").textContent = "没说完，先留着收到的部分。";
@@ -5594,6 +5876,7 @@ function renderTranscript() {
     const blocks = message.role === "assistant" && message.displayBlocks?.length ? message.displayBlocks : message.contentBlocks;
     return `<article class="transcript-entry" data-message-id="${escapeHtml(message.id)}"><header><b>${message.role === "user" ? "我" : name}</b><span>${message.communicationChannel === "text" ? "通讯器" : "面对面"}</span><time>${escapeHtml(`${shortTime(message.createdAt)}${ownDay(message.createdAt) === ownDay() ? "" : ` ${clock(message.createdAt)}`}`)}</time></header><p>${blocks.map(item => item.type === "sticker" ? `〔${escapeHtml(item.caption || "表情")}〕` : item.type === "action" ? `（${escapeHtml(item.text)}）` : escapeHtml(item.text)).join("\n")}</p>${evidenceSourcesMarkup(message)}</article>`;
   }).join("") || "<p>还没有聊过。</p>") + newer);
+  window.projectSnowVoice?.replayButtons?.($("transcript-content"), view.messages);
   if ($("transcript-older")) $("transcript-older").onclick = () => { void loadOlderMessages("transcript"); };
   if ($("transcript-newer")) $("transcript-newer").onclick = () => loadNewerMessages("transcript");
 }
@@ -6191,7 +6474,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
         await abortableDelay(Math.max(backoffs[attempt], retryAfterMs), requestController.signal);
       }
       try {
-        const response = await fetch(requestEndpoint, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", ...(streamV2 ? { "X-Snow-Stream-Version": "2" } : {}), ...(mayExist ? { "X-Snow-Recovery-Only": "1" } : {}) }, signal: requestController.signal, body: requestBody });
+        const response = await fetch(requestEndpoint, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", ...(!mayExist ? conversationHeaders(characterId) : {}), ...(streamV2 ? { "X-Snow-Stream-Version": "2" } : {}), ...(mayExist ? { "X-Snow-Recovery-Only": "1" } : {}) }, signal: requestController.signal, body: requestBody });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
           const detail = payload?.detail && typeof payload.detail === "object" ? payload.detail : {};
@@ -6254,6 +6537,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     if (latencyV2 && !receivedPresentationCount) state.readyReplyIds.add(assistantMessage.id);
     if (provisionalReply) Object.assign(provisionalReply, completedReply);
     else { thread.messages.push(assistantMessage); thread.messageCount = Number(thread.messageCount || 0) + 1; }
+    if (!retrySnapshot && !result.idempotentReplay) newDeviceReplies.add(assistantMessage);
     thread.turnCount += 1;
     if (!dialogueV2 || requestSegment === thread.conversationSegmentId) thread.continuityDecision = "";
     thread.lastActiveAt = Date.now();
@@ -6265,6 +6549,8 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       if (!result.sceneAccepted) await dbPutThread(thread);
     }
     else await dbPutThread(thread);
+    if (!retrySnapshot && !result.idempotentReplay && userMessage.replyAs === "voice" &&
+        ownsRequest() && assistantMessage.communicationChannel === "text") window.projectSnowVoice?.arrived(assistantMessage);
     if (dialogueV2 && result.sceneAccepted && result.returnedChannel !== thread.channel && ownsRequest()) await setChannel(result.returnedChannel, true, thread);
     if (latencyV2) {
       const pending = typingStateFor(characterId);
@@ -6423,14 +6709,7 @@ async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = nu
   onAccepted?.();
   if (clearComposer && !composingFields.size && $("message-input").value === original[0] && $("action-input").value === original[1]) emptyComposer(thread);
   await runChat(thread, userMessage, { preparedId });
-  if (userMessage.replyAs === "voice" && userMessage.status === "sent") {
-    const reply = thread.messages.find(message => message.role === "assistant" && message.requestId === userMessage.requestId);
-    if (reply) void playWhenShown(thread.characterId, reply);
-  }
   return userMessage.status === "sent";
-}
-function playWhenShown(characterId, reply) {
-  if (reply.characterId === characterId) window.projectSnowVoice?.arrived(reply);
 }
 // 只改变下一条回复的形式。录音和权限不属于这个开关。
 function voiceAskOffered() {
@@ -6700,7 +6979,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
     }
     if (await commitDialogueResult(thread, result, owns, envelope.request_id)) {
       state.sceneByCharacter.set(characterId, result.scene_state || {});
-      if (characterId === state.selected) { state.scene = result.scene_state; renderScene(); }
+      if (characterId === state.selected && !signal?.aborted && !groupsRuntime?.visible) { state.scene = result.scene_state; renderScene(); }
     } else throw new Error("session_context_conflict");
     if (previous && envelope.action !== action && action !== "resolve") {
       return performSceneAction(action, characterId, signal, { rendezvousId, userText, encounterId });
@@ -6778,7 +7057,7 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false } = {}) {
       try {
         result = await dialogueHttp.request("/presence/arrival", {
           method: "POST", timeoutMs: 120000,
-          headers: recovering || attempt ? { "X-Snow-Recovery-Only": "1" } : {},
+          headers: recovering || attempt ? { "X-Snow-Recovery-Only": "1" } : conversationHeaders(characterId),
           body: JSON.stringify({ ...envelope, credential: state.credential || "" }),
         });
         break;
@@ -6984,6 +7263,37 @@ function arrivalReactionUnavailableMessage(code = "") {
   }
   return "到了。她还没开口，你先说吧。";
 }
+// A voluntary post-game remark is her first normal line. Keep drafts untouched
+// and persist it under the original request ID so receipt recovery is idempotent.
+async function receiveGameReply(room, reply, ready, live) {
+  const thread = currentThread(), characterId = room.id, requestId = reply.requestId;
+  const same = () => thread && currentThread() === thread && thread.historyEpoch === state.historyEpoch &&
+    state.writerOwned && state.selected === characterId && thread.channel === "in_person" &&
+    thread.conversationSegmentId === room.segment && !groupsRuntime?.visible;
+  if (!same() || globalRequestBusy() || reply.characterId !== characterId) throw Error("activity_changed");
+  const known = thread.messages.find(m => m.requestId === requestId && m.role === "assistant");
+  const message = known || normalizeMessage({ ...reply, id:"activity:" + requestId, source:"activity",
+    role:"assistant", communicationChannel:"in_person", conversationSegmentId:room.segment,
+    expressionState:reply.performance?.expression_state, stageMotion:reply.performance?.stage_motion, createdAt:Date.now() });
+  // A receipt restores history. Marking it as a pending live line would let a
+  // render start an automatic purchase before the game panel had even closed.
+  if (!known && live) setTypingState({ characterId, requestId, channel:"in_person", phase:"waiting" });
+  try {
+    if (!known) {
+      thread.messages.push(message);
+      thread.messageCount = Math.max(thread.messageCount || 0, thread.messages.length);
+    }
+    await dbPutThread(thread);
+    if (!same()) return;
+    await ready();
+    if (!same() || !chatVisible()) return;
+    if (!known && live) await presentAssistantTurn(characterId, requestId, message);
+    else renderAll();
+  } finally {
+    if (!known && live) clearTypingState(characterId, requestId);
+    updateComposerAvailability();
+  }
+}
 async function visitEncounter(round) {
   const cid = round.people[0];
   if (!configured() || !featureEnabled("encounter_arrival") || !state.writerOwned || !await openCharacter(cid)) return false;
@@ -7019,6 +7329,7 @@ function openDrawer(name) {
 }
 function closeDrawers({ restoreFocus = true } = {}) {
   if ($("info-panel").hidden && $("transcript-panel").hidden) return;
+  window.projectSnowVoice?.stopReplay?.($("transcript-content"));
   $("info-panel").hidden = $("transcript-panel").hidden = $("drawer-scrim").hidden = true;
   $("open-info").setAttribute("aria-expanded", "false");
   if (restoreFocus && state.drawerReturnFocus?.isConnected) state.drawerReturnFocus.focus({ preventScroll: true });
@@ -7142,6 +7453,7 @@ $("go-home").onclick = () => go("home");
 $("open-account").onclick = () => go("page", "account");
 $("open-usage").onclick = () => go("page", "usage");
 $("open-settings").onclick = () => go("page", "line");
+const releaseChatViewport = installChatViewport($("chat-app"));
 installDock(document.querySelector(".tabs"));
 installPressLight();
 $("create-group").onclick = () => menu($("create-group"), [
@@ -7466,6 +7778,7 @@ async function replaceHistory(fromCloud) {
   state.selectionSequence += 1;
   state.selectionController?.abort();
   state.selected = "";
+  if (fromCloud) cloudReloads++;
   state.historyEpoch += 1;
   state.threads.clear();
   state.persistedMessages.clear();
@@ -7478,7 +7791,8 @@ async function replaceHistory(fromCloud) {
     catch { showBanner("手账未能载入，仍可继续聊天。稍后打开「基地日常」可重新读取。"); }
   }
   await loadCharacters({ select: false });
-  await selectCharacter(wantedCharacter || before);
+  if (fromCloud) state.sceneByCharacter.clear();
+  await selectCharacter(wantedCharacter || before, { fromCloud: fromCloud && !wantedCharacter });
   restoreDraft();
   if (openAction && openAction === state.composerDraftKey) { state.actionComposerOpen = true; updateComposerAvailability(); }
   if (sameVoice && sameVoice.id === state.selected && sameVoice.session === state.account?.session_id
@@ -7773,7 +8087,7 @@ const host = {
   wardrobe: () => wardrobe, openWardrobe, homePortrait, hasActivities, openActivities, operationReceipt,
   activityBook: () => activityJournal?.readBook(host),
   clearActivities: streams => activityJournal?.clearActivities(host, streams),
-  state, api, storageName, leaveAccountSpace, legacyGuest: () => !!accountSpace?.legacy, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
+  state, api, storageName, leaveAccountSpace, phoneCursor, conversationHeaders, legacyGuest: () => !!accountSpace?.legacy, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
   on: featureOn, emit: featureEmit, go, missingLine, openCharacter, visitCharacter, visitEncounter, openGroup, openDrawer, closeDrawers, openConnect, openFeedback, openTogether, showMessage,
   configured, canRecordNotebook, setLine, clearCredential, saveCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, errorMessages, safeExternalUrl,
   characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, presenceText, worldPresence, sceneVisualKey,
@@ -7781,7 +8095,7 @@ const host = {
   busy: globalRequestBusy, editingComposer, banner: showBanner, newId: id, configuredProviders: () => (state.config?.providers || []).filter((provider) => providerMode(provider.provider_id) === "api"),
   logic: ensureMemoryLogic, features: ensureFeatures, snapshot: featureSnapshot, groups: () => groupsRuntime, storeAll, storeGet, storePut, saveFeatureState, dbGetThread, dbPutThread,
   saveUiPreferences, saveConversationPreferences, syncReadingSize, syncInterfaceTone, applyMotionPreference, tonePreference, TONE_KEY, currentPeriod, periodNames: PERIOD_NAMES,
-  currentMotionLevel, stageMotionTier, setMouth, finishReceivedPresentation, renderStage, renderTimeline, renderCharacters, movementCatalog, movementInvitationFor, submitUserBlocks, signedPendingRendezvous,
+  currentMotionLevel, stageMotionTier, setMouth, gameSpeaker, receiveGameReply, finishReceivedPresentation, renderStage, renderTimeline, renderCharacters, movementCatalog, movementInvitationFor, submitUserBlocks, signedPendingRendezvous,
   stickers: { load: loadStickers, catalogue: localStickerSectionValues, matches: stickerMatchesLoadedFilter }, updateComposerAvailability, updateInputCount,
   groupHistoryAvailable: () => Boolean(state.config && !groupSupportNotice && !groupsRuntime?.client.store.memory),
   takeOverSession, backupMessageIds,
@@ -7792,19 +8106,13 @@ const host = {
 };
 
 async function boot() {
-  for (const [name, path] of [["config", "/config"], ["characters", "/characters"]]) {
-    bootRequests[name] = api(path, { headers: {} });
-    bootRequests[name].catch(() => {});
-  }
   syncInterfaceTone.start();
   showRoute();
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
-  const config = await takeBootRequest("config", "/config");
-  // Download code in parallel with identity checks. Only open account-scoped
-  // storage and run its migrations after ownership has been established.
+  const config = await takeBootRequest("/config");
   if (config.group_chat?.enabled || config.group_chat?.gathering_enabled) {
-    for (const task of [import("/ui/groups.js"), import("/modules/group-store.mjs"), import("/modules/group-backup.mjs")])
-      void task.catch(() => {});
+    void Promise.allSettled([import("/ui/groups.js"), import("/modules/group-client.mjs"),
+      import("/modules/group-history.mjs"), import("/modules/group-proactive.mjs"), import("/ui/group-composer.js")]);
   }
   let initialAccount = null;
   // Disabling sign-in cannot make the original (possibly claimed) archive public.
@@ -7872,6 +8180,7 @@ async function boot() {
   restoreDraft();
   updateComposerAvailability();
   showRoute();
+  installDeviceNavigation();
   if (!state.storageAvailable) showBanner("浏览器没有开放本地存储，这次聊天不会保存。");
   if (groupSupportNotice) showBanner(groupSupportNotice);
   if (initialAccount?.signed_in) {

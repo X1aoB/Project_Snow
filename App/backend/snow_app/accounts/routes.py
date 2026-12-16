@@ -28,8 +28,20 @@ _B64 = r"^[A-Za-z0-9_-]+$"
 _ID = r"^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$"
 _DIGITS = r"^[0-9 ]*$"
 _PLAIN = r"^[^\x00-\x1f\x7f]*$"
-_STATUS = {"voice_conflict": 409, "voice_not_kept": 409, "code_too_soon": 429, "identity_taken": 409, "email_taken": 409, "passkey_exists": 409, "account_missing": 401, "line_expired": 401,
+_STATUS = {"group_speech_conflict": 409, "group_speech_full": 409,
+           "voice_conflict": 409, "voice_automatic_off": 409, "voice_not_kept": 409, "code_too_soon": 429, "identity_taken": 409, "email_taken": 409, "passkey_exists": 409, "account_missing": 401, "line_expired": 401,
            "admin_account": 409}
+
+
+class AutomaticSpeech(StrictModel):
+    enabled: StrictBool
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+
+
+class GroupSpeech(AutomaticSpeech):
+    room: str = Field(min_length=3, max_length=36, pattern=r"^(?:all|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
+    minutes: Literal[0, 120, 240, 360, 720]
+    muted: StrictBool
 
 
 class CodeRequest(StrictModel):
@@ -257,11 +269,33 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         scope = hashlib.sha256(f"project-snow-record-owner-1\x1f{session.account_id}".encode()).hexdigest()
         result = {"signed_in": True, **common, "session_id": session.session_id, "history_scope": scope,
                   "account": await run(accounts.profile, session.account_id),
+                  "voice_auto": await run(accounts.voice_setting, session.account_id),
+                  "group_speech": await run(accounts.group_speech, session.account_id),
                   "accepted": {name: version in consents[name] for name, version in DOCUMENTS.items()},
                   "line": line_view(await run(accounts.line, session.account_id))}
         for describe in app.state.account_details:
             result.update(await run(describe, session.account_id))
         return result
+
+    @app.post(PREFIX + "/group-speech")
+    async def set_group_speech(request: Request, payload: GroupSpeech) -> dict:
+        session = signed_in(request)
+        if session.closing or request.headers.get("X-Snow-Record-Session") != session.session_id:
+            raise problem("record_session_changed", 409)
+        if payload.room == "all" and (payload.minutes or payload.muted):
+            raise problem("invalid_request")
+        await limit(request.state.subject_hash, ("account_group_preference", "hour", 120))
+        value = await run(accounts.set_group_speech, session.account_id, **payload.model_dump())
+        return {"setting": value}
+
+    @app.post(PREFIX + "/voice-auto")
+    async def set_voice_auto(request: Request, payload: AutomaticSpeech) -> dict:
+        session = signed_in(request)
+        if session.closing or request.headers.get("X-Snow-Record-Session") != session.session_id:
+            raise problem("record_session_changed", 409)
+        await limit(request.state.subject_hash, ("account_voice_preference", "hour", 120))
+        choice = await run(accounts.set_voice_setting, session.account_id, payload.enabled, payload.revision)
+        return {"voice_auto": choice}
 
     @app.post(PREFIX + "/code")
     async def send_code(request: Request, payload: CodeRequest) -> dict:

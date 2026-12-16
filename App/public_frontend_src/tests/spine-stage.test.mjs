@@ -25,6 +25,18 @@ test('recovery cannot replay, duplicate keys cannot change actor/expression, sta
   assert.equal(m.setParticipants({ ...scope, characterIds: ids }), false);
   assert.deepEqual(m.visible, ids.slice(0, 2));
 });
+test('a cue reserves a seat without consuming the real event or retaining the previous mouth',()=>{
+  const m=model(), a=utterance(ids[0],0), b=utterance(ids[3],1);
+  m.present(a);m.setSpeaking({...a,speaking:true});
+  assert.equal(m.cueSpeaker({...b,epoch:12}),false);
+  assert.equal(m.cueSpeaker(b),true);
+  m.setSpeaking({...a,speaking:true});
+  const cue=m.snapshot().characters;
+  assert.equal(cue.find(c=>c.focused)?.characterId,ids[3]);
+  assert.ok(cue.every(c=>!c.eventKey&&!c.speaking));
+  assert.equal(m.present(b).applied,true);
+  assert.equal(m.present(b).reason,'duplicate');
+});
 test('old speaking(false), pause and resume preserve only the current live key', () => {
   const m = model(), a = utterance(ids[0], 0), b = utterance(ids[1], 1);
   m.present(a); m.setSpeaking({ ...a, speaking: true });

@@ -91,7 +91,7 @@ function localRecords(host, changed, check) {
   const groups = () => host.groups()?.client.store || null;
   const threadRecords = (thread, messages, dialogue) => [
     thread && { id: "thread", at: thread.summaryUpdatedAt || thread.lastActiveAt, data: pick(thread, THREAD) },
-    dialogue && (dialogue.memories?.length || dialogue.sessionContextPackage) && { id: "dialogue", at: Math.max(1, ...list(dialogue.memories).map(item => Date.parse(item.memory?.occurred_at) || 1)), data: pick(dialogue, ["memories", "sessionContextPackage"]) },
+    dialogue && (dialogue.memories?.length || dialogue.sessionContextPackage) && { id: "dialogue", at: Math.max(1, ...list(dialogue.memories).map(item => Date.parse(item.memory?.occurred_at) || 1)), data: { memories: inOrder([...list(dialogue.memories)]), sessionContextPackage: dialogue.sessionContextPackage || "" } },
     ...messages.filter(message => message.status !== "pending" && message.id.length <= 158).map(message => ({ id: `m:${message.id}`, at: message.createdAt, data: portableCopy(without(message, MESSAGE_LOCAL)) }))].filter(Boolean);
   const groupRecords = (group, messages, records) => {
     const settled = new Set(records.filter(record => !["pending", "recovering"].includes(record.phase)).map(record => record.requestId));
@@ -125,7 +125,7 @@ function localRecords(host, changed, check) {
         stored.set(name, { data: pick(value, THREAD) });
       } else if (name === "dialogue" && data) {
         // Both notebooks count: a page written on either device stays, and forgotten ones are named in the preferences.
-        const old = await host.storeGet("app_state", key), value = { ...old, key, characterId: id, memories: inOrder(mergeDialogueReceipts(list(old?.memories), list(data.memories))), sessionContextPackage: String((older ? old?.sessionContextPackage : data.sessionContextPackage) || "") };
+        const old = await host.storeGet("app_state", key), value = { ...old, key, characterId: id, memories: inOrder(older ? mergeDialogueReceipts(list(data.memories), list(old?.memories)) : mergeDialogueReceipts(list(old?.memories), list(data.memories))), sessionContextPackage: String((older ? old?.sessionContextPackage : data.sessionContextPackage) || "") };
         rows.appState.push(value);
         stored.set(name, { data: pick(value, ["memories", "sessionContextPackage"]), merged: true });
       } else if (name.startsWith("m:") && data?.characterId === id && `m:${data.id}` === name) {
@@ -339,6 +339,7 @@ export function syncNow(host) {
     book.meta.at = Date.now();
     await book.save();
     report(host, { working: false, pending: false, at: book.meta.at });
+    host.phoneCursor?.(book.meta.cursor, session);
     return true;
   })().catch(error => {
     changed = null;

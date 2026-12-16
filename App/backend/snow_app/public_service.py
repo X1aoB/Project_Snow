@@ -57,6 +57,7 @@ from .public_security import (
     verify_state,
 )
 from .public_stickers import PublicStickerCatalog
+from .sticker_reactions import declined, shortlist
 from .public_subscription import SubscriptionError, SubscriptionSyncClient
 
 
@@ -760,7 +761,7 @@ class PublicChatService:
         recent_history: list[HistoryTurn] | None = None,
         diagnostics: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Return a deterministic, role-safe candidate set for this turn."""
+        """Return contextual, reproducible choices from the shared verified catalogue."""
         history = recent_history or []
         diagnostics = diagnostics if diagnostics is not None else {}
         recent_asset_ids: list[str] = []
@@ -797,6 +798,9 @@ class PublicChatService:
             if assistant_sticker_turns >= 2:
                 break
         explicit = _contains_any(message, _STICKER_EXPLICIT_TERMS)
+        if declined(message, explicit):
+            diagnostics.update({"sticker_gate": "closed", "sticker_rejected_reason": "context"})
+            return []
         if assistant_sticker_turns >= 2 and not explicit:
             diagnostics.update({
                 "sticker_gate": "closed",
@@ -806,21 +810,13 @@ class PublicChatService:
             return []
 
         history_key = "\x1e".join(history_fingerprint)
-        digest = sha256(
-            (
-                f"sticker\x1f{request_id}\x1f{character_id}\x1f{_current_hong_kong_day()}"
-                f"\x1f{history_key}"
-            ).encode()
-        ).digest()
+        digest = sha256(f"sticker\x1f{request_id}\x1f{character_id}\x1f{history_key}".encode()).digest()
         if _contains_any(message, _STICKER_STRONG_TERMS):
-            probability, tier, emotion = 0.40, "strong", {"strong", "celebration"}
+            probability, tier = 0.85, "strong"
         elif _contains_any(message, _STICKER_PLAYFUL_TERMS):
-            probability, tier, emotion = 0.25, "emotional", {"playful", "emotion"}
+            probability, tier = 0.70, "emotional"
         else:
-            # An explicit request is a gate, not an emotion.  Keep the
-            # neutral label only for the ordinary 8% branch; otherwise a
-            # generic "发个表情" request would reject every expressive asset.
-            probability, tier, emotion = 0.08, "ordinary", set()
+            probability, tier = 0.40, "ordinary"
         roll = digest[0] / 256
         diagnostics.update({
             "sticker_probability_tier": tier,
@@ -833,60 +829,20 @@ class PublicChatService:
                 "sticker_rejected_reason": "probability_miss",
             })
             return []
-        catalog_page = self.stickers.list(limit=500)
-        if catalog_page.get("status") != "ok":
-            diagnostics.update({
-                "sticker_gate": "closed",
-                "sticker_rejected_reason": "catalog_unavailable",
-            })
+        if hasattr(self.stickers, "reactions"):
+            catalog = self.stickers.reactions()
+        else:
+            page = self.stickers.list(limit=500)
+            catalog = page.get("stickers") if page.get("status") == "ok" else None
+        ordered = shortlist(catalog or (), character_id, message, digest, set(recent_asset_ids[-8:]), explicit)
+        if not ordered:
+            diagnostics.update({"sticker_gate": "closed", "sticker_rejected_reason": "catalog_unavailable"})
             return []
-        catalog = catalog_page.get("stickers") or []
-        if not catalog:
-            diagnostics.update({
-                "sticker_gate": "closed",
-                "sticker_rejected_reason": "catalog_unavailable",
-            })
-            return []
-        role_specific = []
-        generic = []
-        for item in catalog:
-            owners = item.get("character_ids") or []
-            if owners and character_id not in owners and "generic" not in owners:
-                continue
-            tags = {str(value).casefold() for value in item.get("emotion_tags") or []}
-            if emotion and tags and not tags.intersection(emotion):
-                continue
-            if owners and character_id in owners:
-                role_specific.append(item)
-            elif not owners or "generic" in owners:
-                generic.append(item)
-        # Prefer the selected character's own package. Generic assets are a
-        # deliberate fallback and assets owned by another character never
-        # enter the candidate set.
-        compatible = role_specific or generic
-        if not compatible:
-            diagnostics.update({
-                "sticker_gate": "closed",
-                "sticker_rejected_reason": "no_matching_candidate",
-            })
-            return []
-        recent_asset_set = set(recent_asset_ids[-8:])
-        fresh = [
-            item
-            for item in compatible
-            if str(item.get("asset_id") or "") not in recent_asset_set
-        ]
-        if fresh:
-            compatible = fresh
-        start = int.from_bytes(digest[1:3], "big") % len(compatible)
-        ordered = (compatible[start:] + compatible[:start])[:8]
         candidates = [
             {
                 "asset_id": str(item.get("asset_id") or ""),
                 "caption": str(item.get("caption") or "")[:120],
-                "tags": [str(item.get("section") or "未分类"), *[str(value) for value in item.get("emotion_tags") or []]],
-                "character_ids": [str(value) for value in item.get("character_ids") or []],
-                "candidate_scope": str(item.get("candidate_scope") or "generic"),
+                "tags": [str(tag) for tag in item.get("emotion_tags") or []][:3],
             }
             for item in ordered
             if item.get("asset_id")

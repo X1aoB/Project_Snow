@@ -74,6 +74,7 @@ def test_group_round_changes_neither_group_nor_private_history(visitor, site, ph
     assert ordinary.input_value() == "老群的未发草稿"
     start_group(me, FENNI, MIYA)
     second = me.run("return host.groups().selectedId")
+    assert second and second != first
     assert not room.count() and not ordinary.input_value()
     me.run("return host.openGroup(value)", first)
     p.locator(".start-games").click()
@@ -122,10 +123,8 @@ def test_meeting_created_for_truth_saves_read_only_even_without_chat_messages(vi
     click(room, "记入手账")
     room.wait_for(state="detached")
     assert len(requests) == 2 and not site.spent
-    assert p.locator(".play-after").is_visible()
-    click(p, "把题目带回草稿")
-    text = p.locator(".group-composer textarea[aria-label]").first.input_value()
-    assert "刚才真心话" in text and "下过雨" not in text
+    assert not p.locator(".play-after").count()
+    assert not p.locator(".group-composer textarea[aria-label]").first.input_value()
     click(p, "结束小聚")
     memories = p.locator(".meeting-memories[open]")
     memories.get_by_text("活动手账").click()

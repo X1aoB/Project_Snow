@@ -3,7 +3,7 @@ import { GAMES, topic, roll } from "/modules/activity-deck.js";
 import { invoke, finish, previewAllowed } from "/modules/activity-turn.js";
 import { saveRound } from "/modules/activity-journal.js";
 import { abandon, action, available, back, guard, modePicker, nameOf, needsLine, newRound, person, quiet } from "/ui/activity-parts.js";
-import { activeRoom, enterRoom, mountPlay } from "/ui/activity-chat.js";
+import { activeRoom, enterRoom, gameMessage, gameResult, mountPlay } from "/ui/activity-chat.js";
 
 const choices = kind => ["poll", "match"].includes(kind);
 const groupOf = (ctx, id) => ctx.host.groups()?.rows().find(row => row.id === id);
@@ -39,7 +39,15 @@ function resume(ctx) {
   const controls = [abandon(ctx)];
   if (!unavailable) controls.push(action(ctx, "继续这局", proceed));
   if (unavailable && r.pending) {
-    controls.push(action(ctx, "查询原结果", () => advance({ ...ctx, receiptOnly:true }, true)));
+    controls.push(action(ctx, "查询原结果", async () => {
+      if (r.pending.phase !== "follow") return advance({ ...ctx, receiptOnly:true }, true);
+      // The original face-to-face ended. Reconcile its charge, without sending
+      // an old reply into a different conversation or treating it as a game turn.
+      await invoke(ctx, "follow", r.pending.members, true);
+      r.afterFailed = true;
+      await saveRound(host, ctx.book, r);
+      if (available(ctx)) resume(ctx);
+    }));
   } else if (unavailable && host.canRecordNotebook() && (r.lines.length || r.counts)) {
     controls.push(action(ctx, r.kind === "story" ? "收入故事集" : "记入手账", () => save(ctx)));
   }
@@ -61,7 +69,7 @@ export function openGames(ctx, groupId, game, stage = false) {
   if (Object.hasOwn(GAMES, game)) return choose(game);
   ctx.show(stage ? "面对面活动" : groupId ? "在群里一起玩" : "找人一起玩", [
     group.name && h("p.play-caption", {}, icon("users"), group.name),
-    grid(choose), quiet(stage ? "在当前对话里玩，结束后接着聊。" : groupId ? "可以只邀请部分成员。本局答题与平时聊天分开。" : "先选玩法，再去群聊或小聚里开始。")],
+    grid(choose), quiet(stage ? "在当前对话里玩，结束后接着聊。" : groupId ? "可以只邀请部分成员。全员参加时，结束后可让她们接着聊本局结果。" : "先选玩法，再去群聊或小聚里开始。")],
     [back(ctx, "基地日常"), action(ctx, "活动手账", () => ctx.go({ notebook:"*" }), "soft"),
       action(ctx, "故事集", () => ctx.go({ notebook:"stories" }))]);
 }
@@ -95,7 +103,8 @@ function setup(ctx, kind, { group, face, meeting, stage }) {
     if (!r.online) return "本地模拟 · 本局不调用模型";
     const line = r.effort ? "Codex 订阅 · " + r.model + " · " + (host.constants.SUBSCRIPTION_EFFORT_LABELS[r.effort] || r.effort) : r.model;
     return line + " · 本局最多调用 " + max + " 次" + (r.improvise ? "，含出题 1 次。" : "，每人最多 1 次。") +
-      (r.effort ? "依次使用订阅额度，请保持电脑连接。" : "");
+      (r.effort ? "依次使用订阅额度，请保持电脑连接。" : "") +
+      (kind === "poll" ? "" : "开启自动合成且已配音的角色会读出回答，语音单独计费。");
   });
   function paint() {
     for (const button of people.children) button.setAttribute("aria-pressed", String(r.people.includes(button.dataset.cid)));
@@ -157,7 +166,52 @@ async function save(ctx) {
     lines:r.kind === "poll" ? [] : r.lines.filter(line => !line.skipped), people:attendees }, r.kind !== "truth");
   if (!ctx.finish) return ctx.go({ entry });
   ctx.finish();
-  toast(r.kind === "story" ? "已收入故事集，可以接着聊。" : "已记入活动手账，可以接着聊。");
+  toast(r.kind === "story" ? "已收入故事集。" : "已记入活动手账。");
+}
+
+function performanceOf(result, cid, index, text, recovered = false) {
+  const value = result.answers?.[index];
+  if (!value?.text || value.text === "跳过") return {cid,text,skipped:true};
+  return { cid, text, at:Date.now(), recovered, requestId:result.request_id, utteranceIndex:index,
+    performance:value.performance, voiceProof:value.voice_proof,
+    ...(text !== value.text ? {spoken:value.text} : {}) };
+}
+
+async function continueGame(ctx, recover = false) {
+  const { host, book, round:r } = ctx, place = activeRoom(host, r);
+  const outcome = gameResult(r);
+  if (!outcome || !place?.ready || host.busy()) throw Error("activity_changed");
+  if (!r.follow && !recover && (!host.configured() || host.state.provider !== r.provider || host.state.model !== r.model ||
+      (r.effort && r.effort !== host.state.reasoningEffort))) throw Error("activity_line");
+  if (r.room.type !== "face") {
+    if (!place.continueGame) throw Error("activity_changed");
+    const focus = r.lines.findLast(line => line.cid && !line.skipped)?.cid;
+    await saveRound(host, book, r, {remove:true});
+    if (!available(ctx)) return;
+    ctx.finish();
+    const same = activeRoom(host, r);
+    if (same?.ready && same.form === place.form) await same.continueGame(outcome, focus);
+    return;
+  }
+  const fromCache = recover || Boolean(r.follow);
+  if (!r.follow) {
+    r.outcome = outcome;
+    ctx.wait(ctx.name(r.room.id) + "想再说一句");
+    const result = await invoke(ctx, "follow", [r.room.id], recover);
+    const line = performanceOf(result, r.room.id, 0, result.answers?.[0]?.text, recover);
+    if (line.skipped) {
+      r.warning = "她没接上这句，没有再次请求。";
+      r.afterFailed = true;
+    } else r.follow = line;
+    await saveRound(host, book, r);
+  }
+  if (!available(ctx)) return;
+  if (!r.follow) return render(ctx);
+  const row = gameMessage(r.follow);
+  await host.receiveGameReply(r.room, row, async () => {
+    await saveRound(host, book, r, {remove:true});
+    if (ctx.isOpen()) ctx.finish({presenting:true});
+  }, !fromCache);
 }
 
 function render(ctx) {
@@ -167,7 +221,7 @@ function render(ctx) {
   let status = "", input = null;
   if (r.pending) {
     status = "上一条结果还没取到，" + (r.effort ? "可能已使用订阅额度。" : "可能已计费。") + "只查询，不会重复发送。";
-    add("查询原结果", () => advance(ctx, true));
+    add("查询原结果", () => r.pending.phase === "follow" ? continueGame(ctx, true) : advance(ctx, true));
   } else if (r.problem) {
     status = r.problem === "activity_private" ? "输入可能含隐私，未发送给模型。请结束本局再换题。" : "线路不可用，进度保留在本机。";
   } else if (r.phase === "topic") {
@@ -202,6 +256,12 @@ function render(ctx) {
     add(poll ? "公布票数" : "一起翻牌", async () => {
       r.phase = "done";
       await saveRound(host, book, r);
+      if (!poll) {
+        for (const line of r.lines.filter(line => line.cid && !line.skipped)) {
+          if (!available(ctx)) return;
+          await ctx.typing(line, null, !line.recovered);
+        }
+      }
       render(ctx);
     });
   } else {
@@ -218,6 +278,11 @@ function render(ctx) {
         await saveRound(host, book, r);
         render(ctx);
       }, "soft");
+    }
+    if (done && !r.afterFailed && gameResult(r) && (r.room.type === "face" || activeRoom(host, r)?.continueGame)) {
+      const cost = r.room.type === "face" ? "1 次" : "最多 4 次";
+      status += r.follow ? " 她还留了一句话。" : " 接着聊会结束本局，由她先开口，另用聊天线路 " + cost + "。";
+      add(r.follow ? "看她的回应" : "接着聊", () => continueGame(ctx));
     }
     if (host.canRecordNotebook() && (voting && done || !voting && answered && r.lines.length)) {
       add(story ? "收入故事集" : done ? "记入手账" : "到这里，记入手账", () => save(ctx), done ? "primary" : "soft");
@@ -244,6 +309,7 @@ async function advance(ctx, recover = false, pick) {
     const topic = task === "topic", members = voting || topic ? r.people : [r.people[r.step]];
     ctx.wait(topic ? "正在出题" : voting ? "大家正在独立作答" : ctx.name(members[0]) + "正在想下一句",
       story && !topic ? stop : null);
+    const recovered = recover;
     const result = await invoke(ctx, task, members, recover);
     recover = false;
     const rows = result.answers || [];
@@ -261,22 +327,22 @@ async function advance(ctx, recover = false, pick) {
         if (pick !== undefined) r.counts[pick]++;
         r.phase = pick === undefined ? "play" : "sealed";
       } else {
-        r.lines = [{ cid: "", text: r.options[r.pick] }, ...r.people.map((cid,i) => ({ cid,
-          text: rows[i] ? r.options[rows[i].choice] + " · " + rows[i].text : "未收到答案" }))];
+        r.lines = [{ cid: "", text: r.options[r.pick] }, ...r.people.map((cid,i) => performanceOf(result, cid, i,
+          rows[i] ? r.options[rows[i].choice] + " · " + rows[i].text : "未收到答案", recovered))];
         r.same = rows.filter(row => row?.choice === r.pick).length;
         r.phase = "sealed";
       }
     } else {
       const text = rows[0]?.text;
       if (!text) r.warning = "有回答未能取回，已跳过，没有再次请求。";
-      r.lines.push({ cid: members[0], text: text || "这轮跳过", skipped: !text || text === "跳过" });
+      r.lines.push(performanceOf(result, members[0], 0, text || "这轮跳过", recovered));
       r.step++;
       r.phase = r.step === r.people.length ? "done" : "next";
     }
     await saveRound(host, book, r);
     if (!available(ctx)) return;
     if (ctx.receiptOnly) return resume(ctx);
-    if (!voting && !topic) await ctx.typing(r.lines.at(-1), story && !stopped && r.phase !== "done" ? stop : null);
+    if (!voting && !topic) await ctx.typing(r.lines.at(-1), story && !stopped && r.phase !== "done" ? stop : null, !recovered);
     if (!available(ctx)) return;
     if (!story || topic || r.phase === "done" || r.unknown || stopped) break;
     ctx.wait(ctx.name(r.people[r.step]) + "准备接下一句", stop);

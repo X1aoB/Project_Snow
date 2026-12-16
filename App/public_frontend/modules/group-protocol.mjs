@@ -211,11 +211,11 @@ export function errorPhase(code) {
   // Only confirmed rejections/validation failures permit a new user-requested
   // round. An unfamiliar server code (including an upstream 5xx) cannot prove
   // that an attempted provider request finished or incurred no cost.
-  if(['group_day_changed','proactive_messages_disabled','group_chat_disabled','group_gathering_disabled','group_summary_disabled',
+  if(['group_day_changed','proactive_messages_disabled','proactive_quiet','record_session_changed','group_chat_disabled','group_gathering_disabled','group_summary_disabled',
     'invalid_request','request_too_large','request_read_timeout','host_rejected','origin_rejected','json_required',
     'invalid_group_members','invalid_group_participants',
     'group_feature_disabled','sticker_unavailable','invalid_group_mention','invalid_group_history','invalid_group_summary','invalid_group_snapshot',
-    'group_mention_unavailable','group_members_unavailable','content_safety',
+    'group_call_limit','group_mention_unavailable','group_members_unavailable','content_safety',
     'generation_validation','summary_validation','request_id_conflict',
     'credential_invalid','credential_revoked','provider_not_enabled','reasoning_effort_not_supported',
     'subject_generation_busy','generation_queue_full','rate_limit_exceeded','service_draining',

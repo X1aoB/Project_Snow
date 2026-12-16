@@ -31,6 +31,8 @@ def test_group_server_quota_and_preference_are_independent_of_the_client_ledger(
                 req["chat"]["request_id"] = str(uuid4())
                 assert (await h.post(req)).status_code == 429 and len(h.provider.calls) == calls
                 req["chat"].update(group_id=str(uuid4()), request_id=str(uuid4()))
+                assert (await h.post(req)).status_code == 429
+            with patch("backend.snow_app.group_routes.site_now", return_value=MIDNIGHT+timedelta(minutes=30)):
                 assert "state" in dict(events(await h.post(req)))
                 req["chat"].update(group_id=str(uuid4()), request_id=str(uuid4()))
                 assert (await h.post(req)).status_code == 429
@@ -39,3 +41,44 @@ def test_group_server_quota_and_preference_are_independent_of_the_client_ledger(
         finally:
             await h.close()
     asyncio.run(scenario())
+
+
+def test_turns_recheck_consent_before_the_next_paid_speaker():
+    async def scenario():
+        h = Harness([json.dumps(utterance(cid)) for cid in IDS[:3]])
+        try:
+            req = extended(h, "proactive")
+            req["chat"].update(trigger="proactive", mention=IDS[0], content_blocks=[])
+            h.provider.wait = asyncio.Event()
+            task = asyncio.create_task(h.post(req))
+            await asyncio.wait_for(h.provider.entered.wait(), 4)
+            h.store.set_proactive_preference("synthetic-subject", "group", False)
+            h.provider.wait.set()
+            response = await asyncio.wait_for(task, 4)
+            assert len(h.provider.calls) == 1
+            assert len(dict(events(response))["state"]["utterances"]) == 1
+        finally:
+            await h.close()
+    asyncio.run(scenario())
+
+
+def test_shared_interval_blocks_replays_across_midnight_and_keeps_the_remaining_slot():
+    from backend.snow_app.public_store import PublicStore, RateLimitExceeded
+    import pytest
+
+    store = PublicStore("sqlite+pysqlite:///:memory:")
+    store.create_schema()
+    room = str(uuid4())
+    try:
+        start = MIDNIGHT - timedelta(minutes=5)
+        store.reserve_group_round("a", room, 120, now=start)
+        store.reserve_group_round("b", room, 120, now=start)
+        for elapsed in (6, 29, 30, 119):
+            with pytest.raises(RateLimitExceeded):
+                store.reserve_group_round("a", room, 120, now=start + timedelta(minutes=elapsed))
+        for elapsed in (120, 240):
+            store.reserve_group_round("a", room, 120, now=start + timedelta(minutes=elapsed))
+        with pytest.raises(RateLimitExceeded):
+            store.reserve_group_round("a", str(uuid4()), 120, now=start + timedelta(minutes=400))
+    finally:
+        store.engine.dispose()

@@ -58,7 +58,7 @@ export function createCharacterStage(options) {
       }
       const nextIndex=snapshot.characters.indexOf(value),oldIndex=oldOrder.indexOf(view.host);
       staticLayer.append(view.host); view.handle.update({ ...value, speaking: false });
-      view.host.dataset.waiting=String(snapshot.characters.some(c=>c.eventKey)&&!value.eventKey);
+      view.host.dataset.waiting=String(snapshot.characters.some(c=>c.eventKey||c.focused)&&!value.eventKey&&!value.focused);
       if(live&&oldIndex!==nextIndex&&view.host.animate){
         const start=oldIndex<0?1:oldIndex-nextIndex;
         view.host.animate(reduced()?[{opacity:0},{opacity:1}]:[{transform:'translateX('+start*100+'%)'},{transform:'translateX(0)'}],
@@ -166,6 +166,12 @@ export function createCharacterStage(options) {
       if (!model.setParticipants(value)) return;
       if (!sameScene) forcedStatic = false;
       roster = model.visible.join(','); staticDraw(); rebuild();
+    },
+    cueSpeaker(value) {
+      if (disposed || !model.cueSpeaker(value)) return;
+      const next = model.visible.join(',');
+      if (next !== roster) { roster = next; changeRoster(false); }
+      else { staticDraw(); sync(); }
     },
     async presentUtterance(value) {
       const result = model.present(value);

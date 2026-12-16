@@ -68,6 +68,17 @@ test('delete and clear cannot resurrect late messages or summary',async()=>{
     if(action==='clear'){assert.equal(s.groups[0].title,g.title);assert.notEqual(s.groups[0].epoch,g.epoch);}
   }
 });
+test('a room cannot accept a prior continuation after a member leaves and rejoins',async()=>{
+  const {store,g}=await setup();
+  const snapshot=chatSnapshot(g,[],{...context,v2:true},{blocks:[],trigger:'continue',topic:'刚结束故事接龙'});
+  await store.edit(g.groupId,[ids[1],ids[2]],'暂离');
+  await store.edit(g.groupId,g.members,'回到原群');
+  await assert.rejects(store.begin(snapshot,{revision:g.membershipRevision}),/membership_changed/);
+  const state=await store.state();
+  assert.equal(state.records.length,0);
+  assert.equal(state.messages.length,0);
+  assert.equal(state.groups[0].nextRoundSeq,g.nextRoundSeq);
+});
 test('membership edits while pending retain only accounting and mark departed speakers in history',async()=>{
   const{store,g}=await setup(),record=await begin(store,g);
   await store.edit(g.groupId,[ids[1],ids[2]],'新名称');

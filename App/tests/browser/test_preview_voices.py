@@ -5,7 +5,7 @@ import pytest
 
 from tests.browser.site import FENNI, MIYA, LIFU, VOICE_KEY
 from tests.browser.test_preview_feedback import PreviewSite, click, preview, shot
-from tests.browser.test_groups import settled
+from tests.browser.test_groups import say, settled, start_group
 from tests.test_voice_draw import build_library
 
 
@@ -158,8 +158,53 @@ def test_one_voice_in_three_greetings_then_no_charge_in_memory(visitor,site):
     assert not p.locator("dialog[open]").count()
     shot(me,"one-voice-three")
     click(p,"结束小聚")
-    click(p.locator(".meeting-memories[open]"),"看完了")
+    memory = p.locator(".meeting-memories[open]")
+    me.run("""window.replays=0; const start=AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start=function(...args){++window.replays;return start.apply(this,args)}""")
+    memory.get_by_role("button", name="回放声音").click()
+    me.until("return window.replays === 1")
+    assert memory.locator(".replay-speech").count() == 1
+    click(memory,"看完了")
     assert site.count("voice")==1
+
+
+def test_requested_group_audio_finishes_off_screen_and_never_autoplays_in_another_room(visitor, site):
+    me = visitor(phone=True)
+    p = preview(me)
+    choose(me)
+    me.run("""window.plays=0;
+        const start=AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start=function(...args){plays++;return start.apply(this,args)};
+        host.go('home');""")
+    start_group(me, FENNI, LIFU)
+    group = me.run("return host.groups().selectedId")
+    delayed, recording = [], []
+    p.route("**/public/v2/group/chat/stream", lambda route: delayed.append(route))
+    p.route("**/public/v2/voices/speak", lambda route: recording.append(route))
+    p.locator(".group-composer").get_by_role("button", name="本轮用语音回复").click()
+    say(me, "@芬妮 要一起看雪吗？")
+    for _ in range(60):
+        if delayed:
+            break
+        p.wait_for_timeout(25)
+    assert len(delayed) == 1
+    me.run("host.go('home')")
+    p.locator(".home-tiles").wait_for()
+    with p.expect_request("**/public/v2/voices/speak"):
+        delayed[0].continue_()
+    rows = settled(me, 1)
+    assert any(row["who"] == FENNI and row["proof"] for row in rows)
+    me.run("await host.openGroup(value)", group)
+    p.locator(".group-surface .voice-note.recording").filter(has_text="正在说话中").wait_for()
+    assert len(recording) == 1 and me.run("return window.plays") == 0
+    p.unroute("**/public/v2/voices/speak")
+    recording[0].continue_()
+    bubble = p.locator(".group-surface .voice-note[data-hear]").first
+    bubble.wait_for()
+    assert site.count("voice") == 1 and me.run("return window.plays") == 0
+    bubble.click()
+    me.until("return window.plays === 1 && !document.querySelector('.voice-note.on')")
+    assert site.count("voice") == 1
 
 
 def test_transcript_busy_repeat_retry_and_no_upload(visitor,site):

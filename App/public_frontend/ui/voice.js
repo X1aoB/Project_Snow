@@ -4,7 +4,7 @@
 // 页面不能播放 blob 地址（安全策略），所以用 Web Audio 解码；顺便按声音大小带动嘴型。
 import { icon, iconMarkup, toast, loadOptionalModule } from "/ui/dom.js";
 
-const FILES = "project-snow-voice-1", LIMIT = 60 * 1024 * 1024, INDEX = "project-snow-public:voice-files", AUTO = "project-snow-public:voice-auto";
+const FILES = "project-snow-voice-1", LIMIT = 60 * 1024 * 1024, INDEX = "project-snow-public:voice-files";
 // What her face says becomes how the line is read.
 const STYLE_OF = { happy: "happy", amused: "happy", teasing: "happy", gentle_smile: "gentle", relieved: "gentle", embarrassed: "gentle", sad: "sad", disappointed: "sad", concerned: "sad",
   annoyed: "angry", angry: "angry", serious: "serious", focused: "serious", skeptical: "serious", thinking: "serious" };
@@ -58,9 +58,66 @@ export async function startVoice(host) {
     return text ? { key: `${requestId}:${index}${voice}`, characterId, requestId, index, text, proof, style: STYLE_OF[message.expressionState || message.performance?.expression_state] || "neutral" } : null;
   }
 
+  // A replay only opens audio held by this browser and this account. It
+  // remains playable after a costume or voice change, even without a new key.
+  function recorded(message) {
+    if (!message?.voiceProof || !message.requestId || message.partial ||
+        !["character", "assistant"].includes(message.role)) return null;
+    const prefix = `${message.requestId}:${message.utteranceIndex ?? 0}:`;
+    const exact = lineOf(message);
+    const key = exact && (fresh.has(exact.key) || lengths.has(exact.key)) ? exact.key :
+      [...new Set([...lengths.keys(), ...fresh.keys()])].reverse().find(value =>
+        value.startsWith(prefix) && (!lengths.get(value)?.speaker || lengths.get(value)?.speaker === message.characterId));
+    return key ? { key, requestId: message.requestId, characterId: message.characterId } : null;
+  }
+  const replays = new WeakMap();
+  function paintReplays() {
+    for (const button of document.querySelectorAll("button.replay-speech")) {
+      const item = replays.get(button);
+      if (!item) continue;
+      const playing = current?.replay && current.key === item.key;
+      button.textContent = playing ? "停止回放" : "回放声音";
+      button.setAttribute("aria-pressed", String(Boolean(playing)));
+      button.disabled = Boolean(current?.track && !current.track.done);
+    }
+  }
+  function replayButtons(root, messages) {
+    const rows = new Map(messages.map(row => [row.id, row]));
+    for (const node of root.querySelectorAll("article[data-message-id], .play-audio[data-message-id]")) {
+      const row = rows.get(node.dataset.messageId);
+      if (!row || row.role === "user") continue;
+      node.querySelector(".replay-speech, .replay-unavailable")?.remove();
+      const item = recorded(row);
+      if (!item) {
+        if (row.replyAs !== "voice" && !(row.voiceProof && offered(row.characterId) &&
+            (row.channel === "in_person" || row.communicationChannel === "in_person"))) continue;
+        const note = document.createElement("small");
+        note.className = "replay-unavailable";
+        note.textContent = making.has(lineOf(row)?.key) ? "正在说话中…" : "本机暂无录音";
+        node.append(note);
+        continue;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn sm replay-speech";
+      button.title = "播放本机保存的声音，不重新合成";
+      replays.set(button, item);
+      const valid = cacheGuard();
+      button.onclick = event => {
+        event.stopPropagation();
+        if (!valid() || current?.track && !current.track.done) return;
+        if (current?.replay && current.key === item.key) hush();
+        else void play(item, { cachedOnly: true, replayRoot: root });
+      };
+      node.append(button);
+    }
+    paintReplays();
+  }
+  function stopReplay(root) { if (current?.replay === root) hush(); }
+
   // ---------- 录音 ----------
   const address = key => `/voice-files/${encodeURIComponent(key)}`;
-  async function keep(key, audio, seconds, valid) {
+  async function keep(key, audio, seconds, valid, speaker) {
     if (!("caches" in window)) return;
     try {
       const files = await caches.open(fileCache);
@@ -68,7 +125,7 @@ export async function startVoice(host) {
       await files.put(address(key), new Response(audio, { headers: { "Content-Type": "audio/wav" } }));
       if (!valid()) { await files.delete(address(key)); return; }
       lengths.delete(key);
-      lengths.set(key, { key, size: audio.byteLength, seconds });
+      lengths.set(key, { key, size: audio.byteLength, seconds, speaker });
       let total = [...lengths.values()].reduce((sum, item) => sum + item.size, 0);
       for (const item of lengths.values()) { if (total <= LIMIT) break; total -= item.size; lengths.delete(item.key); await files.delete(address(item.key)); }
       if (valid()) write(INDEX, [...lengths.values()]);
@@ -83,6 +140,7 @@ export async function startVoice(host) {
     host.renderTimeline({ preserveScroll: true });
     host.emit("voice-changed", {});
     paintStage();
+    paintReplays();
     if (focused && !document.activeElement?.dataset?.hear) document.querySelector(`.voice-note[data-hear="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
   /** Stop, unless the one who is speaking is the one who stays on the page. */
@@ -99,11 +157,37 @@ export async function startVoice(host) {
     last.done();
     changed();
   }
-  const foreground = () => new Promise(resolve => {
-    const visible = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", visible); resolve(); } };
-    document.addEventListener("visibilitychange", visible);
-    visible();
+  let frozen = false, suspended = null;
+  const away = () => frozen || document.hidden;
+  const foreground = mine => new Promise(resolve => {
+    mine.wake = resolve;
+    if (!away()) resolve();
   });
+  // Never restart a source on resume. In particular Android can interrupt
+  // Web Audio *before* the browser dispatches visibilitychange.
+  function visibility() {
+    if (!context) return;
+    const mine = current;
+    if (away()) {
+      if (!mine) return;
+      mine.pausedByPage = true;
+      mine.mouth?.(false);
+      if (!suspended && context.state === "running") {
+        suspended = context;
+        void context.suspend?.().catch(() => {});
+      }
+      return;
+    }
+    const resume = suspended === context || mine?.pausedByPage || mine?.source && context.state === "interrupted";
+    suspended = null;
+    if (mine) {
+      mine.pausedByPage = false;
+      mine.resetWatch?.();
+      mine.wake?.();
+      mine.wake = null;
+    }
+    if (resume && context.state !== "closed") void context.resume().catch(() => {});
+  }
   async function decode(audio) {
     let timer;
     try {
@@ -111,15 +195,15 @@ export async function startVoice(host) {
         new Promise((_, reject) => { timer = setTimeout(() => reject(Error("voice_unavailable")), 8000); })]);
     } finally { clearTimeout(timer); }
   }
-  const playable = () => !document.hidden && context?.state === "running" && !document.querySelector("dialog[open]")
+  const playable = () => !away() && context?.state === "running" && !document.querySelector("dialog[open]")
     && (!host.hasActivities?.() || location.hash === "#chat");
   const autoReady = id => automatic() && canSpeak(id) && playable();
-  async function play(item, { mouth = null, automatic: autoPlay = false, sync = false, cachedOnly = false, beforeStart = null } = {}) {
+  async function play(item, { mouth = null, automatic: autoPlay = false, sync = false, cachedOnly = false, beforeStart = null, replayRoot = null } = {}) {
     hush();
     const valid = cacheGuard();
     // Browsers only let sound start from a click, so the context is opened inside it.
     let done;
-    const finished = new Promise(resolve => { done = resolve; }), mine = current = { key: item.key, requestId: item.requestId, characterId: item.characterId, loading: true, mouth, done, finished, watch: 0, automatic: autoPlay };
+    const finished = new Promise(resolve => { done = resolve; }), mine = current = { key: item.key, requestId: item.requestId, characterId: item.characterId, loading: true, mouth, done, finished, watch: 0, automatic: autoPlay, replay: replayRoot };
     if (sync) {
       mine.track = speechTimeline(() => { if (current === mine) hush(); });
       mouth?.(false);
@@ -128,6 +212,7 @@ export async function startVoice(host) {
     try {
       if (!context || context.state === "closed") context = new AudioContext();
       void context.resume().catch(() => {});
+      const expected = lengths.has(item.key);
       let saved = fresh.get(item.key) || await kept(item.key);
       saved ||= fresh.get(item.key);
       // Being recorded already (a voice message that just came in): wait for it instead of paying twice.
@@ -141,21 +226,30 @@ export async function startVoice(host) {
         throw Error(prepareFailures.get(item.key));
       }
       if (current !== mine) return;
-      if (!saved && (cachedOnly || mine.automatic && !autoReady(item.characterId))) throw Error("cancelled");
+      if (!saved && (cachedOnly || expected)) {
+        lengths.delete(item.key);
+        if (valid()) write(INDEX, [...lengths.values()]);
+        throw Error("voice_not_cached");
+      }
+      if (!saved && mine.automatic && !autoReady(item.characterId)) throw Error("cancelled");
       const audio = saved || await synthesize(item, mine.automatic, () => current === mine && (!mine.automatic || autoReady(item.characterId)));
       if (!valid()) throw Error("cancelled");
       if (!saved) hold(item.key, audio);
       const buffer = await decode(audio);
-      if (!saved && valid()) void keep(item.key, audio, buffer.duration, valid);
+      if (!saved && valid()) void keep(item.key, audio, buffer.duration, valid, item.characterId);
       if (current !== mine) return;
-      if (beforeStart && !document.hidden) {
+      if (away() && sync) {
+        await Promise.race([foreground(mine), finished]);
+        if (current !== mine) return;
+      }
+      if (beforeStart) {
         const frame = beforeStart();
         if (frame) await Promise.race([frame, finished]);
         if (current !== mine) return;
         if (!valid()) throw Error("cancelled");
       }
-      if (document.hidden && sync) {
-        await Promise.race([foreground(), finished]);
+      if (away() && sync) {
+        await Promise.race([foreground(mine), finished]);
         if (current !== mine) return;
       }
       if (mine.automatic && (!automatic() || !canSpeak(item.characterId))) throw Error("cancelled");
@@ -178,10 +272,11 @@ export async function startVoice(host) {
       // onended alone is not reliable after a device switch or a suspended tab.
       // Measure progress on the audio clock, with a separate foreground stall limit.
       let loud = -Infinity, progress = at, moved = performance.now(), prompted = false;
+      mine.resetWatch = () => { moved = performance.now(); loud = -Infinity; prompted = false; };
       mine.watch = setInterval(() => {
         if (current !== mine) return;
         const now = performance.now(), t = context.currentTime;
-        if (document.hidden) { moved = now; mine.mouth?.(false); return; }
+        if (away() || mine.pausedByPage) { moved = now; mine.mouth?.(false); return; }
         if (t > progress) { progress = t; moved = now; prompted = false; }
         if (t >= at + buffer.duration + .12 || now - moved >= 3500 || context.state === "closed") { hush(); return; }
         if (now - moved > 450 && !prompted) { prompted = true; void context.resume().catch(() => {}); }
@@ -229,7 +324,7 @@ export async function startVoice(host) {
           hold(item.key, audio);
           const buffer = await decode(audio);
           if (!valid()) return false;
-          await keep(item.key, audio, buffer.duration, valid);
+          await keep(item.key, audio, buffer.duration, valid, item.characterId);
           return true;
         } catch (error) {
           if (!valid()) return false;
@@ -249,7 +344,7 @@ export async function startVoice(host) {
   /** A voice message in the chat. While she is still recording it, only the dots show. */
   function note(message, { presenting = false } = {}) {
     const item = lineOf(message), text = spoken(message.contentBlocks || []);
-    if (presenting || !message.contentBlocks?.length) return '<div class="voice-note recording" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>正在录语音</span></div>';
+    if (presenting || !message.contentBlocks?.length || item && making.has(item.key)) return '<div class="voice-note recording" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>正在说话中…</span></div>';
     if (!item) {
       const choose = message?.voiceProof && voices.offered(host,message.characterId);
       return `<div class="voice-note-wrap"><div class="voice-note-foot">${choose ?
@@ -258,9 +353,12 @@ export async function startVoice(host) {
     }
     const on = current?.key === item.key, loading = on && current.loading || making.has(item.key), known = lengths.get(item.key), seconds = known?.seconds || guess(text), transcript = transcripts.get(message.id);
     const open = transcript === "open", pending = transcript === "pending";
+    const problem = prepareFailures.get(item.key);
+    const hint = known || fresh.has(item.key) || loading ? "AI 语音" : problem === "voice_receipt_unknown"
+      ? "上次合成结果待核对" : problem ? "合成失败 · 点按重试，百炼计费" : "点按合成收听 · 百炼计费";
     const label = open ? "收起文字" : pending ? "识别中…" : transcript === "failed" ? "读取失败，重试" : "转文字";
     const width = Math.round(Math.min(230, 104 + seconds * 6));
-    return `<div class="voice-note-wrap"><button type="button" class="voice-note${on ? " on" : ""}${loading ? " loading" : ""}" data-hear="${host.escapeHtml(item.key)}" style="--w:${width}px" aria-label="${on && !loading ? "停下" : "听她的语音"}，${time(seconds)}">${iconMarkup(on && !loading ? "pause" : "play", true)}<span class="bars" aria-hidden="true">${BARS.slice(0, Math.min(BARS.length, 6 + Math.round(seconds))).map(size => `<i style="--h:${size}%"></i>`).join("")}</span><span class="len">${loading ? "合成中" : known ? time(known.seconds) : time(seconds)}</span></button><span class="voice-note-foot"><em>AI 语音</em><button type="button" class="link" data-transcript="${host.escapeHtml(message.id)}" aria-expanded="${open}" aria-busy="${pending}" aria-live="polite" title="显示合成语音的原文，不上传音频"${pending ? " disabled" : ""}>${label}</button></span>${open ? `<p class="voice-text">${host.escapeHtml(text)}</p>` : ""}</div>`;
+    return `<div class="voice-note-wrap"><button type="button" class="voice-note${on ? " on" : ""}${loading ? " loading" : ""}" data-hear="${host.escapeHtml(item.key)}" style="--w:${width}px" aria-label="${on && !loading ? "停下" : "听她的语音"}，${time(seconds)}">${iconMarkup(on && !loading ? "pause" : "play", true)}<span class="bars" aria-hidden="true">${BARS.slice(0, Math.min(BARS.length, 6 + Math.round(seconds))).map(size => `<i style="--h:${size}%"></i>`).join("")}</span><span class="len">${loading ? "合成中" : known ? time(known.seconds) : time(seconds)}</span></button><span class="voice-note-foot"><em>${hint}</em><button type="button" class="link" data-transcript="${host.escapeHtml(message.id)}" aria-expanded="${open}" aria-busy="${pending}" aria-live="polite" title="显示合成语音的原文，不上传音频"${pending ? " disabled" : ""}>${label}</button></span>${open ? `<p class="voice-text">${host.escapeHtml(text)}</p>` : ""}</div>`;
   }
 
   // These are signed TTS messages with a local source text. There is no ASR
@@ -294,8 +392,15 @@ export async function startVoice(host) {
 
   // ---------- 面对面 ----------
   // Face to face she speaks with her voice, unless the visitor turned the sound off.
-  const automatic = () => voices.autoAllowed(host) && ["on", "true", "1"].includes(storage.getItem(AUTO) ?? "on");
+  const automatic = () => voices.autoAllowed(host);
   const heard = new Set();
+  function firstPlay(item) {
+    const id = `${item.characterId}:${item.requestId}:${item.index ?? 0}`;
+    if (heard.has(id)) return false;
+    heard.add(id);
+    if (heard.size > 512) heard.delete(heard.values().next().value);
+    return true;
+  }
   const latest = () => { const item = host.groups()?.gathering ? null : lineOf(host.latestInPersonMessage("assistant")); return item && { item, notify: speaking => host.setMouth(item.requestId, speaking) }; };
   function paintStage() {
     const control = document.querySelector('[data-stage-quick="voice"]'), on = Boolean(current && !current.loading);
@@ -319,14 +424,14 @@ export async function startVoice(host) {
     expects: id => Boolean(autoReady(id)),
     following: id => Boolean(current?.track && current.requestId === id),
     skipSpeech: () => current?.track?.skip(),
-    transcript,
+    transcript, replayButtons, stopReplay,
     /** Inside a click: browsers let sound start only from one, so the player is opened here for later. */
     prime() { try { if (!context || context.state === "closed") context = new AudioContext(); void context.resume().catch(() => {}); } catch { /* No sound here. */ } },
     /** Record on receipt. Listening always requires a tap. */
     arrived(message) {
       const item = lineOf(message);
       if (!item || !canSpeak(item.characterId) || !automatic()) return;
-      void prepare(item);
+      return prepare(item);
     },
     /** Her first words face to face: recorded before the curtain goes up, so voice and words come together. */
     async ready(message, ms = 450) {
@@ -334,13 +439,17 @@ export async function startVoice(host) {
       if (!item || !autoReady(item.characterId)) return false;
       return Promise.race([prepare(item, true), new Promise(resolve => setTimeout(() => resolve(false), ms))]);
     },
-    hush, paintStage, automatic, setAutomatic(on) { storage.setItem(AUTO, on ? "on" : "off"); if (!on) hush(); paintStage(); return true; },
+    hush, paintStage, automatic, async setAutomatic(on) {
+      if (on) window.projectSnowVoice.prime();
+      const saved = await voices.permitAutomatic(host, on);
+      paintStage();
+      return saved;
+    },
     /** A new sentence face to face. It is read out only when the visitor asked for that. */
     stage(message, live) {
       const item = lineOf(message);
       stageLine = null;
-      if (live && item && !heard.has(item.key)) {
-        heard.add(item.key);
+      if (live && item && firstPlay(item)) {
         if (autoReady(item.characterId)) void play(item, { automatic: true, sync:true, mouth: latest()?.notify });
       }
       paintStage();
@@ -348,10 +457,10 @@ export async function startVoice(host) {
     },
     /** One person's turn in a gathering. Looking back at an old one only plays what is already paid for. */
     line({ message, live = false, again = false, notify = null, beforeStart = null }) {
-      const item = lineOf(message);
+      const item = again ? recorded(message) : lineOf(message);
       stageLine = item && { item, notify };
-      if (item && autoReady(item.characterId) && (live || again && (fresh.has(item.key) || lengths.has(item.key)))) {
-        void play(item, { automatic: true, sync:true, mouth: notify, cachedOnly:again, beforeStart });
+      if (item && (again ? playable() && automatic() : live && firstPlay(item) && autoReady(item.characterId))) {
+        void play(item, { automatic: !again, sync:true, mouth: notify, cachedOnly:again, beforeStart });
       }
       paintStage();
       return current?.key === item?.key ? current?.track : null;
@@ -359,9 +468,7 @@ export async function startVoice(host) {
     /** The sound switch on the stage: her voice on or off from now on. */
     async toggleStage() {
       const next = !automatic();
-      if (next) window.projectSnowVoice.prime();
-      if (!await voices.permitAutomatic(host, next)) return;
-      window.projectSnowVoice.setAutomatic(next);
+      await window.projectSnowVoice.setAutomatic(next);
     },
     finished: () => current?.finished || Promise.resolve(),
     leave: () => { stageLine = null; hush(); },
@@ -372,20 +479,21 @@ export async function startVoice(host) {
       storage.removeItem(INDEX);
       try { if ("caches" in window) await caches.delete(fileCache); } catch { /* Browser storage may be disabled. */ }
     } };
-  addEventListener("pagehide", event => { if (!event.persisted) hush(); });
-  document.addEventListener("visibilitychange", () => {
-    if (!current || !context) return;
-    current.mouth?.(false);
-    if (document.hidden && context.state === "running") {
-      current.pausedByPage = true;
-      void context.suspend?.().catch(() => {});
-    } else if (!document.hidden && current.pausedByPage) {
-      current.pausedByPage = false;
-      void context.resume().catch(() => {});
-    }
-  });
+  const freeze = () => { frozen = true; visibility(); };
+  const resume = () => { frozen = false; visibility(); };
+  addEventListener("pagehide", event => { if (event.persisted) freeze(); else hush(); });
+  addEventListener("pageshow", resume);
+  document.addEventListener("freeze", freeze);
+  document.addEventListener("resume", resume);
+  document.addEventListener("visibilitychange", visibility);
   host.on("history-cleared", ({ all }) => { if (all) void window.projectSnowVoice.forget(); });
   host.on("voices-changed", () => changed());
+  host.on("voice-choice-changed", () => {
+    if (!automatic() && current?.automatic) hush();
+    document.querySelectorAll('[role="switch"][aria-label="自动合成语音"]').forEach(control =>
+      control.setAttribute("aria-checked", String(automatic())));
+    paintStage();
+  });
   if (host.state.account?.private_voice) host.emit("voices-changed", {});
   host.renderTimeline({ preserveScroll: true });
   paintStage();

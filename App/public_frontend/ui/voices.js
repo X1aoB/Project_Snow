@@ -11,6 +11,8 @@ const LINE = "project-snow-public:voice-line", HAND = 12;
 const CONSOLE = "https://bailian.console.aliyun.com/cn-beijing/?tab=model#/api-key";
 export const PROBLEMS = {
   voice_conflict: "另一台设备修改了音色，已刷新，请核对后再操作。", line_expired: "托管的语音线路已失效，请重新确认。",
+  voice_not_cached: "这句在本机没有可回放的声音，未重新合成。",
+  voice_automatic_off: "账号已关闭自动合成。需要时可在「角色声音」开启。",
   voice_receipt_unknown: "上次合成没有回执。请先在百炼核对用量，再决定是否重新合成。",
   voice_key_refused: "百炼不认这个 Key。请确认它是北京地域的 Key，并且开通了语音合成。", credential_invalid: "百炼 Key 失效了，请重新填写。", credential_expired: "百炼 Key 到期了，请重新填写。",
   voice_vendor_balance: "你的百炼账户余额不足，充值后再试。", voice_vendor_busy: "百炼那边忙，稍等再试。", voice_vendor_full: "你的百炼账号里的自定义声音满 1000 个了，先删掉一些。",
@@ -24,11 +26,15 @@ export const say = code => PROBLEMS[code] || "没有成功，请再试一次。"
 /** The server supplies the eligible roster. The private preview can also list its local test recordings. */
 import { hasVoice, privateVoice } from "/ui/voice-access.js";
 export const offered = hasVoice;
-const autoConsent = new WeakMap();
-export const autoAllowed = host => {
-  const shelf = privateVoice(host), permission = autoConsent.get(host);
-  return !shelf || Boolean(permission && permission.owner === owner(host) && permission.credential === shelf.credential);
-};
+const AUTO = "project-snow-public:voice-auto";
+const disabling = new WeakMap();
+export function autoAllowed(host) {
+  const me = host.state.account, choice = me?.signed_in && me.voice_auto;
+  if (disabling.has(host) && disabling.get(host) === me?.session_id) return false;
+  if (typeof choice?.enabled === "boolean") return choice.enabled;
+  return !["off", "false", "0"].includes(host.localPreferences.getItem(AUTO));
+}
+const autoNotice = "单聊和群聊收到语音时直接合成，点开才播放。面对面和小聚会合成并播放新台词。只处理已选音色的角色，每次合成都消耗百炼额度。登录后，开关对本账号所有设备生效。";
 const hosted = new WeakMap(), mutations = new WeakMap(), localOwner = new WeakMap();
 const activeCollection = host => {
   const value = hosted.get(host);
@@ -191,6 +197,11 @@ function unlink(host) {
   host.localPreferences.removeItem(LINK);
 }
 export async function restoreVoiceLink(host) {
+  const me = host.state.account;
+  if (me?.signed_in && me.voice_auto?.revision === 0 && !autoAllowed(host)) {
+    await permitAutomatic(host, false);
+    if (me.session_id !== owner(host)) return;
+  }
   if (privateVoice(host)) return;
   const credential = current(host), session = owner(host);
   await readSummary(host);
@@ -222,7 +233,7 @@ export function guardVoiceAccess(host) {
     tried.clear();
     stopTrying();
     window.projectSnowVoice?.hush();
-    autoConsent.delete(host);
+    if (changed) disabling.delete(host);
     if (!changed) { host.emit("voices-changed", {}); return; }
     if (!host.state.config?.voice_draw) { host.emit("voices-changed", {}); return; }
     forgetVoiceKey(host);
@@ -271,7 +282,7 @@ function useButton(host, after = null) {
   return h("button.btn.sm.primary", { onclick: async () => {
     if (!after && window.projectSnowVoice?.automatic() && !await ask({ title: "关联当前百炼 API？",
       note: "已开启自动合成语音。有关联音色时，见面和小聚的新台词、通讯器里的语音回复将发给百炼合成，消耗你的额度。可在「她的声音」关闭。", action: "确认关联" })) return;
-    if (await useCurrent(host)) after?.();
+    if (await useCurrent(host)) await after?.();
     else toast("线路已经改变，请重新选择。");
   } }, icon("line"), "使用当前百炼 API");
 }
@@ -305,9 +316,9 @@ export function openVoiceKey(host) {
     const input = h("input", { type: "password", placeholder: "粘贴百炼 API Key", autocomplete: "off", spellcheck: false, maxLength: 4096, "aria-label": "百炼 API Key" });
     const error = h("p.error", { role: "alert" }), human = h("div"), submit = h("button.btn.primary", { type: "submit" }, "保存");
     const player = window.projectSnowVoice;
-  const automatic = h("input", { type: "checkbox", checked: player?.automatic() ?? true });
-  const rememberAutomatic = () => player?.setAutomatic(automatic.checked);
-  const reuse = useButton(host, () => { rememberAutomatic(); done = true; box.close(); });
+  const automatic = h("input", { type: "checkbox", checked: autoAllowed(host) });
+  const rememberAutomatic = () => player?.setAutomatic(automatic.checked) ?? permitAutomatic(host, automatic.checked);
+  const reuse = useButton(host, async () => { await rememberAutomatic(); done = true; box.close(); });
     const account = h("input", {type:"checkbox", checked:signed, disabled:keep === "tab"});
     const select = h("select", { "aria-label": "Key 保存多久", onchange: event => { keep = event.target.value; account.disabled = keep === "tab"; if (account.disabled) account.checked = false; } }, choices.map(([value, label]) => h("option", { value, selected: value === keep }, label)));
     const form = h("form.stack", { id: "voice-key-form", noValidate: true, onsubmit: async event => {
@@ -340,7 +351,7 @@ export function openVoiceKey(host) {
           standalone.set(host, {credential:reply.credential, session});
         }
         input.value = "";
-        rememberAutomatic();
+        await rememberAutomatic();
         done = true;
         box.close();
         host.emit("voices-changed", {});
@@ -381,12 +392,13 @@ async function audioOf(host, path, body, { automatic = false, wanted } = {}) {
 }
 async function billedAudio(host, key, path, body, automatic, wanted) {
   const flag = `project-snow-public:unconfirmed-voice:${key}`;
-  if (uncertain.has(key) || host.localPreferences.getItem(flag)) {
+  const previous = host.localPreferences.getItem(flag);
+  if (uncertain.has(key) || previous) {
     if (automatic) throw Error("voice_receipt_unknown");
     if (!await ask({ title: "上次合成结果未知", note: "请先在百炼核对用量。即使没有收到音频，上次也可能已计费。继续将发起一次新的合成。",
       action: "已核对，重新合成", danger: true })) throw Error("cancelled");
   }
-  if (wanted && !wanted()) throw Error("cancelled");
+  if (wanted && !wanted() || automatic && !autoAllowed(host)) throw Error("cancelled");
   if (body.credential !== voiceLine(host)?.credential) throw Error("voice_key_missing");
   if (path.startsWith("/private/")) {
     const shelf = privateVoice(host);
@@ -396,7 +408,11 @@ async function billedAudio(host, key, path, body, automatic, wanted) {
   }
   const receipt = voiceReceipt(host, body.character_id, path.endsWith("/preview") ? "preview" : "speech");
   uncertain.add(key);
-  host.localPreferences.setItem(flag, "1");
+  const speech = path.endsWith("/speak");
+  const attempt = speech ? crypto.randomUUID() : "1";
+  if (speech) body = { ...body, automatic, delivery_id: attempt, manual_copy: !automatic,
+    ...(!automatic && previous?.length === 36 ? { reviewed_attempt: previous } : {}) };
+  host.localPreferences.setItem(flag, attempt);
   const settled = () => { uncertain.delete(key); host.localPreferences.removeItem(flag); };
   let response;
   try {
@@ -414,7 +430,13 @@ async function billedAudio(host, key, path, body, automatic, wanted) {
       return data;
     }
   } catch { receipt(null); throw Error("voice_receipt_unknown"); }
-  const reason = (await response.json().catch(() => null))?.detail?.code;
+  const detail = (await response.json().catch(() => null))?.detail;
+  const reason = detail?.code;
+  if (speech && reason === "voice_receipt_unknown" && /^[a-f0-9-]{36}$/.test(detail.attempt)) {
+    host.localPreferences.setItem(flag, detail.attempt);
+    throw Error(reason);
+  }
+  if (reason === "voice_automatic_off") void host.loadAccount({ verifyOnly: true }).catch(() => {});
   if (response.status < 500 && response.status !== 408 && reason &&
         !["voice_receipt_unknown", "voice_result_unknown", "voice_in_progress"].includes(reason)) {
     settled();
@@ -810,17 +832,32 @@ function selectionBoard(host, characters, inspect) {
 }
 // A shared browser never inherits an administrator's permission to spend.
 export async function permitAutomatic(host, enabled) {
-  const shelf = privateVoice(host), session = owner(host);
-  if (!shelf) return true;
-  if (!enabled) { autoConsent.delete(host); return true; }
-  if (autoAllowed(host)) return true;
-  window.projectSnowVoice?.prime();
-  const ok = await ask({ title: "本页允许自动合成语音？",
-    note: "新语音消息、见面与小聚的台词将发往百炼，按你的账号用量计费。刷新、切换账号或关闭此开关后，需要重新同意。",
-    action: "同意并开启" });
-  if (!ok || session !== owner(host) || shelf !== privateVoice(host)) return false;
-  autoConsent.set(host, { owner: session, credential: shelf.credential });
-  return true;
+  const session = owner(host), me = host.state.account;
+  if (!enabled) { disabling.set(host, session); window.projectSnowVoice?.hush(); }
+  try {
+    if (me?.signed_in && session && me.voice_auto && me.voice_auto.enabled !== enabled) {
+      const answer = await host.v2("/account/voice-auto", { method: "POST", timeoutMs: 10000,
+        headers: { "X-Snow-Record-Session": session },
+        body: JSON.stringify({ enabled, revision: me.voice_auto.revision }) });
+      if (session !== owner(host) || host.state.changingAccount) return false;
+      if (answer.voice_auto.revision >= host.state.account.voice_auto.revision) host.state.account.voice_auto = answer.voice_auto;
+    }
+    if (session !== owner(host)) return false;
+    host.localPreferences.setItem(AUTO, enabled ? "on" : "off");
+    disabling.delete(host);
+    return true;
+  } catch (error) {
+    if (session !== owner(host)) return false;
+    if (error.message === "voice_conflict") {
+      disabling.delete(host);
+      await host.loadAccount({ verifyOnly: true }).catch(() => {});
+      toast("另一台设备改过语音设置，已重新读取。");
+    } else if (!enabled) {
+      host.localPreferences.setItem(AUTO, "off");
+      toast("已在本页暂停自动合成。账号设置未保存，请联网后重试。");
+    } else toast("没能保存语音设置，请联网后重试。");
+    return !enabled && !autoAllowed(host);
+  }
 }
 
 function privatePage(host, shelf) {
@@ -829,7 +866,7 @@ function privatePage(host, shelf) {
   const count = cast.reduce((sum, c) => sum + shelf.voices[c.character_id].choices.length, 0);
   const date = new Date(shelf.expires_ms).toLocaleDateString("zh-CN");
   const work = h("div.voice-work", { "aria-live": "polite", tabIndex: -1 });
-  const enabled = autoAllowed(host) && player?.automatic();
+  const enabled = autoAllowed(host);
   if (!cast.some(c => c.character_id === picked)) picked = cast[0]?.character_id;
   const list = h("div.cast-grid", { role: "group", "aria-label": "管理员已导入音色" }, cast.map(c => {
     const id = c.character_id, total = shelf.voices[id].choices.length;
@@ -892,12 +929,8 @@ function privatePage(host, shelf) {
   return [h("h1", { tabIndex: -1 }, "角色声音"),
     h("p", {}, `百炼已导入 ${cast.length} 位角色的 ${count} 个音色。切换免费，试听与合成按百炼用量计费。`),
     group("管理员专用", row("百炼语音凭证已加密托管", "有效至 " + date + "，到期后停止合成。"),
-      row("本页允许自动合成", "打开后，见面和小聚的新台词会自动合成并播放。单聊和群聊里请她回语音时会先合成，点开才播放。每次合成都用你的百炼额度。刷新后需重新授权。",
-        toggle("本页允许自动合成", Boolean(enabled), async next => {
-          if (!await permitAutomatic(host, next)) return false;
-          player?.setAutomatic(next);
-          return true;
-        }, { disabled: !player }))),
+      row("自动合成语音", autoNotice,
+        toggle("自动合成语音", Boolean(enabled), next => player?.setAutomatic(next), { disabled: !player }))),
     work, group("已导入的角色", list)];
 }
 
@@ -962,8 +995,8 @@ export async function voicesPage(host) {
       step("4", "合成", "之后她说话时，使用 qwen-audio-3.1-tts-plus 合成，费用从你的百炼账户扣除。")),
       h("p.fine", {}, "语音凭证可以单独托管。关联已有线路时沿用线路的保存方式。声音存在你自己的百炼账号里。所有语音都标注「AI 语音」。"))),
     group("什么时候有声音",
-      voice ? row("自动合成语音", "打开后，见面和小聚会把已选好音色的角色台词发给百炼并自动播放。单聊和群聊里请她回语音时会提前合成，点开才播放。每次合成都产生百炼用量。",
-        toggle("自动合成语音", voice.automatic(), async next => { voice.setAutomatic(next); return true; })) : null,
+      voice ? row("自动合成语音", autoNotice,
+        toggle("自动合成语音", voice.automatic(), next => voice.setAutomatic(next))) : null,
       row("通讯器里请她发语音", "点输入框旁的「语音回复」，或者直接跟她说「发条语音」，她就回你一条语音。普通文字消息不会读出来。")),
     group("其他",
       line ? row("清理抽剩的声音", "删掉本站在你百炼账号里建过、现在没在用的声音。不花钱，不影响你自己建的声音。", h("button.btn.sm", { onclick: () => void clear() }, "清理")) : null,

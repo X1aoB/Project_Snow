@@ -30,15 +30,17 @@ export async function mountGathering(context) {
       h("button.pill.glass", { onclick: () => context.end() }, icon("x"), endLabel)));
   $("in-person-surface").append(hud);
   ui.bindAvatarImages(hud);
-  const meter = h("small.round-meter"), status = h("div.round.in-scene", { role: "status", hidden: true });
+  const meter = h("small.round-meter", {role:"status", "aria-live":"polite"}), status = h("div.round.in-scene", { role: "status", hidden: true });
   plate.after(meter);
   $("in-person-surface").append(status);
 
   // ---------- 一句一句说 ----------
-  function showSpeaker(id) {
+  const shown = new Set();
+  let endMessage = "";
+  function showSpeaker(id, active = true) {
     plate.textContent = nameOf(id);
     dialogue.dataset.snowCharacter = id;
-    for (const [person, button] of faces) button.classList.toggle("speaking", person === id);
+    for (const [person, button] of faces) button.classList.toggle("speaking", active && person === id);
   }
   function quiet(line) {
     logic.reading.cancel();
@@ -49,6 +51,9 @@ export async function mountGathering(context) {
     quiet("");
     narration.textContent = "";
     speech.classList.add("is-typing");
+    plate.textContent = "小聚";
+    delete dialogue.dataset.snowCharacter;
+    meter.textContent = round ? `第 ${round} 轮 · 等待发言` : "";
     speech.append(h("span.typing-dots", { "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span.sr-only", {}, "她们正在想怎么说"));
     for (const button of faces.values()) button.classList.remove("speaking");
   }
@@ -82,6 +87,8 @@ export async function mountGathering(context) {
     endLine = () => { endLine = null; watch.disconnect(); lease?.stop(); window.projectSnowVoice?.hush(); };
     quiet("");
     narration.textContent = "";
+    showSpeaker(id, false);
+    meter.textContent = round ? `第 ${round} 轮` : "";
     const audio = said && window.projectSnowVoice?.line({
       message: original || { ...message, role: "character", performance: utterance.performance,
         utteranceIndex: utterance.utterance_index, voiceProof: utterance.voice_proof },
@@ -89,9 +96,8 @@ export async function mountGathering(context) {
       live: live && !original, again: Boolean(original), notify: level => { heard = level; sync(); }
     });
     if (audio?.waiting) {
-      for (const button of faces.values()) button.classList.remove("speaking");
-      plate.textContent = nameOf(id);
-      speech.textContent = "正在准备声音…";
+      view.cue(id);
+      speech.textContent = "正在说话中…";
       controls();
     }
     // Start the performance on AudioBufferSource.start, not on a network receipt.
@@ -139,7 +145,11 @@ export async function mountGathering(context) {
     if (!closed && roundOpen && !queue.length) thinking();
     controls();
   }
-  function controls() { if (!closed) host.sceneControls({ ready: !playing && !roundOpen || Boolean(waiting), skippable: logic.reading.active() }); }
+  function controls() {
+    if (closed) return;
+    if (endMessage && !playing && !queue.length && !roundOpen && !replaying) meter.textContent = endMessage;
+    host.sceneControls({ ready: !playing && !roundOpen || Boolean(waiting), skippable: logic.reading.active() });
+  }
   const onAdvance = event => {
     if (event.type === "click" && event.target.closest("button, a")) return;
     if (event.type === "keydown" && (event.target !== dialogue || !["Enter", " ", "ArrowRight", "PageDown"].includes(event.key))) return;
@@ -170,7 +180,14 @@ export async function mountGathering(context) {
   return {
     presenting: () => !closed && (playing || queue.length > 0),
     available: () => !closed && !replaying && !roundOpen && !playing && !queue.length,
-    activitySpeaker(cid, key, index) {
+    waitForActivityFrame: view.waitForFirstFrame,
+    cueActivity(cid) {
+      if (closed || replaying || playing || roundOpen || !gathering.participants.includes(cid)) return;
+      endLine?.();
+      showSpeaker(cid, false);
+      view.cue(cid);
+    },
+    activitySpeaker(cid, key, index, performance, live) {
       if (closed || replaying || playing || roundOpen) return;
       endLine?.();
       if (!cid || !gathering.participants.includes(cid)) {
@@ -180,14 +197,19 @@ export async function mountGathering(context) {
       showSpeaker(cid);
       const lease = beginGroupPresentation(view, { requestId:key,
         snapshot:{ envelope:{ chat:{ communication_channel:"in_person", gathering_id:gathering.id } } } },
-        { character_id:cid, utterance_index:index }, true, () => !closed);
+        { character_id:cid, utterance_index:index, performance: live ? performance :
+          { expression_state:performance?.expression_state, stage_motion:"none" } }, true, () => !closed);
       endLine = () => { endLine = null; lease.stop(); };
+      return lease;
     },
     restoreActivity() {
       if (!closed && !playing && !roundOpen) { endLine?.(); opening(); }
     },
     say(item) {
       if (closed || replaying || currentRound !== item.record.requestId) return;
+      const key = item.utterance.utterance_index;
+      if (shown.has(key)) return;
+      shown.add(key);
       queue.push(item);
       void play();
     },
@@ -196,6 +218,8 @@ export async function mountGathering(context) {
       // Receipt lookups continue the same round, including any lines still on screen.
       if (currentRound === id) return;
       currentRound = id;
+      shown.clear();
+      endMessage = "";
       round += 1;
       queue.length = 0;
       waiting?.done();
@@ -203,9 +227,10 @@ export async function mountGathering(context) {
       thinking();
       controls();
     },
-    roundEnded(id) {
+    roundEnded(id, failed = false) {
       if (currentRound !== id) return;
       roundOpen = false;
+      endMessage = failed ? "本轮已中断" : "本轮发言结束";
       if (!queue.length) waiting?.done();
       if (!playing && !queue.length && speech.classList.contains("is-typing")) opening();
       controls();
@@ -213,9 +238,11 @@ export async function mountGathering(context) {
     /** What the group view shows under the timeline appears above the dialogue box here. */
     refresh(item, active) {
       const record = item.records.filter(row => row.operation === "chat").at(-1), act = (label, run, style = "btn.sm") => h(`button.${style}`, { onclick: run }, label);
+      const reason = record?.phase === "failed" && context.retryBlock?.(record);
       const parts = active ? [context.stopping() ? "正在停下……" : "", act("停止本轮", () => void context.stop(), "btn.sm.danger")]
         : !record || record.stopped || record.imported || replaying ? []
           : ["pending", "recovering"].includes(record.phase) ? ["上一轮的结果还没有确认。", act("看看结果", () => void context.recover(record.requestId))]
+            : reason ? [context.problem(reason)]
             : record.phase === "failed" ? [context.problem(record.errorCode), act("再发一次", () => void context.again(record.requestId))] : [];
       status.replaceChildren(...parts.filter(Boolean).map(part => typeof part === "string" ? h("span", {}, part) : part));
       status.hidden = !status.childNodes.length;

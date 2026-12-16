@@ -23,16 +23,16 @@ export function restoreRegions(atlas,pages,geometry) {
 }
 
 function speechAnimation(rig,clip,descriptor) {
-  const talk=new Set(),closed=new Set();
+  const talk=new Set();
   for(const b of rig.bones){
     if(/talk/i.test(b.name)||talk.has(b.parent))talk.add(b.name);
-    if(/close/i.test(b.name)||closed.has(b.parent))closed.add(b.name);
   }
   const slots=new Set([...(descriptor.face_groups?.talk||[]),...rig.slots.filter(s=>talk.has(s.bone)).map(s=>s.name)]);
   const bones=Object.fromEntries(Object.entries(clip.bones||{}).filter(([n])=>talk.has(n)));
   for(const b of rig.bones) {
     if(talk.has(b.name)&&!talk.has(b.parent))bones[b.name]={...bones[b.name],scale:bones[b.name]?.scale||[{x:1,y:1}]};
-    if(closed.has(b.name)&&!closed.has(b.parent))bones[b.name]={scale:[{x:0,y:0}]};
+    // Never collapse the resting bones. 021's speaking lip mesh is also
+    // weighted to close_bone. Hide only its idle slots after a valid draw.
   }
   const deform={};
   for(const [skin,values] of Object.entries(clip.deform||{}))deform[skin]=Object.fromEntries(Object.entries(values).filter(([n])=>slots.has(n)));
@@ -49,6 +49,8 @@ function blend(skeleton,previous,weight) {
     const values=previous.get(bone.data.name);
     if(!values)continue;
     poseFields.forEach((key,i)=>{
+      // A layer change is atomic even while head position is interpolating.
+      if(key.startsWith("scale")&&/^(?:talk|close)_bone$/i.test(bone.data.name))return;
       let delta=bone[key]-values[i];
       if(key==='rotation')delta=((delta+540)%360)-180;
       bone[key]=values[i]+delta*weight;
@@ -110,11 +112,24 @@ export function applyApprovedPose(pose,spine,time,speaking) {
   if(!speaking)return;
   const animation=data.findAnimation('snow_runtime_mouth');
   if(!animation)return;
+  // Some expressions explicitly detach the silent talk layer (notably
+  // 024 amused/confused). Restore this rig's own mesh before deforming it.
   for(const slot of skeleton.slots){
-    if(mouth.has(slot.data.name))slot.color.a=slot.data.color.a;
-    else if(descriptor.face_groups?.mouth?.includes(slot.data.name)||/^xj_.*mouth/i.test(slot.data.name))slot.color.a=0;
+    if(!mouth.has(slot.data.name))continue;
+    if(!slot.attachment && slot.data.attachmentName){
+      const art=skeleton.getAttachment(slot.data.index,slot.data.attachmentName);
+      if(art)slot.setAttachment(art);
+    }
+    slot.color.a=slot.data.color.a;
   }
   animation.apply(skeleton,0,time,true,[],1,spine.MixBlend.replace,spine.MixDirection.mixIn);
+  const visible=skeleton.slots.some(slot=>mouth.has(slot.data.name)
+    && slot.color.a>.01 && slot.attachment);
+  if(!visible)return;
+  for(const slot of skeleton.slots){
+    if(!mouth.has(slot.data.name) && (descriptor.face_groups?.mouth?.includes(slot.data.name)
+        || /^xj_.*mouth/i.test(slot.data.name)))slot.color.a=0;
+  }
 }
 
 export async function createApprovedActor({spine,context,asset,signal,work,releaseTextures,reportExpression=()=>{}}) {

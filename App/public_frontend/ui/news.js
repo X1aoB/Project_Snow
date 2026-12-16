@@ -1,7 +1,7 @@
 // 她们先来找你：空闲时聊两句、群里先开口、约定到点，还有系统通知。
 import { h, icon, loadOptionalModule, toast, clock, loadStyles } from "/ui/dom.js";
 import { daysUntil, loadFeed, unreadUpdate } from "/ui/feed.js";
-import { allowGroupSpeech, groupSpeechAllowed, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
+import { allowGroupSpeech, groupSpeechAllowed, saveSpeechChoice, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
 
 import { MINUTE, delayMinutes, invitationTime, nextInvitation } from "/modules/proactive-clock.mjs";
 
@@ -26,9 +26,17 @@ export async function setWriting(host, on) {
   await host.saveUiPreferences({ proactivePreferences: { enabled: true } });
   await host.authorizeProactive();
 }
-const groupRules = host => ({ context: () => host.groupContext(), day: () => host.groupDay(), feature: name => host.state.config?.group_chat?.features?.[name] === true, get: key => host.storeGet("app_state", key), save: host.saveFeatureState, quiet: () => quiet(host) });
+const groupRules = host => ({
+  account: () => host.state.account, context: () => host.groupContext(), day: () => host.groupDay(),
+  feature: name => host.state.config?.group_chat?.features?.[name] === true, get: key => host.storeGet("app_state", key),
+  save: host.saveFeatureState, quiet: () => quiet(host),
+  interrupted: () => document.hidden || host.state.changingAccount || !host.state.writerOwned || host.editingComposer?.() ||
+    host.groups()?.typing || host.groups()?.gathering || document.querySelector("dialog[open]") || writing
+});
 export const groupWritingOn = host => groupSpeechAllowed(groupRules(host));
 export async function setGroupWriting(host, on) {
+  const choice = host.state.account?.group_speech?.all;
+  await saveSpeechChoice(host, "all", { enabled:on, muted:false, minutes:0, revision:choice?.revision || 0 });
   await tell(host, "group", on);
   await allowGroupSpeech(groupRules(host), on);
 }
@@ -67,6 +75,18 @@ function whoMightWrite(host, now = Date.now()) {
   }).filter(item => item.order >= 0).sort((a, b) => b.order - a.order).map(item => item.id);
 }
 let writing = false, recovered = null;
+
+// Check only while the user can receive it. The native background reader never calls this.
+const activeChecks = new WeakSet();
+export async function groupInvitation(host) {
+  const calm = () => Boolean(host.groups() && !document.hidden && !quiet(host) && !host.state.changingAccount
+    && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !interrupted(host) && !writing);
+  if (activeChecks.has(host) || !calm() || !host.state.config?.group_chat?.features?.proactive) return;
+  activeChecks.add(host);
+  try { await sendEligibleGroupRound(host.groups(), groupRules(host), calm); }
+  finally { activeChecks.delete(host); }
+}
+
 export async function letters(host, proactive) {
   const limits = host.state.config?.proactive_messages?.letters;
   const { account, credential, historyEpoch } = host.state;
@@ -205,7 +225,7 @@ export async function startNews(host) {
   // Switched off here means off at the server too, even when this browser got a new identity there.
   if (host.state.writerOwned && host.state.config?.proactive_messages?.enabled) {
     if (!writingOn(host)) void Promise.all(["letter", "single"].map(channel => tell(host, channel, false))).catch(() => {});
-    void groupWritingOn(host).then(on => on ? null : tell(host, "group", false)).catch(() => {});
+    if (!host.state.account?.group_speech?.all) void groupWritingOn(host).then(on => on ? null : tell(host, "group", false)).catch(() => {});
   }
   let soon = 0;
   const write = () => { clearTimeout(soon); soon = setTimeout(() => void letters(host, proactive), 1500); };
@@ -218,16 +238,15 @@ export async function startNews(host) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) write(); });
 
   // Groups only speak up while nobody is typing, reading a dialog or waiting for an answer.
-  const calm = () => Boolean(host.groups() && !document.hidden && !quiet(host) && !host.state.changingAccount
-    && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !interrupted(host) && !writing);
-  let speaking = false;
-  const speak = async () => {
-    if (speaking || !calm() || !host.state.config?.group_chat?.features?.proactive) return;
-    speaking = true;
-    try { await sendEligibleGroupRound(host.groups(), groupRules(host), calm); } catch { /* The slot stays used; tomorrow is another day. */ } finally { speaking = false; }
-  };
+  const speak = () => groupInvitation(host).catch(() => {});
   setInterval(() => void speak(), 60000);
-  setTimeout(() => void speak(), 20000);
+  let nextCheck;
+  const schedule = () => { clearTimeout(nextCheck); nextCheck = setTimeout(() => void speak(), 20000); };
+  schedule();
+  host.on("quiet-hours-changed", schedule);
+  host.on("line-changed", schedule);
+  window.addEventListener("online", schedule);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) schedule(); });
 
   host.on("reminder-due", ({ reminder }) => {
     void reminderCard(host, logic, reminder);
@@ -237,5 +256,9 @@ export async function startNews(host) {
   host.on("message-saved", message => {
     if (message.role === "assistant" && message.source === "chat" && message.status === "sent" && Date.now() - message.createdAt < 60000) notify(host, `${host.characterById(message.characterId)?.display_name || "她"}回复了你`, () => void host.openCharacter(message.characterId));
   });
-  host.on("group-spoke", ({ groupId }) => notify(host, `「${host.groups()?.group(groupId)?.title || "群聊"}」有新消息`, () => void host.openGroup(groupId)));
+  host.on("group-spoke", ({ groupId, characterId }) => {
+    if (!host.groups()?.speech(groupId)?.muted) notify(host,
+      `${host.characterById(characterId)?.display_name || "群友"}在「${host.groups()?.group(groupId)?.title || "群聊"}」发来一条消息`,
+      () => void host.openGroup(groupId));
+  });
 }

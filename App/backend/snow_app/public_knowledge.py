@@ -81,7 +81,7 @@ class CharacterIdentityCatalog:
         return "；".join(facts)
 
     def today(self, character_id: str, now: datetime) -> dict[str, Any]:
-        """The real date for one turn; birthdays use Beijing time like the notices."""
+        """The calendar of the current turn, or the legacy site date."""
         own_id = str(character_id or "").strip()
         celebrating = [
             (key, card["display_name"]) for key, card in self._cards.items()
@@ -90,7 +90,8 @@ class CharacterIdentityCatalog:
         return {
             "date": f"{now.year}年{now.month}月{now.day}日",
             "weekday": f"星期{_WEEKDAYS[now.weekday()]}",
-            "timezone": "北京时间",
+            "timezone": ("北京时间" if getattr(now.tzinfo, "key", None) in {"Asia/Shanghai", "Asia/Hong_Kong"}
+                         or not now.strftime("%z") else f"UTC{now:%z}"),
             "own_birthday_today": any(key == own_id for key, _name in celebrating),
             "birthdays_today": [name for key, name in celebrating if key != own_id],
         }

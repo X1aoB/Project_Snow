@@ -101,8 +101,7 @@
     },
     {
       "source": "public_frontend/modules/proactive-clock.mjs",
-      "public_url": "/modules/proactive-clock.mjs",
-      "required_html": false
+      "public_url": "/modules/proactive-clock.mjs"
     },
     {
       "source": "public_frontend/modules/reply-pace.mjs",
@@ -168,6 +167,10 @@
     {
       "source": "frontend/shared/brand/xiaoji-icon-32.png",
       "public_url": "/shared/brand/xiaoji-icon-32.png"
+    },
+    {
+      "source": "frontend/shared/brand/xiaoji-icon-64.png",
+      "public_url": "/shared/brand/xiaoji-icon-64.png"
     },
     {
       "source": "frontend/shared/brand/xiaoji-icon.ico",
@@ -651,6 +654,19 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/first-screen.mjs",
+      "public_url": "/modules/first-screen.mjs",
+      "dependencies": [
+        "/modules/character-stage/wardrobe-source.mjs",
+        "/modules/group-backup.mjs",
+        "/modules/group-protocol.mjs",
+        "/modules/group-store.mjs",
+        "/modules/runtime.js",
+        "/ui/dom.js",
+        "/ui/groups.css"
+      ]
+    },
+    {
       "source": "public_frontend/ui/account.js",
       "public_url": "/ui/account.js",
       "dependencies": [
@@ -832,6 +848,7 @@
       "dependencies": [
         "/modules/activity-journal.js",
         "/ui/activities.css",
+        "/ui/activity-chat.js",
         "/ui/activity-games.js",
         "/ui/activity-outing.js",
         "/ui/activity-parts.js",
@@ -939,6 +956,7 @@
       "dependencies": [
         "/modules/group-client.mjs",
         "/modules/group-history.mjs",
+        "/modules/group-proactive.mjs",
         "/modules/group-protocol.mjs",
         "/modules/reply-pace.mjs",
         "/modules/runtime.js",
@@ -964,8 +982,11 @@
         "/modules/character-stage/solo.css",
         "/modules/character-stage/wardrobe-source.mjs",
         "/modules/credential-retention.js",
-        "/modules/group-backup.mjs",
-        "/modules/group-store.mjs",
+        "/modules/first-screen.mjs",
+        "/modules/group-client.mjs",
+        "/modules/group-history.mjs",
+        "/modules/group-proactive.mjs",
+        "/modules/proactive-clock.mjs",
         "/modules/reply-pace.mjs",
         "/modules/runtime.js",
         "/modules/snow-feature-logic.js",
@@ -977,6 +998,7 @@
         "/ui/dom.js",
         "/ui/encounter.js",
         "/ui/feedback.js",
+        "/ui/group-composer.js",
         "/ui/groups.js",
         "/ui/home.js",
         "/ui/interaction.js",

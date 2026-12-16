@@ -20,7 +20,7 @@ class StaticFingerprintTests(TestCase):
             for path in ["public_frontend", "frontend/shared", "frontend/assets/immersive/scenes"]:
                 shutil.copytree(source/path,root/path)
             result = fingerprint(root)
-            for name in ["xiaoji-icon.png","xiaoji-icon-192.png","xiaoji-icon-32.png","xiaoji-icon.ico"]:
+            for name in ["xiaoji-icon.png","xiaoji-icon-192.png","xiaoji-icon-32.png","xiaoji-icon-64.png","xiaoji-icon.ico"]:
                 url = result["assets"][f"/shared/brand/{name}"]
                 self.assertTrue((root/"frontend"/url.lstrip("/")).is_file())
             module_url = result["assets"]["/modules/runtime.js"]

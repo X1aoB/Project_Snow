@@ -92,6 +92,60 @@ export function installDock(nav) {
 }
 
 // A short highlight at the exact contact point. No frame loop or global move listener.
+// A browser may resize the layout, or just the visual area. Keep the actor's
+// drawing surface at its pre-keyboard size and move only the editor and text.
+// Do not treat a pinch zoom, a rotation or a browser toolbar as a keyboard.
+export function installChatViewport(shell) {
+  const vv = window.visualViewport;
+  let saved = null, frame = 0, release = 0;
+  const input = () => document.activeElement?.closest(".composer textarea");
+  function clear() {
+    saved = null;
+    delete shell.dataset.keyboard;
+    for (const name of ["visible-height", "visible-top", "actor-height", "seats-height", "seats-top"])
+      shell.style.removeProperty("--" + name);
+  }
+  function capture() {
+    if (!input() || shell.dataset.view !== "chat" || innerWidth > 1100) return;
+    clearTimeout(release);
+    if (saved && Math.abs(saved.width - innerWidth) < 16) return;
+    const layer = shell.querySelector(".gathering-actors");
+    saved = { width: innerWidth, height: innerHeight,
+      stage: shell.querySelector(".scene-stage")?.offsetHeight || innerHeight,
+      seats: layer?.offsetHeight, top: layer?.offsetTop };
+  }
+  function paint() {
+    frame = 0;
+    if (!saved) return;
+    if (shell.dataset.view !== "chat" || Math.abs(saved.width - innerWidth) >= 16) { clear(); return; }
+    if (vv && Math.abs(vv.scale - 1) > .05) return;
+    const height = Math.round(Math.min(innerHeight, vv?.height || innerHeight));
+    if (saved.height - height < 80) {
+      delete shell.dataset.keyboard;
+      if (!input()) clear();
+      return;
+    }
+    shell.dataset.keyboard = "open";
+    const set = (key, value) => shell.style.setProperty("--" + key, value + "px");
+    set("visible-height", height);
+    set("visible-top", Math.max(0, Math.round(vv?.offsetTop || 0)));
+    set("actor-height", saved.stage);
+    if (saved.seats) { set("seats-height", saved.seats); set("seats-top", saved.top); }
+  }
+  const schedule = () => { if (saved && !frame) frame = requestAnimationFrame(paint); };
+  shell.addEventListener("focusin", () => { capture(); schedule(); });
+  shell.addEventListener("focusout", () => {
+    clearTimeout(release);
+    // Retain the framing for the close animation and when moving between speech and action.
+    release = setTimeout(() => { if (!input()) clear(); }, 420);
+  });
+  window.addEventListener("resize", schedule, { passive: true });
+  vv?.addEventListener("resize", schedule, { passive: true });
+  vv?.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("pageshow", schedule);
+  return clear;
+}
+
 export function installPressLight() {
   const selector = ".btn,.ib,.pill,.tile,.access-point,.spot,.chip,.outfit,.cbtn,.csend,.glass-action";
   const pulses = new WeakMap();

@@ -40,9 +40,11 @@ export async function openEditor(context, item = null, seed = []) {
     save.disabled = true;
     void attempt(async () => {
       const ids = [...chosen], saved = group ? await client.store.edit(group.groupId, ids, title.value) : await client.store.create(newGroup(ids, nameOf, title.value));
+      // Publish the saved roster before dismissing the editor. The new room
+      // can then own the very first visible frame and keystroke.
+      await client.refresh();
       dialog.close();
       if (!group) await context.open(saved.groupId);
-      await client.refresh();
     }).finally(changed);
   } }, h("label.field", {}, title), people(context, host.characters().map(character => character.character_id), chosen, { changed }), note);
   save.setAttribute("form", form.id);
@@ -157,6 +159,21 @@ export async function renderGroupInfo(context, panel) {
       { label: "单独聊聊", icon: "msg", run: () => void ui.openCharacter(id) },
       group.members.length > 2 ? { label: "请她离开群聊", icon: "x", danger: true, run: () => void context.attempt(async () => { await context.client.store.edit(group.groupId, group.members.filter(other => other !== id), group.title); await context.client.refresh(); void renderGroupInfo(context, panel); }) } : null]) }, icon("more")));
   const again = () => void renderGroupInfo(context, panel);
+  const plan = context.plan(group);
+  const paused = ui.state.account?.group_speech?.all?.enabled === false;
+  const setPlan = async patch => {
+    const saved = await context.changeSpeech(group, patch);
+    if (context.item?.group.groupId === group.groupId && panel.dataset.character === group.groupId) again();
+    return saved;
+  };
+  const schedule = h("select.group-interval", {
+    "aria-label": "群聊主动发言间隔", disabled: !writer || plan.muted || !plan.enabled || paused,
+    onchange: event => {
+      event.currentTarget.disabled = true;
+      void setPlan({ minutes: Number(event.currentTarget.value) });
+    }
+  }, ...[0,120,240,360,720].map(n => h("option", { value:String(n), selected:n === plan.minutes },
+    n ? `${n / 60} 小时` : "每天 1 轮")));
   delete panel.dataset.snowCharacter;
   panel.dataset.character = group.groupId;
   panel.replaceChildren(...[
@@ -167,8 +184,11 @@ export async function renderGroupInfo(context, panel) {
     box("成员", `${group.members.length} 位`, group.members.map(member), h("button.btn.sm.soft", { disabled: !writer, onclick: () => void openEditor(context, item) }, icon("plus"), "加人或改群名")),
     h("section.bx", {},
       row("置顶", "", toggle("置顶", Boolean(group.pinned), next => updateLocal(target => { target.pinned = next; }), { disabled: !writer })),
-      row("免打扰", "不显示未读，也不会主动说话。", toggle("免打扰", Boolean(group.muted), next => updateLocal(target => { target.muted = next; target.lastReadSeq = target.nextSeq - 1; }), { disabled: !writer })),
-      feature("proactive") ? row("群里主动说话", "安静一阵后可能有人先开口，这个群每天最多 1 轮。", toggle("群里主动说话", !group.quiet, next => updateLocal(target => { target.quiet = !next; }), { disabled: !writer })) : null),
+      row("免打扰", "不显示未读，也不会主动说话。", toggle("免打扰", plan.muted, next => setPlan({ muted:next }), { disabled: !writer })),
+      feature("proactive") ? row("群里主动说话", paused ? "总开关已关，可在设置里的「聊天」开启。" : plan.muted ? "免打扰期间暂停。" :
+        "群里安静一阵后，她们会自己找话题聊。每轮最多 3 人，最多调用 4 次聊天线路，可能产生费用。",
+        toggle("群里主动说话", plan.enabled, next => setPlan({ enabled:next }), { disabled: !writer })) : null,
+      feature("proactive") ? row("发言间隔", "所有群合计每天最多 2 轮，至少相隔 30 分钟。", schedule) : null),
     feature("summary_view") && group.summary ? box("前情", "", h("p.prose-line", {}, group.summary), h("button.link", { onclick: () => void context.attempt(async () => { context.client.cancelSummary(); await context.client.store.clearSummary(group.groupId); await context.client.refresh(); toast("前情清掉了，聊天记录还在"); again(); }) }, "清掉前情")) : null,
     sessions.size ? box("小聚", `${sessions.size} 次`, h("button.link", { onclick: () => openReplays(context, [...sessions.values()].reverse()) }, "看回放", icon("chev"))) : null,
     h("div.pf-do.foot", {}, h("button.btn.sm", { onclick: () => void context.exportText() }, icon("out"), "导出"),

@@ -1,7 +1,8 @@
 import { active, saveRound } from "/modules/activity-journal.js";
 import { samples } from "/modules/activity-cast.js";
 
-const post = (host, path, data) => host.v2("/activities/" + path, { method: "POST", cache: "no-store", timeoutMs: 99000, body: JSON.stringify(data) });
+const post = (host, path, data, previous) => host.v2("/activities/" + path, { method: "POST", cache: "no-store", timeoutMs: 99000,
+  ...(path === "play" ? { headers: host.conversationHeaders?.("", previous) || {} } : {}), body: JSON.stringify(data) });
 export const previewAllowed = host => Boolean(host.state.config?.offline_preview || host.state.config?.local_connected);
 export function hasLine(host, kind) {
   const state = host.state;
@@ -16,11 +17,13 @@ function sameLine(host, round) {
 }
 
 export function bodyFor(round, task) {
+  if (task.phase === "follow") return {request_id:task.id, kind:round.kind, phase:"follow",
+    participants:task.members, question:round.outcome, published:[], options:[], place:round.place || "", period:""};
   const topic = task.phase === "topic", choice = ["poll", "match"].includes(round.kind);
   return { request_id: task.id, kind: round.kind, phase: task.phase, participants: task.members,
     question: round.question, options: choice ? round.options : [],
     published: choice || topic ? [] : round.lines.slice(-8).map(line => line.text.slice(0, 190)),
-    place: round.place || "", period: round.period || "" };
+    place: round.room?.place || round.place || "", period: round.period || "" };
 }
 
 export async function invoke(ctx, phase, members, recovering = false) {
@@ -53,7 +56,7 @@ export async function invoke(ctx, phase, members, recovering = false) {
   try {
     result = recovering ? await post(host, "receipt", { request_id: pending.id }) :
       await post(host, "play", { ...bodyFor(round, pending), model: round.model, provider: round.provider,
-        ...(round.effort ? {reasoning_effort: round.effort} : {}), credential: host.state.credential });
+        ...(round.effort ? {reasoning_effort: round.effort} : {}), credential: host.state.credential }, round.lines.findLast(line => line.cid && line.at)?.at);
   } catch (error) {
     if (!recovering && ["subscription_busy", "subscription_disabled", "subscription_not_connected", "subscription_model_unavailable",
       "subscription_effort_unavailable", "activity_private", "credential_invalid", "subject_generation_busy", "invalid_request"].includes(error.message)) {

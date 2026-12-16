@@ -58,7 +58,7 @@ function prepareHome(root) {
   const step = () => {
     if (!first.isConnected || !root.getClientRects().length || !allowed()) return;
     for (const key of queue.shift()) if (root.querySelector(`[data-prepare="${key}"]`)) warm(key);
-    if (queue.length) setTimeout(() => later(step), 200);
+    if (queue.length) setTimeout(() => later(step), root.querySelector(".spot-art:not(.drawn)") ? 680 : 200);
   };
   later(step);
 }
@@ -92,12 +92,14 @@ function spotlight(view, item) {
     }
     void view.portrait(character).then(src => {
       if (!src || !art.isConnected) return;
-      const image = h("img", { src, alt: "", decoding: "async" });
+      const image = h("img", { fetchPriority: "high", src, alt: "", decoding: "async" });
       placePortrait(image, id, view.lookId(id), "home");
       image.decode().then(() => { art.replaceChildren(image); art.classList.add("drawn"); }, () => {});
     });
   };
-  later(reveal);
+  // The first portrait is visible content, including on browsers without
+  // requestIdleCallback. Only the unselected pages use the idle queue.
+  requestAnimationFrame(reveal);
   const tag = why === "birthday" ? "今天是她的生日" : why === "letter" ? `给你发来了消息 · ${shortTime(item.at, view.now)}` : why === "recent" ? "上次和你聊天的是她" : "今天轮到她";
   const primary = !view.ready ? h("button.btn.primary", { onclick: view.actions.connect }, "接通线路")
     : why === "birthday" ? h("button.btn.primary", { onclick: () => view.actions.wish(character) }, "说生日快乐")
@@ -237,7 +239,22 @@ function terminal(view) {
       () => view.demo || !view.ready ? view.actions.connect() : view.actions.settings("line")),
     view.privateVoices ? entry("mic", "角色声音", "管理与试听音色", () => view.actions.settings("voices")) :
       view.voices && entry("mic", "声音复刻", "抽取与试听音色", () => view.actions.settings("voices")),
-    view.outfit && entry("outfit", "切换皮肤", "挑选角色装束", () => openRoster(view, true)),
+    view.outfit ? entry("outfit", "切换皮肤", "挑选角色装束", () => openRoster(view, true)) :
+      view.retryWardrobe && entry("outfit", "切换皮肤", view.wardrobePending ? "正在加载衣橱…" : "点此重新加载衣橱", async event => {
+        const button = event.currentTarget, note = button.querySelector("small");
+        if (button.disabled) return;
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        note.textContent = "正在加载衣橱…";
+        try {
+          const next = await view.retryWardrobe();
+          if (next && button.isConnected && !document.querySelector("dialog[open]")) openRoster(next, true);
+        } finally {
+          button.disabled = false;
+          button.removeAttribute("aria-busy");
+          note.textContent = "点此重新加载衣橱";
+        }
+      }),
     (view.accounts || view.connected || view.offline) && entry("user", view.username ? "账号与记录" : "登录或注册",
       view.username ? "同步与备份" : view.offline || view.connected ? "管理本机账号" : "管理账号与记录", () => view.actions.settings("account")),
     entry("pen", "写反馈", view.offline ? "保存本机反馈" : "问题与建议", view.actions.feedback));
@@ -247,7 +264,7 @@ let shown = "";
 export function renderHome(root, view) {
   const people = view.letters.map(item => item.character), star = featured(view);
   // The same content must not be rebuilt under the reader's finger.
-  const signature = JSON.stringify([view.period, dayLabel(view.now), view.ready, view.loaded, view.offline, view.connected, view.demo, view.voices, view.privateVoices, view.accounts, view.activitiesEnabled, Boolean(view.outfit), view.username, view.art?.base, view.writing, view.canGather, view.canGroup, view.birthdays.map(item => item.character_id), view.update?.id,
+  const signature = JSON.stringify([view.period, dayLabel(view.now), view.ready, view.loaded, view.offline, view.connected, view.demo, view.voices, view.privateVoices, view.accounts, view.activitiesEnabled, Boolean(view.outfit), Boolean(view.retryWardrobe), view.wardrobePending, view.username, view.art?.base, view.writing, view.canGather, view.canGroup, view.birthdays.map(item => item.character_id), view.update?.id,
     view.calendar.map(item => [item.character.character_id, item.days]), view.outfitRevision, star && [star.character.character_id, star.why, star.line, view.presence(star.character.character_id)],
     view.letters.map(item => [item.character.character_id, item.at]), view.places.map(([place, list]) => [place, list.map(item => item.character_id)])]);
   if (signature === shown && root.childElementCount) return;

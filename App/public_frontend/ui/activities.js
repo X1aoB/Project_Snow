@@ -2,6 +2,7 @@ import { h, icon, sheet, loadStyles, toast, ask, dayLabel, clock } from "/ui/dom
 import { saveFile } from "/ui/parts.js";
 import { active, ensureBook, session, writeBook } from "/modules/activity-journal.js";
 import { action, back, landscape, lineNodes, nameOf, nearby, person, quiet, slot } from "/ui/activity-parts.js";
+import { gameMessage } from "/ui/activity-chat.js";
 import { openGames } from "/ui/activity-games.js";
 import { openOuting } from "/ui/activity-outing.js";
 
@@ -35,6 +36,7 @@ export async function openActivities(host, options = {}) {
     book, host, box, isOpen, problem, round: null, busy: false, name: id => host.characterById(id)?.display_name || "她",
     show(label, content, controls = []) {
       if (!isOpen() || !active(host, book)) return;
+      window.projectSnowVoice?.stopReplay(box.body);
       title.textContent = label;
       box.body.replaceChildren(h("div.play-page", {}, content));
       box.body.scrollTop = 0;
@@ -80,6 +82,7 @@ export async function openActivities(host, options = {}) {
     }
   };
   const check = () => { if (!active(host, book)) box.close(); };
+  off.push(() => window.projectSnowVoice?.stopReplay(box.body));
   off.push(host.on("history-changed", check), host.on("account-changed", check), host.on("history-cleared", box.close));
   ctx.go(options);
 }
@@ -146,4 +149,5 @@ function card(ctx, item, filter) {
     [back(ctx, filter ? "返回列表" : "返回日常", filter ? { notebook: filter } : {}),
       story && action(ctx, "导出故事", () => saveFile(new Blob([[item.title, ...item.lines.map(line => line.text)].join("\n\n")],
         { type: "text/plain;charset=utf-8" }), "故事接龙.txt"))]);
+  if (item.lines.length) window.projectSnowVoice?.replayButtons(ctx.box.body, item.lines.map(gameMessage).filter(Boolean));
 }

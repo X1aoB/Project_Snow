@@ -37,6 +37,7 @@ from .chat_store import ConversationStore
 from . import dialogue_style
 from . import story_annotations
 from . import story_recall
+from . import speech_time
 from .config import Settings
 from .factual_grounding import affirmative_clauses, relationship_body, relationship_evidence, unsupported_formal_claims
 from .generation_stream import (
@@ -801,7 +802,7 @@ _FORMAL_RELATIONSHIP_ROSTER = _PUBLIC_KNOWLEDGE.formal_roster()
 # page in the corpus, and no retrieved text can say what today's date is.
 _CHARACTER_IDENTITY = CharacterIdentityCatalog()
 _TODAY_CONTEXT_RULE = """【今天的日期】
-本轮 today_context 是现实中的今天（北京时间），优先于证据里出现的任何“今天”。被问到今天几号、星期几、是什么日子时，第一句就按它回答，不要说不知道，也不要解释日期从哪里来。
+本轮 today_context 是分析员当地的今天，优先于证据里出现的任何“今天”。被问到今天几号、星期几、是什么日子时，第一句就按它回答，不要说不知道，也不要解释日期从哪里来。
 own_birthday_today 为 true 时今天就是你的生日：被问到今天是什么日子，或收到生日祝福时，自然地认下来；不要每轮都提，也不要编造谁给你办过庆祝、送过什么。为 false 时今天不是你的生日，收到生日祝福可以笑着纠正，并说出你真正的生日。
 birthdays_today 是今天过生日的同伴，只在被问到时使用。"""
 # Matched against ``_compact`` text, which has no spaces or punctuation.
@@ -4554,16 +4555,20 @@ class MVPService:
                 add_call("calculator", {}, error=str(exc))
 
         if self._time_tool_requested(message, mode):
-            timezone_name = str(os.getenv("MVP_CHAT_TIMEZONE", "Asia/Shanghai")).strip() or "UTC"
-            try:
-                timezone = ZoneInfo(timezone_name)
-            except ZoneInfoNotFoundError:
-                timezone_name, timezone = "UTC", UTC
-            now = datetime.now(timezone)
+            now = speech_time.local_now()
+            if now is not None:
+                timezone_name = now.tzinfo.key
+            else:
+                timezone_name = str(os.getenv("MVP_CHAT_TIMEZONE", "Asia/Shanghai")).strip() or "UTC"
+                try:
+                    timezone = ZoneInfo(timezone_name)
+                except ZoneInfoNotFoundError:
+                    timezone_name, timezone = "UTC", UTC
+                now = datetime.now(timezone)
             add_call(
                 "get_current_time",
                 {"timezone": timezone_name},
-                {"timezone": timezone_name, "iso": now.isoformat(), "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M:%S"), "weekday": now.strftime("%A")},
+                self._clock_result(now, timezone_name),
             )
         return context
 
@@ -5016,20 +5021,21 @@ class MVPService:
             "general": "先自然回应用户这句话本身；只有与问题直接相关时才补充一条资料背景。",
         }
         if focus == "food_or_drink":
-            # An everyday meal must fit the hour; the model is not told the
-            # time anywhere else in a food answer.
+            if speech_time.request_clock.get():
+                return contracts[focus] + "以发言时的分析员当地时间判断餐次。"
+            # Old clients without a device zone use the site clock.
             now = cls._food_or_drink_clock()
             return f"{contracts[focus]}现在是香港时间 {now:%H:%M}。"
         return contracts[focus]
 
     @staticmethod
     def _food_or_drink_clock(context: dict[str, Any] | None = None) -> datetime:
-        """Current Hong Kong time; tests pin it with ``context["local_now"]``."""
+        """Use the current device zone. Old clients retain the site clock."""
 
         value = (context or {}).get("local_now")
         if isinstance(value, datetime):
             return value
-        return datetime.now(ZoneInfo("Asia/Hong_Kong"))
+        return speech_time.local_now() or datetime.now(ZoneInfo("Asia/Hong_Kong"))
 
     def _runtime_logistics_index(self) -> dict[str, dict[str, Any]]:
         """Recover missing logistics-to-armor links in memory.
@@ -7469,6 +7475,42 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             return default
         return max(0.0, min(value, 1.0))
 
+    @staticmethod
+    def _clock_result(now: datetime, zone: str) -> dict[str, str]:
+        return {"timezone": zone, "iso": now.isoformat(), "date": now.strftime("%Y-%m-%d"),
+                "time": now.strftime("%H:%M:%S"), "weekday": now.strftime("%A")}
+
+    @classmethod
+    def _dispatched_content(cls, prompt: str, parts: list[dict] | None, now: datetime | None):
+        """Refresh the generated calendar, including an empty-output or guard retry.
+
+        The signed input and attached media are never changed. Only the model's
+        copy of the service-generated fields can cross a day or DST boundary.
+        """
+        if not now or '"today_context"' not in prompt:
+            return parts or prompt
+        try:
+            data = json.loads(prompt)
+        except (ValueError, RecursionError):
+            return parts or prompt
+        obj = data.get("original_request", data) if isinstance(data, dict) else None
+        if not isinstance(obj, dict) or not isinstance(obj.get("today_context"), dict) or not obj.get("character_id"):
+            return parts or prompt
+        calendar = _CHARACTER_IDENTITY.today(obj["character_id"], now)
+        changed = calendar != obj["today_context"]
+        obj["today_context"] = calendar
+        for item in (obj.get("tool_context") or {}).get("tool_results", []):
+            if item.get("name") == "get_current_time" and "result" in item:
+                item["result"] = cls._clock_result(now, getattr(now.tzinfo, "key", now.tzname() or "UTC"))
+                changed = True
+        if not changed:
+            return parts or prompt
+        fresh = json.dumps(data, ensure_ascii=False)
+        if not parts:
+            return fresh
+        return [{**item, "text": fresh} if item.get("type") == "text" and item.get("text") == prompt else item
+                for item in parts]
+
     def _call_model(
         self,
         system_prompt: str,
@@ -7498,11 +7540,12 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             max_tokens = 8192 if mode == "assistant" else 4096
         if max_tokens_override is not None:
             max_tokens = max(256, min(int(max_tokens_override), 8192))
+        local = speech_time.local_now()
         body: dict[str, Any] = {
             "model": model,
             "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content or user_prompt},
+                {"role": "system", "content": system_prompt + speech_time.note(local)},
+                {"role": "user", "content": self._dispatched_content(user_prompt, user_content, local)},
             ],
             "temperature": self._chat_temperature(mode),
             "max_tokens": max_tokens,
@@ -10753,18 +10796,18 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
 不写动作、神态、旁白，不用括号和表情符号，不发表情图。不要提到“语音”“录音”这些词本身，直接说你想说的。不超过 80 个字。
 """
         if active_channel == "text" and public_sticker_candidates:
-            # The public facade supplies a small deterministic, role-filtered
+            # The public facade supplies a small deterministic, context-matched
             # candidate set after applying the context probability and
             # cooldown gates. The model may still decline to send one.
             candidate_lines = "\n".join(
-                f"- asset_id={item.get('asset_id')}; caption={item.get('caption')}; tags={','.join(item.get('tags') or [])}; scope={item.get('candidate_scope') or 'generic'}"
+                f"- asset_id={item.get('asset_id')}; caption={item.get('caption')}; tags={','.join(item.get('tags') or [])}"
                 for item in public_sticker_candidates[:8]
                 if item.get("asset_id")
             )
             system_prompt += f"""
 
 【文字通讯可选表情】
-本轮最多发送一个表情，且只能从以下候选中选择；表情放在文字 message 之后。语境不合适时不要发送。不要输出文件名、URL 或路径，不要把 asset_id 写进可见文字；若发送，请返回 type=sticker、合法 asset_id 和简短 caption。
+像熟人聊天一样，合适时在文字 message 后接一张贴切的表情。可借用其他角色或装甲的图，保持自己的身份和口吻。严肃时不发。只用下列 type=sticker、asset_id、caption，编号和路径不写进正文。
 {candidate_lines}
 """
         if public_state_update_catalog:

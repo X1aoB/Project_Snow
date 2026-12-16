@@ -150,11 +150,11 @@ export class GroupStore {
   async removeRows(t,groupId) {for(const name of ['group_messages','group_records'])for(const row of await t.all(name))if(row.groupId===groupId)await t.delete(name,row[KEYS[name]]);}
   async remove(groupId) {return this.transaction(true,async t=>{await this.guard(t);await this.removeRows(t,groupId);await t.delete('groups',groupId);});}
   async clear(groupId) {return this.transaction(true,async t=>{await this.guard(t);const g=await t.get('groups',groupId);if(!g)return;await this.removeRows(t,groupId);Object.assign(g,{epoch:uuid(),summary:'',summaryThroughSeq:0,siteDay:null,segmentId:null,segmentStartDay:null,lastReadSeq:0,drafts:{},nextSeq:1,nextRoundSeq:1,lastMessageAt:null,updatedAt:stamp()});await t.put('groups',g);return g;});}
-  async begin(snapshot, { voiceMembers = [] } = {}) {
+  async begin(snapshot, { voiceMembers = [], revision } = {}) {
     const operation=assertSnapshot(snapshot),d=snapshot.envelope[operation];
     return this.transaction(true,async t=>{
       const meta=await this.guard(t),g=await t.get('groups',d.group_id);
-      if(!g||JSON.stringify(g.members)!==JSON.stringify(d.members)||JSON.stringify(g.formerMembers)!==JSON.stringify(d.former_members))throw Error('membership_changed');
+      if(!g||(revision!=null && revision!==g.membershipRevision)||JSON.stringify(g.members)!==JSON.stringify(d.members)||JSON.stringify(g.formerMembers)!==JSON.stringify(d.former_members))throw Error('membership_changed');
       if(await t.get('group_records',d.request_id))throw Error('request_id_conflict');
       if(t.hasPending?await t.hasPending():(await t.all('group_records')).some(pending))throw Error('subject_generation_busy');
       if(g.summaryThroughSeq!==d.summary_through_seq||(operation==='summary'&&(snapshot.dayContext?.continuity_decision||d.continuity_decision)!=='start_today'&&g.summary!==d.history_summary))throw Error('summary_changed');
@@ -167,6 +167,7 @@ export class GroupStore {
         if(d.communication_channel==='text' && voiceMembers.length)
           record.voiceMembers=g.members.filter(id=>voiceMembers.includes(id));
         if(g.nextRoundSeq!==d.round_seq)throw Error('invalid_group_history');
+        if(d.trigger==='proactive')record.beforeInvite={lastMessageAt:g.lastMessageAt,updatedAt:g.updatedAt};
         await t.put('group_messages',{id:d.request_id+':-1',groupId:g.groupId,seq:g.nextSeq++,roundSeq:g.nextRoundSeq++,channel:d.communication_channel,
           role:'user',characterId:null,contentBlocks:clone(d.content_blocks),...(d.trigger ? {trigger:d.trigger} : {}),...(d.quote ? {quote:clone(d.quote)} : {}),requestId:d.request_id,utteranceIndex:-1,status:'final',createdAt:now});
         if (!d.trigger || d.trigger === 'user') {
@@ -192,6 +193,24 @@ export class GroupStore {
       // A recovery response started before a stop may arrive after its acknowledgment.
       if(r.stopped&&terminal&&terminal.disposition!=='stopped')return {applied:false,record:r,group:g};
       const current=g.membershipRevision===token.membershipRevision,appended=[];
+      // Two devices may offer the same invitation. A confirmed pre-admission
+      // refusal must not upload a fictitious blank message and a failed round.
+      // Never discard an ambiguous outcome, a usage receipt or a delivered line.
+      const noCall = !usage || (usage.provider_calls===0 && usage.accounting_status==='no_call' && !usage.calls?.length);
+      if(current && r.beforeInvite && phase==='failed' && noCall && !r.usage && !r.committedSequences.length &&
+          ['rate_limit_exceeded','proactive_quiet','proactive_messages_disabled','record_session_changed','group_day_changed'].includes(errorCode)){
+        const marker=await t.get('group_messages',r.requestId+':-1');
+        if(marker?.trigger==='proactive' && !marker.contentBlocks.length && marker.seq+1===g.nextSeq &&
+            marker.roundSeq+1===g.nextRoundSeq && g.updatedAt===r.createdAt){
+          g.nextSeq--;g.nextRoundSeq--;
+          Object.assign(g,r.beforeInvite);
+          await t.delete('group_messages',marker.id);
+          await t.delete('group_records',r.requestId);
+          await t.put('groups',g);
+          return {applied:true,appended:[],group:g};
+        }
+      }
+      if(terminal || utterances.length)delete r.beforeInvite;
       r.updatedAt=stamp();r.committedSequences=[...new Set([...r.committedSequences,...sequences])].sort((a,b)=>a-b);
       if(phase){r.phase=phase;r.errorCode=errorCode;if(usage)r.usage=clone(usage);}
       if(terminal){r.phase=terminal.in_progress?'recovering':'committed';r.usage=clone(terminal.usage);r.errorCode=current?'':'membership_changed';

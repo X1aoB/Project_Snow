@@ -61,6 +61,7 @@ export function mountGatheringStage(host,options) {
     stage={presentUtterance:async()=>({applied:false}),setSpeaking(){},dispose(){fallback.remove();}};
   }
   return {stage,scope,waitForFirstFrame,
+    cue(characterId){if(!disposed)stage.cueSpeaker?.({...scope,characterId});},
     async present(record,u,live,{isCurrent=()=>true}={}){
       const d=record.snapshot.envelope.chat;
       if(disposed||!isCurrent()||!live||d.communication_channel!=='in_person'||d.gathering_id!==scope.sceneKey)return null;

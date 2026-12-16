@@ -38,7 +38,7 @@ test('1024 mesh UVs preserve half-pixel source offsets, rotated region and acces
   assert.equal(extra.offsetX,3);assert.equal(extra.originalWidth,53);assert.equal(extra.v,31/267);
 });
 function fixture(hasMouth=true){
-  const trace=[],slot=(name,alpha)=>({data:{name,color:{a:alpha}},color:{a:0}});
+  const trace=[],slot=(name,alpha)=>({data:{name,color:{a:alpha}},attachment:{name},color:{a:0}});
   const slots=[slot('rest',1),slot('native-talk',1),slot('hidden-variant',0)];
   const pose={skeleton:{slots},actor:{apply(s,t){trace.push(['apply',t]);s.slots.forEach((s,i)=>{s.color.a=i===0?1:0;});},
     trigger(name,t){trace.push(['trigger',name,t]);},cancel(t){trace.push(['cancel',t]);}},recipe:{trigger:'amused',duration:1.4},
@@ -61,6 +61,25 @@ test('a repeated expression restarts its gesture, and one that cannot be interru
   pose.actor.cancel=()=>{throw Error('animationName cannot be null.');};
   retriggerApproved(pose,{expressionState:'amused',live:true},3);
   assert.equal(trace.length,2);
+});
+test('021 and 024 detached talk slots use their native mesh or leave the resting lip in place',()=>{
+  const {pose,spine,slots}=fixture(),lip=slots[1],art={name:'zui_kaixin'};
+  Object.assign(lip.data,{attachmentName:'zui_kaixin',index:4});
+  lip.attachment=null;
+  lip.setAttachment=value=>{lip.attachment=value;};
+  pose.skeleton.getAttachment=()=>null;
+  applyApprovedPose(pose,spine,0,true);
+  assert.equal(slots[0].color.a,1);
+  const {findAnimation}=pose.data;
+  pose.skeleton.getAttachment=(index,name)=>index===4&&name===art.name?art:null;
+  pose.data.findAnimation=name=>({apply(...args){
+    assert.equal(lip.attachment,art);
+    findAnimation(name).apply(...args);
+  }});
+  applyApprovedPose(pose,spine,.25,true);
+  assert.deepEqual(slots.map(s=>s.color.a),[0,1,0]);
+  applyApprovedPose(pose,spine,.5,false);
+  assert.deepEqual(slots.map(s=>s.color.a),[1,0,0]);
 });
 test('speech borrows only native active mouth variants; action closes, absent mouth retains the face',()=>{
   const {trace,pose,spine,slots}=fixture();

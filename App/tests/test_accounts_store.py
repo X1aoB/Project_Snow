@@ -73,6 +73,54 @@ def stored_text(engine, prefix="acct_"):
                          for row in db.execute(text(f"SELECT * FROM {table}")))
 
 
+def test_room_schedule_is_private_and_stale_devices_cannot_turn_it_back_on(accounts):
+    from uuid import uuid4
+
+    user, other = sign_up(accounts).account_id, sign_up(accounts, "second@example.test").account_id
+    room = str(uuid4())
+    choose = accounts.set_group_speech
+    choose(user, "all", True, False, 0, 0)
+    choose(user, room, True, False, 120, 0)
+    choice = choose(user, room, False, True, 120, 1)
+    refused("group_speech_conflict", choose, user, room, True, False, 120, 1)
+    assert accounts.group_speech(user, room)[room] == choice
+    assert choice["muted"] and not choice["enabled"] and choice["revision"] == 2
+    assert set(accounts.group_speech(user, str(uuid4()))) == {"all"}
+    assert not accounts.group_speech(other)
+
+
+def test_auto_voice_preference_and_uncertain_dispatch_follow_the_account(accounts, clock):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    a, b = sign_up(accounts).account_id, sign_up(accounts, "second@example.test").account_id
+    assert accounts.voice_setting(a) == {"enabled": None, "revision": 0}
+    choose = accounts.set_voice_setting
+    assert choose(a, False, 0) == {"enabled": False, "revision": 1}
+    refused("voice_conflict", choose, a, True, 0)
+    ask = SimpleNamespace(character_id="test", voice_id="synthetic", request_id=str(uuid4()),
+                          utterance_index=1, delivery_id=str(uuid4()), automatic=True, manual_copy=False,
+                          reviewed_attempt="")
+    reserve = accounts.reserve_speech
+    refused("voice_automatic_off", reserve, a, ask)
+    assert not reserve(b, ask)
+    assert choose(a, True, 1)["enabled"] and not reserve(a, ask)
+    first = ask.delivery_id
+    ask.delivery_id = str(uuid4())
+    assert reserve(a, ask) == first
+    ask.automatic, ask.manual_copy = False, True
+    assert reserve(a, ask) == first  # explicit taps cannot override an uncertain dispatch
+    ask.reviewed_attempt = first
+    assert not reserve(a, ask)
+    assert reserve(a, ask) == ask.delivery_id
+    accounts.finish_speech(a, ask)
+    ask.delivery_id, ask.reviewed_attempt = str(uuid4()), ""
+    assert not reserve(a, ask)  # a deliberate copy on another device, after success
+    clock.pass_time(days=31)
+    assert accounts.cleanup()["acct_voice_dispatch"] == 2
+    assert accounts.voice_setting(a)["enabled"] and accounts.voice_setting(b)["enabled"] is None
+
+
 def test_one_address_is_one_account_and_nothing_identifying_is_stored_in_clear(accounts, engine):
     first = sign_up(accounts, "Some.One@Example.test")
     again = sign_up(accounts, "  some.one@EXAMPLE.TEST ")

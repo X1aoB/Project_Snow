@@ -10,11 +10,13 @@ from uuid import UUID
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from . import speech_time
 from .dialogue_core import GenerationBudget, GenerationBusy
 from .group_contracts import GROUP_V2_MAX_BYTES, GroupError, request_hash, validate_envelope
 from .group_delivery import (GroupGenerationBudget, GroupProgress, GroupDeliveryJournal, GroupRoundStopped,
                              durable_document, empty_group_document, packet, public_result)
 from .group_generation import GroupService, usage_receipt
+from .group_conversation import greeting
 from .group_memory import attach_group_memories, prepare_group_memories, private_echo
 from .group_protocol_v2 import apply_continuity, required_features, round_segment, site_now
 from .group_logging import LOGGER
@@ -58,11 +60,24 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
     app.state.group_service = service
     admission_lock = asyncio.Lock()
 
-    async def require_group_enabled(subject):
+    async def group_interval(subject, room, account_id, requested):
+        if speech_time.quiet_now():
+            raise GroupError("proactive_quiet", 409)
         if not await store.call("proactive_allowed", subject, "group"):
             raise GroupError("proactive_messages_disabled", 403)
+        if not account_id:
+            return requested
+        gate = app.state.account_gate
+        choices = await gate.runtime.run(gate.accounts.group_speech, account_id, room)
+        choice = choices.get(room, {})
+        if (not choices.get("all", {}).get("enabled", True) or choice.get("muted")
+                or not choice.get("enabled", True) or choice.get("minutes", 0) != requested):
+            raise GroupError("proactive_messages_disabled", 403)
+        if requested and int(site_now().timestamp() * 1000) < choice["changed_ms"] + requested * 60_000:
+            raise GroupError("proactive_quiet", 409)
+        return requested
 
-    async def run(data, operation, prepared, spec, claims, subject, digest, cache_id, admitted):
+    async def run(data, operation, prepared, spec, claims, subject, digest, cache_id, admitted, account_id, requested):
         progress=prepared.get("progress")
         if progress:
             speakers=len(prepared["candidates"])
@@ -96,10 +111,9 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
             if operation == "chat":
                 await store.call("consume_limits", subject, [("chat_hour", "hour", 120)])
             if data.get("trigger") == "proactive":
-                await require_group_enabled(subject)
-                await store.call("consume_limits", subject, [
-                    ("group_proactive", "day", 2), ("gpr:" + str(UUID(data["group_id"])), "day", 1)
-                ], now=site_now())
+                room = str(UUID(data["group_id"]))
+                minutes = await group_interval(subject, room, account_id, requested)
+                await store.call("reserve_group_round", subject, room, minutes, now=site_now())
             admitted.set_result(None)
 
             async def charge(purpose=None,character_id=None):
@@ -108,7 +122,7 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 if summary_control and background_summaries.get(subject) is summary_control:
                     background_summaries.pop(subject, None)
                 if data.get("trigger") == "proactive":
-                    await require_group_enabled(subject)
+                    await group_interval(subject, room, account_id, requested)
                 if progress:
                     await progress.reserve(purpose,character_id)
                 else:
@@ -276,9 +290,27 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 features = getattr(settings, "group_features", ())
                 if v2 and (not features or (operation == "chat" and not set(required_features(data)) <= set(features))):
                     raise GroupError("group_feature_disabled", 503)
+                account_id, requested = "", 0
+                if data.get("trigger") == "proactive":
+                    session = getattr(request.state, "account", None)
+                    stamp = request.headers.get("X-Snow-Record-Session")
+                    if stamp is not None and stamp != (session.session_id if session else "guest"):
+                        raise GroupError("record_session_changed", 409)
+                    if session:
+                        if session.closing:
+                            raise GroupError("proactive_messages_disabled", 403)
+                        account_id = session.account_id
+                    interval = request.headers.get("X-Snow-Group-Interval", "0")
+                    if interval not in {"0", "120", "240", "360", "720"}:
+                        raise GroupError("invalid_request", 422)
+                    requested = int(interval)
                 execution = deepcopy(data)
                 metadata = apply_continuity(execution, operation, site_now()) if v2 else {}
                 if v2:
+                    if operation == "chat" and greeting(execution):
+                        # Old clients may attach personal letters and past rounds
+                        # to an empty greeting. Keep them out of the new scene.
+                        execution.update(memories={}, recent_history=[], history_summary="", quote=None)
                     service.resolve_stickers(execution, operation)
                 prepared = service.prepare(execution, operation, subject, v2=v2)
                 if v2:
@@ -294,7 +326,7 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                                     raise GroupError("invalid_group_participants")
                             prepared["gathering_location"] = current if data["location"] == "当前位置" else data["location"]
                         prepared["allow_stickers"] = "stickers" in features
-                        prepared["shared_memories"] = prepare_group_memories(settings, subject, data)
+                        prepared["shared_memories"] = prepare_group_memories(settings, subject, execution)
                         if data.get("memories"):
                             prepared["private_echo"] = lambda speaker, text: private_echo(settings, subject, data, speaker, text)
                 spec = provider_spec(data["provider"], settings.enabled_providers)
@@ -337,7 +369,7 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 else:
                     progress=None
                 admitted = asyncio.get_running_loop().create_future()
-                job = asyncio.create_task(run(execution, operation, prepared, spec, claims, subject, digest, cache_id, admitted))
+                job = asyncio.create_task(run(execution, operation, prepared, spec, claims, subject, digest, cache_id, admitted, account_id, requested))
                 chat_jobs[cache_id] = job
                 def forget(completed):
                     if progress:

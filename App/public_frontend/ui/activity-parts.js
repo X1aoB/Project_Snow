@@ -25,7 +25,10 @@ export function lineNodes(ctx, lines) {
   return h("div.play-lines", {}, lines.flatMap(({ cid, text, beat }, i) => [
     beat && h("p.play-beat", {}, beat),
     h("div.play-line", { dataset: { me: !cid }, style: { "--index": Math.min(i, 5) } },
-    cid && person(ctx, cid), h("div", {}, h("small", {}, cid ? ctx.name(cid) : "我"), h("p", {}, text)))]));
+    cid && person(ctx, cid), h("div", {}, h("small", {}, cid ? ctx.name(cid) : "我"), h("p", {}, text),
+      cid && lines[i].requestId && h("span.play-audio", {
+        dataset:{messageId:lines[i].requestId + ":" + (lines[i].utteranceIndex || 0)}
+      })))]));
 }
 export function needsLine(ctx, kind) {
   const { host } = ctx;

@@ -19,7 +19,8 @@ LOGGER = logging.getLogger("snow.public")
 UPKEEP_SECONDS = 15 * 60
 # Any constant works; it only has to be the same in every worker process.
 _UPKEEP_LOCK = 0x534E4F57
-_REVISIONS = ("20261207_0014_accounts_v1", "20261207_0015_chat_sync_v1", "20261213_0018_voice_collection")
+_REVISIONS = ("20261207_0014_accounts_v1", "20261207_0015_chat_sync_v1", "20261213_0018_voice_collection",
+              "20261216_0019_voice_settings", "20261216_0020_group_speech")
 
 
 def create_local_schema(engine) -> None:

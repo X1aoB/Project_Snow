@@ -13,9 +13,11 @@ import re
 
 from . import story_annotations
 from .dialogue_turn import parse_turn_frame
+from . import speech_time
 from .group_speaker import block_text, speaker_guard, speaker_history
 from .group_protocol_v2 import normalize_sticker, priority_speakers
 from .dialogue_core import GenerationBudget, GenerationBudgetExceeded
+from . import group_conversation as turns
 from .group_contracts import EXPRESSIONS, MOTIONS, GroupError
 from .mvp_policy import MVP_CHARACTERS, MVP_DIALOGUE_ALIASES
 from .public_contracts import StatePayload
@@ -355,7 +357,14 @@ class GroupService:
             candidates = [cid for cid in scope if cid in available]
             if not candidates:
                 raise GroupError("group_members_unavailable", 503, "character_data")
-            required = [cid for cid in addressed_speakers(data, registry) if cid in available]
+            if turns.natural(data):
+                required = turns.natural_targets(data, registry, scope)
+                if len(required) > 3:
+                    raise GroupError("group_call_limit")
+                if not set(required) <= set(candidates):
+                    raise GroupError("group_mention_unavailable", 503, "character_data")
+            else:
+                required = [cid for cid in addressed_speakers(data, registry) if cid in available]
         else:
             candidates = select_candidates(data, registry, available)
             required = []
@@ -371,7 +380,7 @@ class GroupService:
         return {**self.sources.card(cid, True), **rules}, guard
 
     async def context(self, data, prepared, *, public_cards=None, reviewed_relations=None, shared_sources=None):
-        query = block_text(data["content_blocks"])
+        query = block_text(data["content_blocks"]) or prepared.get("gathering_location") or data.get("topic", "")
         tasks = {asyncio.create_task(asyncio.to_thread(self.sources.evidence, cid, query, data["communication_channel"])): cid for cid in prepared["candidates"]}
         profiles = {cid: asyncio.create_task(asyncio.to_thread(self._speaker_profile, cid, data), name="group-profile")
                     for cid in prepared["candidates"]}
@@ -460,8 +469,9 @@ class GroupService:
         stickers = {}
         if prepared.get("allow_stickers") and data["communication_channel"] == "text":
             stickers = {cid: self.sticker_options(cid, data) for cid in prepared["candidates"]}
-            context["sticker_candidates"] = stickers
-            system += "全轮最多有一位角色可将自己的候选贴纸作为一条发言，只能使用该角色目录中给出的 asset_id。该条只含一个 {type:sticker,asset_id:目录编号} 块。"
+            if any(stickers.values()):
+                context["sticker_candidates"] = {cid: choices for cid, choices in stickers.items() if choices}
+                system += "接梗或回应心情时，全轮最多一位从自己收到的候选里发一张贴纸。借图不改变身份。该条只含一个 {type:sticker,asset_id:目录编号} 块。"
         if data.get("trigger") == "proactive":
             system += "这是角色主动开启的一轮。仅根据已有群话题、时间和群里说过的内容自然开口。没有用户新发言，不编造共同经历或分析员的近况。"
         registry = self.sources.registry()
@@ -475,7 +485,7 @@ class GroupService:
                 prompt["repair"] = {"failure": failure, "remaining_calls": 1}
             try:
                 raw, receipt = await simple_completion(spec, api_key, data["model"], client=client,
-                    reasoning_effort=data.get("reasoning_effort"), system_prompt=system,
+                    reasoning_effort=data.get("reasoning_effort"), system_prompt=system + speech_time.note(),
                     user_prompt=json.dumps(prompt, ensure_ascii=False), max_tokens=7500,
                     max_provider_http_calls=budget.max_provider_calls - budget.provider_calls)
                 receipts.append(receipt)

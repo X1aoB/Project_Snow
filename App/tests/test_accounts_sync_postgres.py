@@ -179,7 +179,7 @@ def test_legacy_tables_stay_append_only_and_mail_worker_cannot_read_archives(acc
             db.execute(text(statement))
     with engine.connect() as db:
         private = [name for name in inspect(db).get_table_names() if name.startswith(("acct_", "sync_", "vp_"))]
-        assert len(private) == 28 and "acct_voice" in private
+        assert len(private) == 31 and {"acct_group_speech", "acct_voice", "acct_voice_setting", "acct_voice_dispatch"} <= set(private)
         for name in set(private) - {"acct_mail"}:
             assert not db.execute(text("SELECT has_table_privilege(:r, :t, 'SELECT,INSERT,UPDATE,DELETE') "
                                        "OR has_any_column_privilege(:r, :t, 'SELECT,INSERT,UPDATE')"), {"r": MAIL_WORKER, "t": name}).scalar_one(), name
@@ -211,8 +211,60 @@ def test_the_mail_worker_delivers_codes_with_its_own_role(accounts, database):  
         worker.dispose()
 
 
+@pytest.mark.parametrize("legacy_package", ["1f8828b01fbd8e5d3d2225385c69b779e54efd5f"], indirect=True)
+def test_200_voice_and_room_preferences_expand_without_touching_accounts(database, legacy_package, clock):  # noqa: F811
+    """Run the exact preceding 2.0.0 account store on both sides of 0019 and 0020."""
+    from importlib import import_module
+    from types import SimpleNamespace
+    from backend.snow_app.accounts.keys import KeyRing
+
+    migrate(database, "20261213_0018")
+    schema = signature(database)
+    package = legacy_package.__package__
+    old_keys = import_module(package + ".accounts.keys").KeyRing(OLD_KEY)  # noqa: F405
+    old_type = import_module(package + ".accounts.store").AccountStore
+    old = old_type(database, old_keys, clock=clock)
+    visitor = sign_up(old)
+    user = visitor.account_id
+    shelf = old.put_voice(user, api_key="synthetic-separate", lifetime_ms=86400000)
+    migrate(database, "20261216_0019")
+    assert old.resolve(visitor.token) and old.voice(user) == shelf
+    current = AccountStore(database, KeyRing(OLD_KEY), clock=clock)  # noqa: F405
+    assert current.voice(user) == shelf and current.voice_setting(user)["enabled"] is None
+    current.set_voice_setting(user, True, 0)
+
+    migrate(database, "20261216_0020")
+    migrate(database)
+    expanded = signature(database)
+    assert {name: expanded[name] for name in schema} == schema
+    assert set(expanded) - set(schema) == {"acct_voice_setting", "acct_voice_dispatch", "acct_group_speech"}
+    room = str(uuid4())
+    current.set_group_speech(user, room, True, False, 120, 0)
+    sentence = str(uuid4())
+    gate = threading.Barrier(4)
+
+    def speak(_):
+        ask = SimpleNamespace(character_id="test", voice_id="synthetic", request_id=sentence,
+                              utterance_index=0, delivery_id=str(uuid4()), automatic=True, manual_copy=False,
+                              reviewed_attempt="")
+        gate.wait(timeout=10)
+        return ask.delivery_id, current.reserve_speech(user, ask)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        attempts = list(pool.map(speak, range(4)))
+    winner, = [attempt for attempt, previous in attempts if not previous]
+    assert [previous for _, previous in attempts if previous] == [winner] * 3
+    again = old_type(database, old_keys, clock=clock)
+    again.cleanup()
+    assert again.resolve(visitor.token) and again.voice(user) == shelf
+    assert current.voice_setting(user) == {"enabled": True, "revision": 1}
+    assert current.group_speech(user, room)[room]["minutes"] == 120
+    with database.connect() as db:
+        assert db.execute(text("SELECT COUNT(*) FROM acct_voice_dispatch")).scalar_one() == 1
+
+
 def test_old_releases_keep_working_before_and_after(database, legacy_package, tmp_path, clock):  # noqa: F811
-    """1.4.1 is what production runs and what a rollback returns to."""
+    """Keep the earlier 1.4.1 data migration and rollback path covered."""
     from backend.snow_app.accounts.keys import KeyRing
     from backend.snow_app.chat_sync.objects import DirectoryObjectStore
     from backend.snow_app.chat_sync.store import SyncStore
@@ -229,7 +281,8 @@ def test_old_releases_keep_working_before_and_after(database, legacy_package, tm
     assert {table: after[table] for table in before} == before
     assert set(after) - set(before) == {
         "acct_account", "acct_identity", "acct_password", "acct_passkey", "acct_recovery_code", "acct_session",
-        "acct_challenge", "acct_mail", "acct_used_challenge", "acct_consent", "acct_line", "acct_voice", "sync_object", "sync_space",
+        "acct_challenge", "acct_mail", "acct_used_challenge", "acct_consent", "acct_line", "acct_voice", "acct_voice_setting",
+        "acct_voice_dispatch", "acct_group_speech", "sync_object", "sync_space",
         "sync_stream", "sync_block", "vp_account_wallet", "vp_refund_request", "vp_day_close", "acct_admin", "vp_transfer"}
 
     keys = KeyRing(OLD_KEY)  # noqa: F405

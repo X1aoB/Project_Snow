@@ -550,6 +550,97 @@ class AccountStore:
         secret = json.loads(self.keys.open("line", account_id, row["key_id"], row["secret_cipher"]))
         return {**secret, "provider": row["provider"], "exp": row["expires_ms"] // 1000}
 
+    def group_speech(self, account_id: str, room: str = "") -> dict:
+        with self._begin() as db:
+            rows = self._rows(db, "SELECT room,enabled,muted,minutes,revision,changed_ms FROM acct_group_speech "
+                              "WHERE account_id=:a" + (" AND room IN ('all',:room)" if room else ""),
+                              a=account_id, room=room)
+            return {row["room"]: {"enabled": bool(row["enabled"]), "muted": bool(row["muted"]),
+                                  "minutes": row["minutes"], "revision": row["revision"],
+                                  "changed_ms": row["changed_ms"]} for row in rows}
+
+    def set_group_speech(self, account_id, room, enabled, muted, minutes, revision):
+        now = self.now_ms()
+        with self._begin("group_speech_conflict") as db:
+            params = dict(a=account_id, room=room, enabled=enabled, muted=muted, m=minutes, v=revision, now=now)
+            if not revision:
+                lock = " FOR UPDATE" if db.dialect.name == "postgresql" else ""
+                db.execute(text("SELECT 1 FROM acct_account WHERE account_id=:a" + lock), params)
+                if room != "all" and db.execute(text("SELECT COUNT(*) FROM acct_group_speech "
+                        "WHERE account_id=:a AND room<>'all'"), params).scalar_one() >= 256:
+                    raise AccountError("group_speech_full")
+                changed = db.execute(text("INSERT INTO acct_group_speech "
+                        "(account_id,room,enabled,muted,minutes,revision,changed_ms) "
+                        "VALUES (:a,:room,:enabled,:muted,:m,1,:now) ON CONFLICT (account_id,room) DO NOTHING"), params)
+            else:
+                changed = db.execute(text("UPDATE acct_group_speech SET enabled=:enabled,muted=:muted,"
+                        "minutes=:m,revision=revision+1,changed_ms=:now "
+                        "WHERE account_id=:a AND room=:room AND revision=:v"), params)
+            if not changed.rowcount:
+                raise AccountError("group_speech_conflict")
+        return {"enabled": enabled, "muted": muted, "minutes": minutes,
+                "revision": revision + 1, "changed_ms": now}
+
+    def voice_setting(self, account_id: str) -> dict:
+        with self._begin() as db:
+            row = self._rows(db, "SELECT automatic,revision FROM acct_voice_setting WHERE account_id=:a",
+                             a=account_id).first()
+            # No choice yet: respect an existing off switch on a pre-upgrade device.
+            return {"enabled": bool(row["automatic"]), "revision": row["revision"]} if row else {"enabled": None, "revision": 0}
+
+    def set_voice_setting(self, account_id: str, enabled: bool, revision: int) -> dict:
+        with self._begin("voice_conflict") as db:
+            params = {"a": account_id, "enabled": enabled, "v": revision}
+            if revision:
+                changed = db.execute(text("UPDATE acct_voice_setting SET automatic=:enabled,revision=revision+1 "
+                                          "WHERE account_id=:a AND revision=:v"), params)
+            else:
+                changed = db.execute(text("INSERT INTO acct_voice_setting (account_id,automatic,revision) "
+                                          "VALUES (:a,:enabled,1) ON CONFLICT (account_id) DO NOTHING"), params)
+            if not changed.rowcount:
+                raise AccountError("voice_conflict")
+        return {"enabled": enabled, "revision": revision + 1}
+
+    @staticmethod
+    def _speech_hash(payload) -> str:
+        return hashlib.sha256(json.dumps([payload.character_id, payload.request_id, payload.utterance_index,
+                                         payload.voice_id], separators=(",", ":")).encode()).hexdigest()
+
+    def finish_speech(self, account_id: str, payload) -> None:
+        with self._begin() as db:
+            self._rows(db, "UPDATE acct_voice_dispatch SET served=TRUE "
+                           "WHERE account_id=:a AND line_hash=:h AND attempt=:attempt",
+                       a=account_id, h=self._speech_hash(payload), attempt=payload.delivery_id)
+
+    def reserve_speech(self, account_id: str, payload) -> str:
+        """Reserve before calling the vendor. A timeout never frees an uncertain purchase."""
+        key = self._speech_hash(payload)
+        with self._begin() as db:
+            # Cross-device disable wins even when the other window still has an old UI.
+            if payload.automatic:
+                row = self._rows(db, "SELECT automatic FROM acct_voice_setting WHERE account_id=:a",
+                                 a=account_id).first()
+                if row and not row["automatic"]:
+                    raise AccountError("voice_automatic_off")
+            if not payload.delivery_id:  # legacy clients lack delivery receipts
+                return ""
+            now = self.now_ms()
+            args = dict(a=account_id, h=key, attempt=payload.delivery_id,
+                        previous=payload.reviewed_attempt if not payload.automatic else "",
+                        intentional=payload.manual_copy and not payload.automatic,
+                        now=now, expires=now + 30 * 86_400_000)
+            reserved = db.execute(text(
+                "INSERT INTO acct_voice_dispatch (account_id,line_hash,attempt,expires_ms) VALUES (:a,:h,:attempt,:expires) "
+                "ON CONFLICT (account_id,line_hash) DO UPDATE SET attempt=:attempt,expires_ms=:expires,served=FALSE "
+                "WHERE acct_voice_dispatch.expires_ms<=:now OR "
+                "(acct_voice_dispatch.attempt<>:attempt AND "
+                "(acct_voice_dispatch.attempt=:previous OR (:intentional AND acct_voice_dispatch.served)))"), args)
+            if reserved.rowcount:
+                return ""
+            row = self._rows(db, "SELECT attempt FROM acct_voice_dispatch WHERE account_id=:a AND line_hash=:h",
+                             a=account_id, h=key).one()
+            return row["attempt"]
+
     def put_voice(self, account_id: str, *, api_key: str = "", linked_line: str = "", lifetime_ms: int = 0) -> dict:
         """A link stores a reference, never a second copy of the current model credential."""
         if bool(api_key) == bool(linked_line):
@@ -701,7 +792,8 @@ class AccountStore:
     def cleanup(self) -> dict[str, int]:
         with self._begin() as db:
             return {table: db.execute(text(f"DELETE FROM {table} WHERE expires_ms<=:now"), {"now": self.now_ms()}).rowcount
-                    for table in ("acct_session", "acct_challenge", "acct_mail", "acct_used_challenge", "acct_line", "acct_voice")}
+                    for table in ("acct_session", "acct_challenge", "acct_mail", "acct_used_challenge", "acct_line", "acct_voice",
+                                  "acct_voice_dispatch")}
 
     def reseal(self, limit: int = 200) -> int:
         """Move rows sealed by an older host key to the current one; repeat until it returns 0."""

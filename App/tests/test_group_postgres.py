@@ -38,10 +38,10 @@ def migrate(engine):
 
 
 @pytest.fixture
-def legacy_package(tmp_path,monkeypatch):
-    """Import 1.4.1 and its own relative dependencies under a distinct package name."""
+def legacy_package(tmp_path,monkeypatch,request):
+    """Load a prior release and its relative dependencies in a distinct package."""
     root=Path(__file__).resolve().parents[2]
-    snapshot=subprocess.check_output(["git","archive",BASE,"App/backend/snow_app"],cwd=root)
+    snapshot=subprocess.check_output(["git","archive",getattr(request, "param", BASE),"App/backend/snow_app"],cwd=root)
     package_name="legacy_snow_"+uuid4().hex
     directory=tmp_path/package_name
     prefix="App/backend/snow_app/"
@@ -82,6 +82,8 @@ def test_group_preserves_141_migrations_and_only_known_additions_follow():
         "App/migrations/versions/20261208_0016_voice_finance.py",
         "App/migrations/versions/20261208_0017_api_role.py",
         "App/migrations/versions/20261213_0018_voice_collection.py",
+        "App/migrations/versions/20261216_0019_voice_settings.py",
+        "App/migrations/versions/20261216_0020_group_speech.py",
     ])
     for name in baseline:
         original = subprocess.check_output(["git", "show", BASE + ":" + name], cwd=root)
@@ -110,14 +112,39 @@ def test_local_postgres_helper_rejects_foreign_or_unowned_cluster(tmp_path):
         assert result.returncode and "ownership/options mismatch" in result.stderr
 
 
+def test_two_devices_racing_across_midnight_share_one_group_slot(database):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from backend.snow_app.public_store import RateLimitExceeded
+
+    migrate(database)
+    group = str(uuid4())
+    store = PublicStore("", engine=database)
+    start = Barrier(2)
+
+    def reserve(now):
+        start.wait(timeout=12)
+        try:
+            store.reserve_group_round("synthetic", group, 120, now=now)
+            return True
+        except RateLimitExceeded:
+            return False
+
+    midnight = datetime(2026, 12, 31, tzinfo=UTC)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        accepted = list(pool.map(reserve, [midnight - timedelta(seconds=1), midnight]))
+    assert sum(accepted) == 1
+
+
 def test_old_new_old_namespaces_and_schema_unchanged(database,legacy_package):
     migrate(database)
     old = legacy_package.PublicStore("",engine=database); before = signature(database)
     durable_v2 = {}
     with database.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261213_0018"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261216_0020"
     assert "public_voice_survey_response" in before
-    assert not any("group" in table for table in before)
+    assert {table for table in before if "group" in table} == {"acct_group_speech"}
     request = envelope(); rid = request["chat"]["request_id"]
     assert old.claim_request(rid, "synthetic-subject", "old-v1-hash")[0] == "claimed"
     old.complete_request(rid, {"answer": "合成旧版单聊", "content_blocks": [{"type": "message", "text": "合成旧版单聊"}]})
