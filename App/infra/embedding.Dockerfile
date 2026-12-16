@@ -70,17 +70,20 @@ CMD ["python", "-m", "uvicorn", "embedding_service:app", "--host", "0.0.0.0", "-
 
 # BuildKit uses the approved model and Python environment for this security update.
 # The complete source recipe remains available with --target source-runtime.
-FROM ghcr.io/x1aob/project_snow-embedding@sha256:74b53c43c062386b6b83e534499a8f4a0adab664579d7179844803bfae90a3ca AS patched-runtime
+FROM ghcr.io/x1aob/project_snow-embedding@sha256:fd1e3313ae62712ee96b83ad89bbfdab8fb98e9df55741343da297deae482593 AS patched-runtime
 
 # CI supplies the fingerprint of the current build context with --label.
 LABEL io.project-snow.embedding-inputs-sha256=""
 USER root
 RUN set -eu; \
-    other_packages() { dpkg-query -W -f='${Package} ${Architecture} ${Version}\n' | sed -E '/^(libc6|libc-bin|libssl3t64|openssl|openssl-provider-legacy) /d'; }; \
+    other_packages() { dpkg-query -W -f='${Package} ${Architecture} ${Version}\n' | sed -E '/^(login[.]defs|passwd) /d'; }; \
     before="$(other_packages)"; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade --no-install-recommends --no-remove \
-        libc6 libc-bin libssl3t64 openssl openssl-provider-legacy; \
+        login.defs passwd; \
+    for package in login.defs passwd; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.17.5-0+deb13u1'; \
+    done; \
     for package in libc6 libc-bin; do \
         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.41-12+deb13u6'; \
     done; \
