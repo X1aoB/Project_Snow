@@ -126,11 +126,16 @@ class PublicSecurityTests(TestCase):
         self.assertEqual(
             base,
             "ghcr.io/x1aob/project_snow-embedding@sha256:"
-            "74b53c43c062386b6b83e534499a8f4a0adab664579d7179844803bfae90a3ca AS patched-runtime",
+            "fd1e3313ae62712ee96b83ad89bbfdab8fb98e9df55741343da297deae482593 AS patched-runtime",
         )
         self.assertIn('LABEL io.project-snow.embedding-inputs-sha256=""', instructions)
         self.assertIn("--only-upgrade --no-install-recommends --no-remove", instructions)
-        self.assertIn("libc6 libc-bin libssl3t64 openssl openssl-provider-legacy;", instructions)
+        self.assertIn("login.defs passwd;", instructions)
+        self.assertIn("for package in login.defs passwd; do", instructions)
+        self.assertIn("ge '1:4.17.5-0+deb13u1'", instructions)
+        self.assertIn("/^(login[.]defs|passwd) /d", instructions)
+        self.assertIn("for package in libc6 libc-bin; do", instructions)
+        self.assertIn("for package in libssl3t64 openssl openssl-provider-legacy; do", instructions)
         self.assertIn("ge '2.41-12+deb13u6'", instructions)
         self.assertIn("ge '3.5.10-1~deb13u1'", instructions)
         self.assertIn("dpkg --compare-versions", instructions)
