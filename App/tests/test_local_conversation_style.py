@@ -35,8 +35,9 @@ def test_opening_passes_the_turn_without_faking_input_or_repeating_a_speaker():
     assert not data["content_blocks"]
     for line in result:
         cid = line["character_id"]
-        prompt, _ = speaker_prompt(data, cid, registry, list(registry), [])
-        assert "主动招呼" in prompt and DIRECTION[registry[cid]["name"]] in prompt
+        prompt, audience = speaker_prompt(data, cid, registry, list(registry), [])
+        assert "主动招呼" in prompt and "不要带入主动来信" in prompt
+        assert "audience.delivery" in prompt and DIRECTION[registry[cid]["name"]] in audience["delivery"]
         assert line["content_blocks"][0]["text"] == MOMENTS[registry[cid]["name"]][0]
 def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tmp_path, monkeypatch):
     """Run the real prompt, adapter and validation with an in-memory HTTP transport."""
@@ -86,7 +87,9 @@ def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tm
                 system=calls[0]["messages"][0]
                 assert system["role"]=="system"
                 assert (DIRECTION["芬妮"] in system["content"])==active
-                assert ("陪伴可以只是一句回应" in system["content"])==active
+                user=json.loads(calls[0]["messages"][1]["content"])
+                assert ("陪伴可以只是一句回应" in user.get("delivery_hint", ""))==active
+                assert "陪伴可以只是一句回应" not in system["content"]
                 assert DIRECTION["里芙"] not in system["content"]
                 assert calls[0]["model"]==model
     finally:

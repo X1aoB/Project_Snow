@@ -1,4 +1,5 @@
 """Public usage attached to one operation. The browser aggregates receipts by request ID."""
+from .cache_usage import cache_counts
 from .public_security import redact_sensitive_text
 
 
@@ -16,6 +17,8 @@ def usage(raw, *, provider, model, kind, calls=None):
         result[key] = canonical if canonical is not None else count(raw.get(alias))
         if alias in raw:
             result[alias] = count(raw[alias])
+    if result["provider_calls"] != 0:
+        result.update(cache_counts(raw))
     return result
 
 

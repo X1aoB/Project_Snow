@@ -78,7 +78,7 @@ export async function usagePage(host) {
       }
       return;
     }
-    let unknown = false;
+    let unknown = false, hits = 0, misses = 0;
     for (const key of days) {
       const column = { key, mine: 0, hers: 0 };
       for (const item of await logic.usage.byOwner(key)) {
@@ -86,6 +86,8 @@ export async function usagePage(host) {
         total.calls += calls;
         total.tokens += item.tokens || 0;
         total.hers += hers;
+        hits += item.cache?.hit || 0;
+        misses += item.cache?.miss || 0;
         unknown ||= item.partial;
         owners.set(id, total);
         column.mine += calls - hers;
@@ -100,6 +102,9 @@ export async function usagePage(host) {
     if (mine !== revision) return;
     body.replaceChildren(h("div.hero", {}, h("div", {}, h("small", {}, "调用次数"), h("b", {}, calls.toLocaleString("zh-CN")), h("small", {}, `你发起 ${calls - hers} · 她们发起 ${hers}`)), h("div", {}, h("small", {}, "Tokens"), h("b", {}, short(tokens)), h("small", {}, unknown ? "有几次厂商没有返回用量，没算进去" : "输入和输出合计")),
       h("div", {}, h("small", {}, "聊得最多"), h("b", {}, rows.length ? named(rows[0]) : "还没有"), h("small", {}, rows.length ? `${rows[0].calls} 次 · ${short(rows[0].tokens)} Tokens` : "去找她们聊聊吧"))),
+    hits + misses ? h("p.note", {},
+      `输入缓存命中率 ${(100 * hits / (hits + misses)).toFixed(1)}% · 命中 ${hits.toLocaleString("zh-CN")} · 未命中 ${misses.toLocaleString("zh-CN")} Tokens。仅统计线路返回了缓存明细的输入。`)
+      : calls ? h("p.note", {}, "这段时间没有可用的输入缓存明细。") : "",
     count > 1 ? chart(columns) : "", rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "和谁"), h("th.r", {}, "调用"), h("th.r", {}, "Tokens"), h("th.r", {}, "她们发起"))),
       h("tbody", {}, rows.map(item => h("tr", {}, h("td", {}, h("span.w", {}, picture(item), named(item))), h("td.r", {}, item.calls.toLocaleString("zh-CN")), h("td.r", {}, short(item.tokens)), h("td.r", {}, String(item.hers))))))) : h("p.none", {}, "这段时间没有调用过线路。"));
     host.bindAvatarImages(body);

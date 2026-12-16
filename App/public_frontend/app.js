@@ -415,11 +415,7 @@ async function operationReceipt(characterId, requestId, createdAt, source, usage
   if (!usage || typeof usage !== "object") return null;
   const key = `operation_usage_v1:${source}:${characterId}:${requestId}`;
   const prior = await storeGet("app_state", key);
-  const fields = {};
-  for (const field of ["provider_calls","input_tokens","output_tokens","prompt_tokens","completion_tokens","total_tokens"]) {
-    const values = [usage[field], prior?.usage?.[field]].filter(n => Number.isSafeInteger(n) && n >= 0);
-    fields[field] = values.length ? Math.max(...values) : null;
-  }
+  const fields = (await featureModule()).receiptFields(usage, prior?.usage);
   return {key, characterId, requestId, createdAt: prior?.createdAt || createdAt, source, usage: fields,
     model: typeof usage.model === "string" ? usage.model.slice(0, 200) : prior?.model || ""};
 }

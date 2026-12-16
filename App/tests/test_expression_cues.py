@@ -27,7 +27,10 @@ def test_replay_compatibility_and_contextual_expression_choice():
     for compact in (False, True):
         prompt = model._system_prompt(tess, None, communication_channel="in_person",
                                       continuity_card=card, dialogue_v2=compact)
-        assert "gentle_smile → relieved → relieved" in prompt
+        assert "gentle_smile → relieved → relieved" in expression_direction(card["recent_expressions"])
+        assert "continuity_card.recent_expressions" in prompt
+        assert prompt == model._system_prompt(tess, None, communication_channel="in_person",
+                                              continuity_card={}, dialogue_v2=compact)
         assert "心情延续时可以保持" in prompt and "羞意可以用 embarrassed" in prompt
         assert "放下担忧才用 relieved" in prompt
     assert "刚才的表情" not in model._system_prompt(tess, None, communication_channel="text", continuity_card=card)

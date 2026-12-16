@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 import httpx
 import pytest
@@ -88,8 +89,23 @@ def test_browser_to_real_connector_through_offline_app_server(visitor, site):
     proc = subprocess.Popen([shutil.which("node"), str(root / "public_frontend/downloads/snow-codex-connector.mjs"),
                              "--allow-local", "--site", site.origin, "--codex",
                              str(root / "tests/fixtures/subscription_app_server.mjs")],
-                            env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # Do not close a pipe before the CLI has even finished its version, config,
+    # account and model checks. Measure browser pairing from the actual prompt.
+    ready = threading.Event()
+
+    def read_prompt():
+        marker = "配对码：".encode()
+        tail = b""
+        while chunk := proc.stdout.read1(1024):
+            if marker in tail + chunk:
+                ready.set()
+            tail = (tail + chunk)[-len(marker):]
+
+    reader = threading.Thread(target=read_prompt, daemon=True)
+    reader.start()
     try:
+        assert ready.wait(timeout=30), "offline connector never prompted for pairing"
         proc.stdin.write((code.inner_text() + "\n").encode("ascii"))
         proc.stdin.close()
         sheet.get_by_label("型号", exact=True).wait_for(timeout=12000)
@@ -102,7 +118,14 @@ def test_browser_to_real_connector_through_offline_app_server(visitor, site):
     finally:
         if proc.poll() is None:
             proc.terminate()
-            proc.wait(timeout=5)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        proc.stdin.close()
+        reader.join(timeout=2)
+        proc.stdout.close()
 
 
 def test_subscription_shortcut_handles_clipboard_denial_and_opt_in_reconnect(visitor, site):

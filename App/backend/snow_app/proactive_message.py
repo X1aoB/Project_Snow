@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .cache_usage import cache_counts
 from .public_usage import response_usage
 from .mvp_policy import MVP_CHARACTERS
 from .voice_marks import speaking
@@ -208,12 +209,13 @@ class ProactiveMessageService:
                 "只输出你通过通讯器主动发送的一条简短中文消息。称呼他时用你平时的称呼。语气参考已给出"
                 "preferred_address时，直接称呼只用该称呼；未提供时参考address_terms和已审阅语气，"
                 "也可以省略称呼，不另取昵称。"
+                "以下已审阅资料仅供语气参考：" + profile + "\n"
                 f"{what}不要代写他的台词，不要行动描写，不移动任何人，不创建新约定、"
                 "共同经历或原作事实。不声称他已到场。不输出JSON、标签或角色名前缀。"
                 f"{how}"
                 f"你的基本情况（{_CHARACTER_IDENTITY.facts_text(payload.character_id)}）和今天的日期"
                 f"（{today['date']}{today['weekday']}{occasion}）只用来避免说错，不必提起。"
-                "以下已审阅资料仅供语气参考：" + profile + speech_time.note(now)),
+                + speech_time.note(now)),
             user_prompt=event,
             max_tokens=400, timeout=120, client=self.http, reasoning_effort=payload.reasoning_effort,
             max_provider_http_calls=1)
@@ -222,6 +224,7 @@ class ProactiveMessageService:
         usage = {"provider_calls": raw_usage.get("provider_calls", 1), **{key: value for key, value in raw_usage.items()
             if key in {"input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens"}
             and isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10000000}}
+        usage.update(cache_counts(raw_usage))
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             usage.setdefault(key, None)
         if safety or not blocks:
