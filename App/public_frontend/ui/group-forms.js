@@ -78,7 +78,11 @@ export async function openInvitation(context, item = null, seed = []) {
     choose(next.dataset.place);
   });
   choose(place);
+  let submitting = false, retryTimer;
   const start = h("button.btn.primary", { onclick: () => {
+    changed();
+    if (start.disabled) return;
+    submitting = true;
     start.disabled = true;
     if (local && !gathering) window.projectSnowVoice?.prime();
     void attempt(async () => {
@@ -93,10 +97,21 @@ export async function openInvitation(context, item = null, seed = []) {
       await client.refresh();
       if (!group && !separate) await context.open(saved.groupId);
       await context.start(saved.groupId, { participants, location: place, from, backGroup:separate ? group?.groupId : "", greet:separate });
-    }).finally(changed);
+    }).finally(() => { submitting = false; if (dialog.dialog.open) changed(); });
   } }, gathering ? "就这样" : "开始小聚");
   const count = h("small.count");
-  const changed = () => { start.disabled = chosen.size < 2 || !host.isWriter() || local && (client.active != null || client.unresolved || ui.busy()); count.textContent = chosen.size < 2 ? `已选 ${chosen.size} 位，至少两位` : `已选 ${chosen.size} 位`; };
+  const warning = h("p.note.gather-warning", { role: "status", hidden: true }, "建议最多邀请 3 位。人多会消耗更多额度，回复也更容易中断。");
+  const changed = () => {
+    clearTimeout(retryTimer);
+    const ready = chosen.size >= 2 && !submitting;
+    const blocked = !host.isWriter() || local && (client.active != null || client.unresolved || ui.busy());
+    start.disabled = !ready || Boolean(blocked);
+    const label = chosen.size < 2 ? `已选 ${chosen.size} 位，至少两位` : `已选 ${chosen.size} 位`;
+    if (count.textContent !== label) count.textContent = label;
+    warning.hidden = chosen.size <= 3;
+    // A background turn can finish while the picker is open. Recheck only while blocked.
+    if (ready && blocked && dialog.dialog.open) retryTimer = setTimeout(changed, 180);
+  };
   // The first round of a day decides how the day begins; a gathering can be that round.
   let decision = "";
   const day = group && !local && !gathering && context.dayOpen(item) ? h("div.named", {}, "新的一天", segmented("新的一天怎么聊", [["start_today", "从今天开始"], ["continue_previous", "接着上次聊"]], host.dayDecision(group), next => { decision = next; })) : null;
@@ -105,7 +120,8 @@ export async function openInvitation(context, item = null, seed = []) {
     local && !gathering && h("p.note", {}, "开始后她们会先打招呼。结束后可在「基地日常 → 小聚回忆」回看。"),
     ui.state.config?.offline_preview || ui.state.credential === ui.constants.LOCAL_DEMO_SESSION ? h("p.note", {}, "回复由本机模拟，不计费。") :
       h("p.note", {}, local ? "开场和后续每轮最多调用 " : "每轮最多调用 ", h("b", {}, "4 次"), "。已授权的自动朗读会使用百炼额度。")].filter(Boolean),
-  foot: [h("button.btn", { onclick: () => dialog.close() }, "取消"), start] });
+  foot: [warning, h("button.btn", { onclick: () => dialog.close() }, "取消"), start],
+    onclose: () => clearTimeout(retryTimer) });
   changed();
 }
 

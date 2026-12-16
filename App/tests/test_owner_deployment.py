@@ -83,7 +83,7 @@ def gateway(root, sticker=FIXTURE, *, handoff=None):
             if handoff and self.path.startswith("/_owner/"):
                 handoff(self)
                 return
-            self.send_response(200)
+            self.send_response(404 if self.path.startswith("/missing.") else 200)
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -159,6 +159,22 @@ def test_guest_owner_cache_and_smoke(tmp_path, monkeypatch):
             assert headers["CDN-Cache-Control"] == "no-store" and "Cookie" in str(headers.get_all("Vary"))
             assert calls[-1] == (path, "acct=1; lang=zh")
             assert request(port, path)[0] == 503
+        digest = "1234567890abcdef"
+        for path in (f"/app.{digest}.js", f"/ui/voices.{digest}.js", f"/modules/character-stage/model.{digest}.mjs",
+                     f"/wardrobe/2026.12.13.3/objects/{digest * 4}.webp", f"/spine-stage/objects/{digest * 4}.atlas",
+                     f"/media/2026.10.18.character.webp92.2/expressions/a/stage/neutral.stage.{digest}.webp"):
+            status, headers, _ = request(port, path, owner)
+            assert status == 200
+            assert headers.get_all("Cache-Control") == ["private, max-age=86400, immutable"]
+            assert headers["CDN-Cache-Control"] == headers["Cloudflare-CDN-Cache-Control"] == "no-store"
+            assert "Cookie" in str(headers.get_all("Vary"))
+            status, headers, _ = request(port, path)
+            assert status == 503 and "no-store" in headers["Cache-Control"]
+            assert "no-store" in request(port, path, owner, "POST")[1]["Cache-Control"]
+        for path in ("/", "/index.html", "/announcements.json", "/spine-stage/index.json", "/public/v2/account",
+                     f"/public/v2/records/{digest}.json", f"/public/v1/messages.{digest}.js",
+                     f"/media/2026.10.18.character.webp92.2/../../public/v2/account", f"/missing.{digest}.js"):
+            assert "no-store" in request(port, path, owner)[1]["Cache-Control"]
         assert request(port, "/public/v2/records/push", owner, "POST")[0] == 200
         assert calls[-1][1] == ""
     assert SAMPLE not in (tmp_path / "caddy.log").read_text(encoding="utf-8")

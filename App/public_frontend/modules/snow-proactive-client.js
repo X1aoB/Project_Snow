@@ -5,7 +5,7 @@
 const clone = value => structuredClone(value);
 const PREFIX = "proactive_request_v1:", LETTER_PREFIX = "letter_request_v1:", NOTICES = ["proactive-cost-2", "proactive-cost-3"];
 // The server said no before any model was asked, so there is nothing to look up later.
-const REFUSED = new Set(["letter_visit_limit", "letter_already_sent", "letter_in_progress", "proactive_messages_disabled", "invalid_proactive_authorization", "credential_invalid", "rate_limit_exceeded",
+const REFUSED = new Set(["letter_visit_limit", "letter_cooldown", "letter_already_sent", "letter_in_progress", "proactive_messages_disabled", "invalid_proactive_authorization", "credential_invalid", "rate_limit_exceeded",
   "generation_queue_full", "generation_queue_timeout", "service_draining", "invalid_request", "request_too_large", "provider_not_enabled"]);
 const AUTH_KEY = "project-snow-public:proactive-consent:v1", MAX_CONFIRMATION_MS = 7 * 24 * 60 * 60 * 1000;
 const DURATION_VALUES = new Set(["tab", "2h", "24h", "3d", "7d"]);
@@ -36,6 +36,7 @@ export function createProactiveClient(adapter) {
   const current = captured => !disposed && captured.generation === generation && captured.epoch === snapshot().historyEpoch
     && snapshot().writerOwned !== false;
   const visible = () => adapter.visible?.() !== false;
+  const letterScope = () => adapter.letterScope ? adapter.letterScope() : "guest";
   const savedEnabled = () => adapter.preferences()?.proactivePreferences?.enabled === true;
   const preferences = () => ({ enabled: savedEnabled() && Boolean(consent), requiresConfirmation: !consent,
     serverEnabled, defaultEnabled, noticeVersion: NOTICE, busy: operation !== null,
@@ -352,11 +353,11 @@ export function createProactiveClient(adapter) {
   function send(reminder) {
     return exclusive(async () => {
       const captured = token();
-      if (!current(captured) || !visible() || !validReminder(reminder)) return fail("inactive");
+      if (!current(captured) || !visible() || adapter.quiet?.() || !validReminder(reminder)) return fail("inactive");
       if (!savedEnabled() || !consent) return fail("cost_confirmation_required");
       return adapter.withRequest(reminder.characterId, async () => {
         const value = await context(reminder.characterId);
-        if (!current(captured) || !visible() || !validReminder(reminder)) return fail("inactive");
+        if (!current(captured) || !visible() || adapter.quiet?.() || !validReminder(reminder)) return fail("inactive");
         if (!serverEnabled) return fail("server_disabled");
         if (!value.ready || !consent || !savedEnabled()) return fail("cost_confirmation_required");
         const key = keyFor(reminder), existing = await adapter.loadState(key);
@@ -369,12 +370,12 @@ export function createProactiveClient(adapter) {
           model_session_id: value.model_session_id, notice_version: NOTICE } };
         await adapter.saveState(key, clone(record));
         const latest = await context(reminder.characterId);
-        if (!current(captured) || !visible() || !validReminder(reminder) || !consent || !savedEnabled()
+        if (!current(captured) || !visible() || adapter.quiet?.() || !validReminder(reminder) || !consent || !savedEnabled()
             || latest.model_session_id !== value.model_session_id || !serverEnabled) return fail("inactive");
         record.dispatched = true; record.status = "pending";
         await adapter.saveState(key, clone(record));
         const dispatchContext = await context(reminder.characterId);
-        if (!current(captured) || !visible() || !consent || !savedEnabled() || !validReminder(reminder)
+        if (!current(captured) || !visible() || adapter.quiet?.() || !consent || !savedEnabled() || !validReminder(reminder)
             || !serverEnabled || !dispatchContext.ready || dispatchContext.model_session_id !== value.model_session_id
             || adapter.contextCurrent?.(dispatchContext) === false) return fail("inactive");
         return dispatch(record, captured, { credential: dispatchContext.credential, consent_token: consent.consent_token }, false);
@@ -386,16 +387,16 @@ export function createProactiveClient(adapter) {
     if (letterOperation) return Promise.resolve(fail("busy"));
     const pending = (async () => {
       const captured = token(), value = await context(characterId);
-      if (!current(captured) || !visible()) return fail("inactive");
+      if (!current(captured) || !visible() || adapter.quiet?.()) return fail("inactive");
       if (!lettersEnabled || !serverEnabled) return fail("server_disabled");
       if (!stillEligible()) return fail("inactive");
       if (!savedEnabled() || !consent || !value.ready) return fail("cost_confirmation_required");
-      const requestId = crypto.randomUUID(), record = { key: LETTER_PREFIX + requestId, letter: true, status: "pending", dispatched: true, createdAt: Date.now(), envelope: {
+      const requestId = crypto.randomUUID(), record = { key: LETTER_PREFIX + requestId, letter: true, scope: letterScope(), status: "pending", dispatched: true, createdAt: Date.now(), envelope: {
         request_id: requestId, character_id: characterId, state_package: value.state_package, recent_history: clone(history), ...(Number.isInteger(localHour) ? { local_hour: localHour } : {}),
         provider: value.provider, model: value.model, reasoning_effort: value.reasoning_effort || null, model_session_id: value.model_session_id, notice_version: NOTICE } };
       await adapter.saveState(record.key, clone(record));
       const latest = await context(characterId);
-      if (!current(captured) || !visible() || !consent || !savedEnabled() || !stillEligible()
+      if (!current(captured) || !visible() || adapter.quiet?.() || !consent || !savedEnabled() || !stillEligible()
           || latest.model_session_id !== value.model_session_id || latest.state_package !== value.state_package || adapter.contextCurrent?.(latest) === false) {
         if (current(captured)) await adapter.saveState(record.key, settled({ ...record, status: "failed", dispatched: false, modelCalled: false }));
         return fail("inactive");
@@ -407,10 +408,13 @@ export function createProactiveClient(adapter) {
   }
   /** Ask once for the result of letters whose answer never arrived. This never writes a new one. */
   async function recoverLetters() {
-    const records = (await adapter.readLetters?.() || []).filter(record => record?.letter && ["pending", "unknown"].includes(record.status) && record.envelope?.state_package);
+    const scope = letterScope();
+    if (!scope) return;
+    const records = (await adapter.readLetters?.() || []).filter(record => record?.letter &&
+      (record.scope || "guest") === scope && ["pending", "unknown"].includes(record.status) && record.envelope?.state_package);
     for (const record of records) {
       const captured = token();
-      if (!current(captured) || !visible()) return;
+      if (!current(captured) || !visible() || scope !== letterScope()) return;
       await dispatch(record, captured, null, true);
     }
   }

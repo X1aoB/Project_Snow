@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from .public_usage import response_usage
 from .mvp_policy import MVP_CHARACTERS
@@ -23,7 +24,7 @@ from .public_contracts import (LetterRequest, ProactiveConsentRequest, Proactive
 from .public_knowledge import CharacterIdentityCatalog
 from .public_providers import ProviderRequestError, provider_spec, relay_provider_spec, simple_completion
 from .public_security import PublicSecurityError, verify_state
-from .proactive_store import VISIT
+from .proactive_store import LETTER_GAP, LETTER_LIMIT, VISIT
 from .public_store import PublicStoreUnavailable
 from .public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER, SubscriptionError
 from .session_context import (_sign, _verify, verify_session_context,
@@ -44,7 +45,8 @@ def proactive_config(settings):
     return {"enabled": enabled, "default_enabled": enabled,
             "notice_version": NOTICE_VERSION, "max_per_day": 3, "max_per_rendezvous": 1,
             "recovery_only": True,
-            "letters": {"enabled": enabled, "notice_version": LETTER_NOTICE_VERSION, "max_per_visit": 3,
+            "letters": {"enabled": enabled, "notice_version": LETTER_NOTICE_VERSION, "max_per_visit": LETTER_LIMIT,
+                        "minimum_gap_minutes": LETTER_GAP // timedelta(minutes=1),
                         "hours_between_visits": VISIT // timedelta(hours=1)}}
 
 
@@ -166,6 +168,7 @@ class ProactiveMessageService:
         return ("这是你主动找他聊天，不是回复他的某句话。",
                 "一到两句，不超过六十个字。从你此刻在做的事、所在的地方或这个时段里挑一件具体的小事说起，"
                 "让他愿意回你。给了最近的对话时可以自然接上，不复述，也不补充没说过的内容。"
+                "可以只分享一个有意思的发现，也可以顺口邀他接着聊。用自己的口气，不必每次都以问句结尾。"
                 "不说他很久没来，不责怪，不催促。",
                 f"系统事件：现在是{period}，你在{presence.location}。此刻：{presence.activity}。\n"
                 + (f"你们最近的对话：\n{past}" if past else "你们还没有聊过。") + "\n请给他发这条消息。")
@@ -243,6 +246,15 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
         if spec.provider_id == SUBSCRIPTION_PROVIDER:
             effort = broker.preflight(str(claims["api_key"]), payload.model, payload.reasoning_effort)
         return spec, claims, effort
+
+    @app.get("/public/v2/proactive/schedule")
+    async def letter_schedule(request: Request):
+        if not proactive_config(settings)["letters"]["enabled"]:
+            raise _error("proactive_messages_disabled", 403)
+        subject = request.state.subject_hash
+        await require_enabled(subject, "letter")
+        result = await async_store.call("letter_schedule", subject)
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/public/v2/proactive/preference")
     async def proactive_preference(request: Request, payload: ProactivePreferenceRequest):
@@ -383,7 +395,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 raise _error("request_in_progress", 409)
             if status != "claimed":
                 raise _error("request_id_conflict" if status == "conflict" else status,
-                             429 if status in {"proactive_daily_limit", "letter_visit_limit"} else 409)
+                             429 if status in {"proactive_daily_limit", "letter_visit_limit", "letter_cooldown"} else 409)
             reserved = True
             active_leases[cache_id] = task
             publication_started = False

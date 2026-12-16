@@ -3,7 +3,8 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.browser.site import FENNI, LIFU
-from tests.browser.test_account import register
+from tests.browser.test_account import SYNC, fill_in, register, talk
+from tests.browser.test_groups import say, settled, start_group
 from tests.test_private_voices import B, SECRET_PREFIX
 from tests.test_private_voices import put_shelf
 from tests.test_voice_draw import FakeBailian
@@ -15,6 +16,7 @@ def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, p
     vendor = FakeBailian()
     monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
     name = register(me) + "@example.test"
+    me.run(SYNC)
     store = site.app.state.account_gate.accounts
     store.appoint(name)
     with store._begin() as db:
@@ -80,9 +82,160 @@ def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, p
     # in this temporary database to ensure the original tab loses it, too.
     other = visitor()
     new_owner = register(other) + "@example.test"
+    other.run(SYNC)
     assert not other.run("return !!host.state.account.private_voice")
     store.appoint(new_owner)
     me.run("await host.loadAccount(); host.go('home')")
     me.until("return !host.state.account.private_voice && document.querySelector('.terminal-links')?.offsetWidth > 0")
     expect(link).to_have_count(0)
     assert len(vendor.calls) == 2
+
+
+def test_same_owner_can_hear_each_group_reply_after_sync_without_another_confirm(visitor, site, monkeypatch):
+    me = visitor()
+    vendor = FakeBailian()
+    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    from tests.browser.test_preview_feedback import preview
+    preview(me)
+    name = register(me)
+    me.run(SYNC)
+    store = site.app.state.account_gate.accounts
+    store.appoint(name + "@example.test")
+    with store._begin() as db:
+        uid = store._identity(db, "email", name + "@example.test")["account_id"]
+    put_shelf(store, uid, LIFU, FENNI)
+    me.run("await host.loadAccount(); host.go('home')")
+    me.until("return !!host.state.account?.private_voice && !!window.projectSnowVoice")
+    site.group_line = lambda id: "好呀，下楼见。" if id == FENNI else "我去拿外套。"
+    start_group(me, LIFU, FENNI)
+    form = me.page.locator(".group-composer")
+    ask = form.get_by_role("button", name="本轮用语音回复")
+    ask.click()
+    with me.page.expect_response("**/public/v2/account"):
+        me.run("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(ask).to_have_attribute("aria-pressed", "true")
+    say(me, "@所有人 等下一起去看雪吗？")
+    rows = settled(me, 2)
+    assert all(r["proof"] for r in rows if r["role"] == "character")
+    group_id = me.run("return host.groups().selectedId")
+    me.until("return !host.busy()")
+    me.run(SYNC)
+    assert not vendor.calls  # No page-wide automatic speech consent.
+    other = visitor(phone=True)
+    preview(other)
+    fill_in(other, name)
+    other.until("return host.state.account?.private_voice && window.projectSnowVoice && (await host.groups()?.client.store.state())?.messages.length === 3")
+    other.run("await host.openGroup(value)", group_id)
+    for index, device in enumerate([me, other]):
+        page = device.page
+        notes = page.locator(".group-surface .voice-note")
+        expect(notes).to_have_count(2)
+        for line in range(2):
+            with page.expect_response("**/public/v2/voices/private/speak", timeout=5200) as reply:
+                notes.nth(line).click()
+            assert reply.value.status == 200
+            assert not page.locator("dialog[open]").count()
+            device.until("return !document.querySelector('.voice-note.loading,.voice-note.on')")
+        assert len(vendor.calls) == (index + 1) * 2
+        notes.nth(0).click()
+        device.until("return !document.querySelector('.voice-note.loading,.voice-note.on')")
+        assert len(vendor.calls) == (index + 1) * 2
+
+    me.run("await host.openCharacter(value)", LIFU)
+    toggle = me.page.locator("#toggle-voice-ask")
+    toggle.click()
+    with me.page.expect_response("**/public/v2/account"):
+        me.run("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    me.page.locator("#message-input").fill("写到这里")
+    me.run("""window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+      window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));""")
+    me.until("return !document.body.inert")
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    expect(me.page.locator("#message-input")).to_have_value("写到这里")
+    me.page.locator("#message-input").fill("")
+    talk(other, FENNI, "明早再联系")
+    other.run(SYNC)
+    me.run(SYNC)
+    me.until("return (await host.messagesOf(value)).length===2", FENNI)
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    me.run("await host.openCharacter(value)", FENNI)
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    assert len(vendor.calls) == 4
+
+
+@pytest.mark.parametrize("face", [False, True])
+def test_new_owner_line_uses_the_final_displayed_punctuation(visitor, site, monkeypatch, face):
+    """Exercise the actual event stream and private speak route, without a real provider."""
+    me = visitor(phone=face, reduced_motion="no-preference")
+    vendor = FakeBailian()
+    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    name = register(me) + "@example.test"
+    me.run(SYNC)
+    store = site.app.state.account_gate.accounts
+    store.appoint(name)
+    with store._begin() as db:
+        uid = store._identity(db, "email", name)["account_id"]
+    put_shelf(store, uid, LIFU, FENNI)
+    me.run("await host.loadAccount(); await host.openCharacter(value)", FENNI)
+    if not me.run("return host.configured()"):
+        me.connect()
+    me.until("return !!host.state.account?.private_voice && !!window.projectSnowVoice && !host.busy()")
+    page = me.page
+    if face:
+        assert me.run("return host.visitCharacter(value)", FENNI)
+        page.locator("#arrival-curtain").wait_for(state="hidden")
+        me.until("return !host.busy()")
+    me.run("host.go('page','voices')")
+    auto = page.get_by_role("switch", name="本页允许自动合成")
+    auto.click()
+    page.get_by_role("button", name="同意并开启").click()
+    me.until("const {autoAllowed}=await import('/ui/voices.js');return autoAllowed(host)")
+    me.run("host.go('chat');window.projectSnowVoice.prime()")
+    if not face:
+        page.locator("#toggle-voice-ask").click()
+    else:
+        page.locator("#toggle-action").click()
+        page.locator("#action-input").fill("抬手")
+        me.run("""window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+          window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));""")
+        me.until("return !document.body.inert")
+        expect(page.locator("#action-input")).to_be_visible()
+        expect(page.locator("#action-input")).to_have_value("抬手")
+        page.locator("#action-input").fill("")
+        page.locator("#toggle-action").click()
+        me.run("""await window.projectSnowVoice.finished();
+          const make = AudioContext.prototype.createBufferSource;
+          AudioContext.prototype.decodeAudioData = async function() {
+            return this.createBuffer(1, this.sampleRate * 3, this.sampleRate);
+          };
+          window.times = [];
+          AudioContext.prototype.createBufferSource = function(){
+            const s = make.call(this), start = s.start, stop = s.stop;
+            s.start = function(...args){times.push(performance.now());start.apply(this,args);};
+            s.stop = function(...args){times.push(performance.now());stop.apply(this,args);};
+            return s;
+          };""")
+    reply = "嗯……说好了，１８：００见（别迟到）！" + ("我从这边过去，你就在楼下等我。路口那家小店应该还开着。" * 6 if face else "")
+    monkeypatch.setattr(site, "reply", lambda _: reply)
+    with page.expect_response("**/public/v2/voices/private/speak", timeout=14000) as sent:
+        me.say("几点见面")
+    assert sent.value.status == 200
+    if face:
+        me.until("return times.length>0")
+        forward = page.locator("#stage-dialogue .snow-page-next")
+        count = page.locator("#stage-dialogue .snow-page-count")
+        forward.tap()
+        assert count.inner_text().startswith("2 / ")
+        page.locator("#stage-dialogue .snow-page-prev").tap()
+        assert count.inner_text().startswith("1 / ")
+        page.locator("#stage-dialogue").press("PageDown")
+        assert count.inner_text().startswith("2 / ")
+        while forward.is_enabled():
+            forward.tap()
+        me.until("return times.length===2")
+        assert me.run("return times[1]-times[0]") > 2650
+    me.until("return !host.busy()")
+    assert len(vendor.calls) == 1
+    assert vendor.calls[0][2] == me.run("""return (await host.messagesOf(value)).filter(m=>m.role==='assistant').at(-1)
+        .contentBlocks.filter(b=>['speech','message'].includes(b.type)).map(b=>b.text).join('\\n')""", FENNI)

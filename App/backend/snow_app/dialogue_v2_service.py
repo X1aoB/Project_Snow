@@ -11,12 +11,12 @@ from typing import Any
 from .arrival_ticket import sign_arrival_ticket, verify_arrival_ticket
 from .dialogue_turn import parse_turn_frame
 from .mvp_policy import scene_visual_key
-from .voice_marks import speaking
+from .voice_marks import mark, speaking
 from .public_contracts import (DialogueV2ChatRequest, SceneActionRequest, SessionContext,
                               SessionMemory, SceneOverlay, SceneInvitation, StatePayload,
                               StateEvent, PendingRendezvous)
 from .public_security import PublicSecurityError, sign_state, verify_state
-from .public_service import _CONTROLLED_JOINT_LOCATIONS
+from .public_service import _CONTROLLED_JOINT_LOCATIONS, _public_content_blocks_payload
 from .scene_intent import resolve_invitation
 from .mvp_service import MVPService
 from .session_context import (new_session_context, verify_session_context, sign_session_context,
@@ -186,9 +186,11 @@ class DialogueV2Service:
                 utterances=[{"character_id": chat.character_id, "content_blocks": result.get("content_blocks") or []}],
                 co_located=chat.communication_channel == "in_person" and self.legacy._scene_state(world, chat.character_id)["co_located"])
         if speaking(self.settings) and hasattr(chat, "content_blocks") and not result.get("terminal_error"):
-            from .voice_marks import mark_reply
-
-            mark_reply(self.settings, subject, chat.character_id, chat.request_id, result)
+            # The SSE boundary masks sensitive text and normalizes full-width
+            # characters. Sign exactly what reaches the reader, never the raw reply.
+            visible = _public_content_blocks_payload(result.get("content_blocks"))
+            if proof := mark(self.settings, subject, chat.character_id, chat.request_id, visible):
+                result["voice_proof"] = proof
         receipts = []
         if self.settings.session_memory_v2:
             for memory in new_memories:

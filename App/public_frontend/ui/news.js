@@ -1,14 +1,23 @@
-// 她们先来找你：打开时发来的消息、群里先开口、约定到点，还有系统通知。
-import { h, icon, toast, clock, loadStyles } from "/ui/dom.js";
+// 她们先来找你：空闲时聊两句、群里先开口、约定到点，还有系统通知。
+import { h, icon, loadOptionalModule, toast, clock, loadStyles } from "/ui/dom.js";
 import { daysUntil, loadFeed, unreadUpdate } from "/ui/feed.js";
 import { allowGroupSpeech, groupSpeechAllowed, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
 
-const VISIT = "letters_visit_v1", VISIT_MS = 4 * 3600000, AGAIN = new Set(["letter_already_sent", "letter_in_progress"]);
+import { MINUTE, delayMinutes, invitationTime, nextInvitation } from "/modules/proactive-clock.mjs";
+
+const VISIT = "letters_visit_v1";
+const quiet = host => invitationTime(host.state.featurePreferences).quiet;
+function interrupted(host) {
+  const groups = host.groups?.();
+  return host.busy?.() || host.editingComposer?.() || groups?.busy || groups?.typing || groups?.unresolved ||
+    (groups?.visible && groups.gathering) || document.querySelector("dialog[open]") ||
+    document.activeElement?.matches("input:not([type=button]), textarea, [contenteditable=true]");
+}
 
 // ---------- 开关 ----------
 export const writingOn = host => host.state.featurePreferences?.proactivePreferences?.enabled !== false;
 const tell = (host, channel, enabled) => host.v2("/proactive/preference", { method: "POST", body: JSON.stringify({ channel, enabled }) });
-/** 「她们主动发消息」covers the messages at opening and the one before a rendezvous. The server is told first: it is the one that would ask the model. */
+/** 「她们主动发消息」covers the invitations to chat and the one before a rendezvous. The server is told first: it is the one that would ask the model. */
 export async function setWriting(host, on) {
   const { proactive } = await host.features();
   await tell(host, "letter", on);
@@ -17,7 +26,7 @@ export async function setWriting(host, on) {
   await host.saveUiPreferences({ proactivePreferences: { enabled: true } });
   await host.authorizeProactive();
 }
-const groupRules = host => ({ context: () => host.groupContext(), day: () => host.groupDay(), feature: name => host.state.config?.group_chat?.features?.[name] === true, get: key => host.storeGet("app_state", key), save: host.saveFeatureState });
+const groupRules = host => ({ context: () => host.groupContext(), day: () => host.groupDay(), feature: name => host.state.config?.group_chat?.features?.[name] === true, get: key => host.storeGet("app_state", key), save: host.saveFeatureState, quiet: () => quiet(host) });
 export const groupWritingOn = host => groupSpeechAllowed(groupRules(host));
 export async function setGroupWriting(host, on) {
   await tell(host, "group", on);
@@ -33,16 +42,16 @@ export async function setNotifications(host, on) {
   return true;
 }
 function notify(host, text, open) {
-  if (!document.hidden || !notificationsOn(host)) return;
+  if (!document.hidden || !notificationsOn(host) || quiet(host)) return;
   try {
     const note = new Notification("小吉终端", { body: text, tag: text, icon: "/shared/brand/xiaoji-icon-192.png" });
     note.onclick = () => { window.focus(); note.close(); open(); };
   } catch { /* Some phones only allow notifications from an installed app. */ }
 }
 
-// ---------- 打开时发来的消息 ----------
+// ---------- 有空时，偶尔来找你 ----------
 function freeToWrite(host, id, now = Date.now(), presence = host.worldPresence(), here = host.here()) {
-  // A second letter can be queued before a visit, but by the time it runs they may already be together.
+  // They may move or start chatting while we are looking up the shared schedule.
   const location = presence[id]?.location;
   const last = host.state.threads.get(id)?.messages.at(-1)?.createdAt || 0;
   return Boolean(location && location !== here && !host.signedPendingRendezvous(id).value &&
@@ -57,47 +66,59 @@ function whoMightWrite(host, now = Date.now()) {
     return { id, order: free ? Math.random() ** (1 / (days < 3 ? 6 : days < 14 ? 3 : last ? 1.5 : 1)) : -1 };
   }).filter(item => item.order >= 0).sort((a, b) => b.order - a.order).map(item => item.id);
 }
-let writing = false;
+let writing = false, recovered = null;
 export async function letters(host, proactive) {
   const limits = host.state.config?.proactive_messages?.letters;
   const { account, credential, historyEpoch } = host.state;
-  const active = () => !host.state.changingAccount && !host.state.staleProactiveWorld
+  const current = () => !host.state.changingAccount && !host.state.staleProactiveWorld
     && account?.session_id === host.state.account?.session_id && historyEpoch === host.state.historyEpoch
-    && credential === host.state.credential && writingOn(host) && host.configured() && host.state.writerOwned && !document.hidden;
+    && credential === host.state.credential && writingOn(host) && host.configured() && host.state.writerOwned;
+  const active = () => current() && !document.hidden && !quiet(host) && !interrupted(host);
   if (writing || !limits?.enabled || !active()) return;
   writing = true;
+  const plan = nextAt => current() && host.saveFeatureState(VISIT, { nextAt });
   try {
+    if (recovered?.runtime !== proactive || recovered.historyEpoch !== historyEpoch || recovered.session !== account?.session_id) {
+      await proactive.recoverLetters(); // Receipts only, even if we are still on cooldown.
+      if (!active()) return;
+      recovered = { runtime: proactive, historyEpoch, session: account?.session_id };
+    }
+    const before = await host.storeGet("app_state", VISIT), nextAt = nextInvitation(before);
+    if (!active()) return;
+    if (nextAt > Date.now()) {
+      if (nextAt !== before?.nextAt) await plan(nextAt);
+      return;
+    }
+
+    // Persist backoff before any network work. Waking, reconnecting or
+    // refreshing the page never starts a second sweep through the cast.
+    await plan(Date.now() + delayMinutes(6, 12));
+    if (!active()) return;
+    const candidates = whoMightWrite(host);
+    if (!candidates.length) return;
     await proactive.refresh();
     if (!active()) return;
     if (!proactive.preferences().enabled) await host.authorizeProactive();
     if (!active() || !proactive.preferences().enabled) return;
-    await proactive.recoverLetters();
-    if (!active()) return;
-    const before = await host.storeGet("app_state", VISIT), visit = before && Date.now() - before.startedAt < VISIT_MS ? structuredClone(before) : { startedAt: Date.now(), asked: [], finished: false };
-    if (visit.finished) return;
-    let written = visit.asked.length;
-    for (const id of whoMightWrite(host).filter(item => !visit.asked.includes(item))) {
-      if (!active()) return;
-      if (written >= limits.max_per_visit) break;
-      if (!freeToWrite(host, id)) continue;
-      const thread = await host.dbGetThread(id), history = thread.messages.filter(message => message.status === "sent" && !message.partial).slice(-6).map(message => ({
-        role: message.role, communication_channel: message.communicationChannel, content_blocks: host.wireBlocks(message.contentBlocks), created_at: new Date(message.createdAt).toISOString() }));
-      if (!active()) return;
-      if (!freeToWrite(host, id)) continue;
-      visit.asked.push(id);
-      await host.saveFeatureState(VISIT, visit);
-      if (!active()) return;
-      if (!freeToWrite(host, id)) continue;
-      host.setProactiveWriting(host.characterById(id).display_name);
-      const result = await proactive.letter(id, { history, localHour: new Date().getHours(),
-        stillEligible: () => active() && freeToWrite(host, id) });
-      if (result.ok) written += 1;
-      else if (!AGAIN.has(result.reason)) break; // A limit, or a line that has trouble: nobody else tries on the visitor's account.
+    const schedule = await host.v2("/proactive/schedule", { method: "GET", cache: "no-store" });
+    if (!active() || !Number.isFinite(schedule.wait_seconds) || !Array.isArray(schedule.recent)) return;
+    if (schedule.wait_seconds > 0) {
+      await plan(Date.now() + schedule.wait_seconds * 1000 + delayMinutes(1, 9));
+      return;
     }
-    if (!active()) return;
-    visit.finished = true;
-    await host.saveFeatureState(VISIT, visit);
-  } catch { /* Nothing was promised; the next visit starts over. */ }
+    const id = candidates.find(item => !schedule.recent.includes(item) && freeToWrite(host, item));
+    if (!id || !schedule.remaining) return;
+    const thread = await host.dbGetThread(id);
+    const history = thread.messages.filter(message => message.status === "sent" && !message.partial).slice(-6).map(message => ({
+      role: message.role, communication_channel: message.communicationChannel, content_blocks: host.wireBlocks(message.contentBlocks), created_at: new Date(message.createdAt).toISOString() }));
+    const stillEligible = () => active() && freeToWrite(host, id);
+    if (!stillEligible()) return;
+    const gap = Math.max(30, limits.minimum_gap_minutes || 0);
+    await plan(Date.now() + gap * MINUTE + delayMinutes(3, 23));
+    if (!stillEligible()) return;
+    host.setProactiveWriting(host.characterById(id).display_name);
+    await proactive.letter(id, { history, localHour: invitationTime(host.state.featurePreferences).hour, stillEligible });
+  } catch { /* Keep the saved delay. Never spend a second call to compensate for a lost reply. */ }
   finally { writing = false; host.setProactiveWriting(""); }
 }
 
@@ -113,15 +134,30 @@ async function reminderCard(host, logic, { id, characterId, locationName, remind
 }
 
 import { hasVoices } from "/ui/voice-access.js";
-let started = false;
-export async function startNews(host) {
-  if (started) return;
-  started = true;
-  const logic = await host.logic(), { proactive } = logic;
-  const voice = () => {
-    if (host.state.config?.voice || hasVoices(host)) void import("/ui/voice.js").then(module => module.startVoice(host));
-  };
+let started = false, homeStarted = false;
+// The calendar and the voice controls don't need to wait for a character's
+// position. Starting these never starts a conversation or a cloud sync.
+export function startHomeServices(host) {
+  if (homeStarted) return;
+  homeStarted = true;
+  let startingVoice = false, voiceRetry;
+  async function startVoice(retry) {
+    if (!hasVoices(host) || window.projectSnowVoice || startingVoice || navigator.onLine === false) return;
+    startingVoice = true;
+    clearTimeout(voiceRetry);
+    try {
+      const player = await loadOptionalModule("/ui/voice.js");
+      await player.startVoice(host);
+    } catch {
+      // Only initialize the player. Never replay synthesis or a conversation.
+      if (retry && navigator.onLine) voiceRetry = setTimeout(() => void startVoice(false), 1200);
+      else if (navigator.onLine && !document.hidden) toast("声音暂时没有加载出来，请保留草稿，联网后刷新页面。");
+    } finally { startingVoice = false; }
+  }
+  const voice = () => void startVoice(true);
   host.on("account-changed", voice);
+  host.on("line-changed", voice);
+  window.addEventListener("online", voice);
   voice();
 
   void loadFeed().then(feed => {
@@ -132,17 +168,36 @@ export async function startNews(host) {
         const days = daysUntil(item, now);
         return character && days !== null ? [{ character, days, month: item.month, day: item.day }] : [];
       }).sort((a, b) => a.days - b.days);
+      const update = unreadUpdate(feed, host.localPreferences);
+      const old = host.state.birthdayCalendar;
+      if (old?.length === calendar.length && old.every((item, i) => item.character === calendar[i].character && item.days === calendar[i].days)
+          && host.state.update === update) return;
       host.state.birthdayCalendar = calendar;
       host.state.birthdaysToday = calendar.filter(item => !item.days).map(item => item.character);
-      host.state.update = unreadUpdate(feed, host.localPreferences);
+      host.state.update = update;
       host.renderHome();
     };
     look();
     setInterval(look, 60000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) look(); });
   }, () => {});
+}
+
+export async function startNews(host) {
+  if (started) return;
+  started = true;
+  startHomeServices(host);
+  const logic = await host.logic(), { proactive } = logic;
   if (host.state.config?.accounts?.enabled) {
-    const cloud = () => { if (host.state.account?.records?.enabled) void import("/ui/cloud.js").then(module => module.startCloud(host)); };
+    const cloud = () => {
+      if (!host.state.account?.records?.enabled) return;
+      const session = host.state.account.session_id;
+      void loadOptionalModule("/ui/cloud.js").then(module => {
+        if (host.state.account?.session_id === session) module.startCloud(host);
+      }).catch(() => {
+        if (host.state.account?.session_id === session) toast("云记录暂时没有加载出来，联网后可在「账号与记录」手动同步。");
+      });
+    };
     cloud();
     host.on("account-changed", cloud);
   }
@@ -155,12 +210,16 @@ export async function startNews(host) {
   let soon = 0;
   const write = () => { clearTimeout(soon); soon = setTimeout(() => void letters(host, proactive), 1500); };
   write();
+  setInterval(() => void letters(host, proactive), MINUTE);
+  host.on("account-changed", write);
   host.on("line-changed", write);
+  host.on("quiet-hours-changed", write);
+  window.addEventListener("online", write);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) write(); });
 
   // Groups only speak up while nobody is typing, reading a dialog or waiting for an answer.
-  const calm = () => { const groups = host.groups(); return Boolean(groups && !document.hidden && !host.state.changingAccount && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !groups.typing && !groups.busy && !groups.unresolved && !host.busy() && !writing
-    && !document.querySelector("dialog[open]") && !document.activeElement?.matches("input, textarea")); };
+  const calm = () => Boolean(host.groups() && !document.hidden && !quiet(host) && !host.state.changingAccount
+    && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !interrupted(host) && !writing);
   let speaking = false;
   const speak = async () => {
     if (speaking || !calm() || !host.state.config?.group_chat?.features?.proactive) return;

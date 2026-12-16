@@ -68,6 +68,127 @@ def talk(me, person, text):
     me.until("return !host.busy()")
 
 
+@pytest.mark.parametrize("script", ["cloud.js", "cloud-sync.js"])
+def test_interrupted_cloud_script_waits_for_manual_sync_then_resumes_tracking(visitor, script):
+    me = visitor()
+    register(me)
+    me.run(SYNC)
+    requests, loads = [], []
+
+    def interrupt(route):
+        loads.append(1)
+        if len(loads) == 1:
+            route.abort("internetdisconnected")
+        else:
+            route.continue_()
+
+    page = me.page
+    page.route(re.compile(r"/ui/" + re.escape(script) + r"(?:\?retry=\d+)?$"), interrupt)
+    page.reload()
+    me.scene_settled()
+    page.locator("#toast").filter(has_text="云记录暂时没有加载出来").wait_for()
+    page.on("request", lambda req: requests.append(req.method) if "/public/v2/records" in req.url else None)
+    me.context.set_offline(True)
+    me.until("return !navigator.onLine")
+    me.context.set_offline(False)
+    me.until("return navigator.onLine")
+    me.run("host.go('page','account')")
+    button = page.get_by_role("button", name="现在同步", exact=True)
+    button.wait_for()
+    assert not requests and len(loads) == 1
+    previous = me.run("return host.state.cloud?.at || 0")
+    with page.expect_response(lambda response: "/public/v2/records" in response.url) as response:
+        button.click()
+    assert response.value.ok
+    me.until("return host.state.cloud?.at > value && !host.state.cloud.working", previous)
+    assert requests and len(loads) == 2
+    requests.clear()
+    talk(me, LIFU, "刚回来")
+    me.until("return host.state.cloud.pending")
+    me.run("window.dispatchEvent(new Event('online'))")
+    page.wait_for_timeout(1400)
+    assert not requests and len(loads) == 2
+
+
+def test_focus_does_not_sync_or_reset_current_turn_and_close_flushes(visitor):
+    first, second = visitor(), visitor(phone=True)
+    name = register(first)
+    first.run(SYNC)
+    talk(first, LIFU, "等我回来")
+    calls = []
+    first.page.on("request", lambda request: calls.append(request.method) if "/public/v2/records" in request.url else None)
+    first.run("""window.accountResets=0; host.on("account-changed", () => ++window.accountResets);
+      window.sameAccount = host.state.account; window.reloadedHistory=0;
+      const reload = host.reloadHistory; host.reloadHistory = (...args) => { ++window.reloadedHistory; return reload(...args); };
+      window.dispatchEvent(new Event("online"));""")
+    with first.page.expect_response(lambda response: response.url.endswith("/public/v2/account")):
+        first.run("document.dispatchEvent(new Event('visibilitychange'))")
+    first.run("""window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        if(!document.body.inert)throw Error("unprotected suspended account");
+        window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));""")
+    first.until("return !document.body.inert && host.state.writerOwned && !!window.sameAccount")
+    first.run("""window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new StorageEvent('storage',{key:'project-snow-public:session-change'}));""")
+    first.until("return !document.body.inert && !!window.sameAccount")
+    # Cross both the former foreground (1.2 s) and the idle (6 s) sync timers.
+    first.page.wait_for_timeout(6300)
+    assert not calls
+    assert first.run("return !window.accountResets && !window.reloadedHistory && host.state.account===window.sameAccount && host.state.cloud.pending")
+    # Use an actual navigation. A BFCache suspension is intentionally not a close.
+    first.run("""const native=window.fetch;
+      window.fetch = (url, options) => {
+        if (options?.keepalive && url.endsWith('/records/push')) sessionStorage.setItem('closing-push','true');
+        return native(url,options);
+      };""")
+    expected = first.run(LINES, LIFU)
+    # Do not boot the app again. Only the exiting page could have uploaded these messages.
+    first.page.route(f"{first.site.origin}/", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body="<title>已离开</title>"), times=1)
+    first.page.reload()
+    assert first.page.title() == "已离开"
+    assert first.page.evaluate("sessionStorage.getItem('closing-push')==='true'")
+    fill_in(second, name)
+    second.until("return (await host.messagesOf(value)).length===2", LIFU)
+    assert second.run(LINES, LIFU) == expected
+
+
+def test_reading_cloud_records_is_not_a_new_edit_and_changes_during_sync_are_kept(visitor):
+    phone, desktop = visitor(phone=True), visitor()
+    name = register(phone)
+    phone.run(SYNC)
+    talk(phone, LIFU, "一会儿见")
+    start_group(phone, LIFU, MIYA)
+    group_id = phone.run("return host.groups().selectedId")
+    phone.run(SYNC)
+    fill_in(desktop, name)
+    desktop.until("return (await host.messagesOf(value)).length === 2 && !host.state.cloud.working", LIFU)
+    desktop.until("return (await host.groups().client.store.state()).groups.some(row => row.groupId===value)", group_id)
+    assert desktop.run("return host.recordStatus()") == "记录已同步"
+
+    # A replay of an unrelated receipt has no local reminder to settle.
+    assert desktop.run("""const logic = await host.logic();
+        const answer = await logic.reminders.settle({requestId: "no-local-reminder", status: "done"});
+        return answer.ok && !answer.changed && !host.state.cloud.pending;""")
+
+    # A real local update, even during a pull, must still be queued.
+    talk(phone, MIYA, "过会儿再聊")
+    phone.run(SYNC)
+    desktop.run("""const reload = host.reloadHistory;
+      host.reloadHistory = async options => {
+        host.reloadHistory = reload;
+        await reload(options);
+        await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:true,start:"23:20",end:"08:00",timeZone:"local"}}},true);
+      };""")
+    desktop.run(SYNC)
+    assert len(desktop.run(LINES, MIYA)) == 2
+    assert desktop.run("return host.recordStatus()") == "等待同步"
+    desktop.run(SYNC)
+    assert desktop.run("return host.recordStatus()") == "记录已同步"
+    desktop.run("""const client = host.groups().client;
+      await client.store.updateLocal(value, group => { group.pinned = !group.pinned; });
+      await client.refresh();""", group_id)
+    assert desktop.run("return host.state.cloud.pending")
+
+
 def test_two_devices_share_one_conversation(visitor, site):
     phone, computer = visitor(phone=True), visitor()
     talk(phone, LIFU, "我换了新手机")
@@ -285,7 +406,11 @@ def test_signing_out_can_leave_nothing_behind(visitor):
     me.page.on("request", lambda req: device_reads.append(1) if req.url.endswith("/account/sessions") else None)
     # Simulate a sync-progress redraw before the dialog has been submitted.
     me.run("await (await import('/ui/account.js')).accountPage(host, () => {})")
-    sheet.get_by_role("button", name="退出", exact=True).click()
+    # A navigation response can arrive before the old document is replaced.
+    # Subscribe before the click so the load belongs to the new guest page.
+    with me.page.expect_event("load"):
+        sheet.get_by_role("button", name="退出", exact=True).click()
+    me.started()
     me.until("return !host.state.account?.signed_in && (await host.messagesOf(value)).length === 0", LIFU)
     assert not device_reads
     me.page.reload()
@@ -355,14 +480,17 @@ def test_a_late_letter_cannot_write_or_trigger_another_after_registration(visito
             }
             return body;
         };""")
+    me.scene_settled()
+    me.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true);
+        await host.saveFeatureState('letters_visit_v1',{nextAt:Date.now()-1});""")
     me.connect()
-    me.until("return window.held===1", seconds=20)
+    me.until("return window.held===1", seconds=12)
     register(me)
     # A new account adopts the guest's scene. It must still be eligible for
     # future visits, without accepting the in-flight guest response.
     me.until("return !host.state.staleProactiveWorld")
     me.run("window.releaseLetter()")
     me.until("return !host.state.changingAccount")
-    me.page.wait_for_timeout(900)
+    me.page.wait_for_timeout(2300)
     assert site.count("letter") == 1 and me.run("return window.held") == 1
     assert me.run("return !(await host.storeAll('messages')).some(m=>m.source==='letter')")

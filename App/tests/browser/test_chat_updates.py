@@ -2,10 +2,8 @@
 import pytest
 
 from tests.browser.site import FENNI, LIFU, MIYA, NAMES
-from tests.browser.test_account import register
 from tests.browser.test_groups import say, settled, start_group
 from tests.browser.test_preview_feedback import preview, running_site  # noqa: F401
-from tests.browser.test_voice import top_up
 
 
 def test_streamed_text_does_not_consume_tess_final_expression(visitor):
@@ -72,7 +70,10 @@ def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visi
     form = p.locator(".group-composer")
     asked = form.get_by_role("textbox", name="输入消息")
     for index in range(2):
-        asked.fill("@所有人 今晚谁想看星星？")
+        asked.fill("@")
+        p.locator("#group-mentions [role=option]").filter(has_text="所有人").tap()
+        me.until("""return document.querySelector('.group-composer textarea[aria-label]').value === '@所有人 '""")
+        asked.press_sequentially("今晚谁想看星星？")
         form.get_by_text("@所有人 · 本轮最多 3 位回复", exact=True).wait_for()
         assert form.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         form.evaluate("e=>e.requestSubmit()")
@@ -89,58 +90,19 @@ def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visi
     assert {row["who"] for row in rows if row["role"] == "character"} == set(players)
 
 
-@pytest.mark.parametrize("phone", [True, False])
-def test_all_with_one_voice_in_a_group(visitor, site, phone):
-    me = visitor(phone=phone)
-    register(me)
-    top_up(me)
-    p = preview(me)
-    me.run("return host.openCharacter(value)", MIYA)
-    others = [x for x in NAMES.values() if x not in (FENNI, MIYA, LIFU)][:2]
-    start_group(me, FENNI, *others)
-    form = p.locator(".group-composer")
-    field = form.get_by_role("textbox", name="输入消息")
-    field.fill("@")
-    form.get_by_role("option", name="所有人").click()
-    assert field.input_value().strip() == "@所有人"
-    form.get_by_role("button", name="去掉所有人").click()
-    assert not field.input_value().strip()
-    field.fill("“@所有人”只是我的笔记")
-    assert not form.locator(".draft-chips .chip").count()
-    form.get_by_role("button", name="本轮用语音回复").click()
-    assert form.evaluate("form=>form.scrollWidth <= form.clientWidth + 2")
-    say(me, "@所有人 今天去散步吗？")
-    rows = settled(me, 3)
-    assert {r["who"] for r in rows if r["role"] == "character"} == set([FENNI, *others])
-    group = p.locator(".group-surface")
-    group.locator(".message.assistant").nth(2).wait_for()
-    assert group.locator(".message.user .at").all_text_contents() == ["@所有人"]
-    assert group.locator(".voice-note").count() == 1
-    assert group.locator(f'[data-snow-character="{FENNI}"] .voice-note').count() == 1
-    assert form.get_by_role("button", name="本轮用语音回复").get_attribute("aria-pressed") == "false"
-    group.get_by_role("button", name="转文字").click()
-    group.locator(".voice-text").wait_for()
-    assert group.locator(".voice-text").inner_text() == site.group_line(FENNI)
-    assert site.count("speech") == 1
-    req = me.run("""const {records}=await host.groups().client.store.state();
-                     return records.find(r=>r.operation==='chat').snapshot.envelope.chat""")
-    assert set(req["mentions"]) == set([FENNI, *others]) and "voiceMembers" not in req
-    me.run("const g=host.groups(); const id=g.selectedId; g.leave(); return g.openGroup(id)")
-    group.locator(".voice-note").click()
-    p.wait_for_timeout(400)
-    assert site.count("speech") == 1
-    say(me, "大家各自想去哪里？")
-    settled(me, 6)
-    group.get_by_role("button", name="看已收到的消息").click()
-    assert group.locator(".voice-note").count() == 1 and site.count("speech") == 1
-
-
 def test_typing_starts_after_confirmation_and_scales_per_bubble(visitor, site, monkeypatch):
     me = visitor()
     page = preview(me)
     me.run("return host.openCharacter(value)", FENNI)
     short, long = "好呀。", "等我把架子上那盒刚烤好的饼干也带上吧。"
     monkeypatch.setattr(site, "reply", lambda _: short + "\n\n" + long)
+    sidebar = page.locator(f'#character-list [data-character="{FENNI}"] .row-last')
+    me.run("""window.earlyPreview = false;
+      const list = document.querySelector("#character-list");
+      const watch = new MutationObserver(() => {
+        const row = list.querySelector('[data-character="' + value.id + '"] .row-last');
+        for (const line of value.lines) if (row?.textContent.includes(line) && !document.querySelector("#timeline").textContent.includes(line)) window.earlyPreview = true;
+      }); watch.observe(list,{childList:true,subtree:true,characterData:true});""", {"lines":[short,long], "id":FENNI})
     site.hold.clear()
     try:
         me.say("去河边吗？")
@@ -151,8 +113,10 @@ def test_typing_starts_after_confirmation_and_scales_per_bubble(visitor, site, m
         site.hold.set()
     page.locator("#timeline").get_by_text(short, exact=True).wait_for()
     first = me.run("return performance.now() - window.atConfirmation")
+    assert sidebar.text_content().strip() == short
     page.locator("#timeline").get_by_text(long, exact=True).wait_for()
     second = me.run("return performance.now() - window.atConfirmation") - first
+    assert sidebar.text_content().strip() == long and not me.run("return window.earlyPreview")
     assert 600 <= first < 1900 and second > first + 500 and second < 4000
     me.say("还有呢？")
     page.locator("#fast-forward-reply").click()

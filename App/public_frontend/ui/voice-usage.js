@@ -1,6 +1,6 @@
 // Local receipts only. Neither text nor provider IDs belong in usage statistics.
-// BYOK operations really run on each new request. Wallet re-downloads use the
-// same server take and must never count as a second synthesis.
+// Each provider request owns one callback. A repeated completion or a replay
+// of cached audio must never count as a second synthesis.
 import { dayKey } from "/ui/dom.js";
 
 const PREFIX = "voice_usage_v1:";
@@ -8,10 +8,10 @@ const empty = () => ({ speech: 0, preview: 0, draw: 0, characters: 0, missing: 0
 const fields = Object.keys(empty());
 let saving = Promise.resolve();
 
-export function voiceReceipt(host, characterId, kind, take = "") {
+export function voiceReceipt(host, characterId, kind) {
   const { historyEpoch: epoch, account } = host.state, session = account?.session_id, day = dayKey();
   const current = () => host.state.historyEpoch === epoch && host.state.account?.session_id === session && !host.state.changingAccount;
-  const key = PREFIX + (take ? `paid:${characterId}:${take}` : `${day}:${characterId}`);
+  const key = PREFIX + `${day}:${characterId}`;
   let finished = false;
   return (response, fallbackText) => {
     if (finished || !current()) return;
@@ -21,8 +21,8 @@ export function voiceReceipt(host, characterId, kind, take = "") {
     saving = saving.then(async () => {
       if (!current()) return;
       const previous = await host.storeGet("app_state", key);
-      if (!current() || take && previous?.speech) return;
-      const values = !take && previous ? { ...previous } : { key, day, characterId, ...empty() };
+      if (!current()) return;
+      const values = previous ? { ...previous } : { key, day, characterId, ...empty() };
       if (response) {
         values[kind]++;
         if (kind !== "draw") {

@@ -96,9 +96,11 @@ export function createReminderLogic(adapter) {
     const captured = token();
     return serial(async () => {
       if (!writable(captured)) return { ok: false, reason: "readonly" };
-      const values = settledRows(rows()), result = operation(values);
+      const original = rows(), before = JSON.stringify(original);
+      const values = settledRows(original), result = operation(values);
       if (!result?.ok) return result;
-      if (!await save(values, captured)) return { ok: false };
+      // A replay with no matching reminder must not mark synced preferences as edited.
+      if (before !== JSON.stringify(values) && !await save(values, captured)) return { ok: false };
       schedule(); return clone(result);
     });
   }

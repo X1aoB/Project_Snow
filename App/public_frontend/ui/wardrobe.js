@@ -48,7 +48,8 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
   let picked = initial || rack.current(id), stage, generation = 0, changing = false, turn = 0, reset, pose = expression;
   const animated = !!host.state.config.group_chat?.features?.spine &&
     host.state.featurePreferences.dynamicPortraits !== false && host.stageMotionTier() !== "off";
-  const url = (item, thumb) => item ? rack.image(item, thumb) : original;
+  const originalThumb = rack.neutralImage(id, "thumbnail") || original;
+  const url = (item, thumb) => item ? rack.image(item, thumb) : thumb ? originalThumb : original;
   const mirror = h("div.fitting-mirror", { "aria-hidden": "true" });
   const label = h("b"), description = h("span"), feedback = h("p.fit-hint", {role:"status"});
   const fit = h("button.btn.primary", {onclick: () => void wear()});

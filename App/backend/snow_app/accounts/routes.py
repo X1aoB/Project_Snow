@@ -20,7 +20,7 @@ PREFIX = "/public/v2/account"
 # One counter for every code the site mails, whoever asks: a fixed name shaped like the other limit subjects.
 SITE_MAIL, CODES_PER_DAY = hashlib.sha256(b"project-snow-account-mail-site").hexdigest(), 200
 # What a visitor agrees to. Changing a text means a new version here and asking again.
-DOCUMENTS = {"terms": "2026-12-10", "privacy": "2026-12-10", "key_hosting": "2026-12-08", "voice_credit": "2026-12-08"}
+DOCUMENTS = {"terms": "2026-12-10", "privacy": "2026-12-10", "key_hosting": "2026-12-08"}
 SIGN_IN_DOCUMENTS = ("terms", "privacy")
 LINE_PREFIX = "acct1."
 _B64 = r"^[A-Za-z0-9_-]+$"
@@ -29,7 +29,7 @@ _ID = r"^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$"
 _DIGITS = r"^[0-9 ]*$"
 _PLAIN = r"^[^\x00-\x1f\x7f]*$"
 _STATUS = {"voice_conflict": 409, "voice_not_kept": 409, "code_too_soon": 429, "identity_taken": 409, "email_taken": 409, "passkey_exists": 409, "account_missing": 401, "line_expired": 401,
-           "credit_left": 409, "admin_account": 409}
+           "admin_account": 409}
 
 
 class CodeRequest(StrictModel):
@@ -168,7 +168,7 @@ def mail_offered(settings) -> bool:
 
 
 def local_preview(settings, address: str) -> bool:
-    """A development server talking to its own machine. Codes and pretend payments exist nowhere else."""
+    """A development server talking to its own machine. It can display test codes locally."""
     try:
         return settings.allow_insecure_dev and ipaddress.ip_address(address).is_loopback
     except ValueError:
@@ -205,7 +205,6 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         rp_id, origins = "localhost", tuple(o for o in settings.allowed_origins if urlsplit(o).hostname == "localhost")
     # Other features add what they know about an account, and may object to closing it.
     app.state.account_details = []
-    app.state.before_account_close = []
 
     @app.exception_handler(AccountError)
     async def account_error(request: Request, exc: AccountError):
@@ -431,8 +430,6 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
     @app.post(PREFIX + "/close")
     async def close(request: Request, payload: EmptyRequest) -> dict:
         session = signed_in(request, confirmed=True)
-        for check in app.state.before_account_close:
-            await run(check, session.account_id)
         return {"purge_after_ms": await run(accounts.close, session.account_id)}
 
     @app.post(PREFIX + "/reopen")

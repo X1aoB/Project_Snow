@@ -89,7 +89,10 @@ def test_a_round_is_kept_and_a_reload_of_records_does_not_leave_the_group(visito
     start_group(me, LIFU, MIYA)
     say(me, "大家好")
     said = settled(me, 1)
-    assert said[0]["text"] == "大家好" and all(item["proof"] for item in said[1:])
+    # This fixture has neither personal voices nor an administrator collection.
+    # The enabled path is covered by test_owner_voices on two account sessions.
+    assert said[0]["text"] == "大家好" and len(said) >= 2
+    assert all(item["text"] and not item["proof"] for item in said[1:])
     me.nothing_shines_through()
     assert site.count("group") == len(said) - 1
     me.run("await host.reloadHistory()")

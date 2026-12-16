@@ -1,8 +1,10 @@
 """Every page and sheet on a computer and on a phone, and the messages that arrive on their own."""
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from tests.browser.site import LIFU, MIYA
-from tests.browser.test_account import register
+from tests.browser.test_account import SYNC, fill_in, register
 from tests.browser.test_groups import start_group
 
 PAGES = ("account", "line", "chat", "view", "voice", "usage", "favorites", "about")
@@ -52,7 +54,83 @@ def test_a_dialog_gives_the_focus_back(visitor):
     assert me.run("return document.activeElement.id") == "open-movement-shortcuts"
 
 
-def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_off(visitor, site):
+@pytest.mark.parametrize("phone", [False, True], ids=["computer", "phone"])
+def test_change_quiet_period_and_skip_settings(visitor, phone):
+    me = visitor(phone=phone, timezone_id="Asia/Tokyo")
+    me.scene_settled()
+    me.run("host.go('page', 'chat')")
+    page = me.page
+    skip = page.get_by_role("switch", name="显示「跳过」按钮")
+    assert skip.get_attribute("aria-checked") == "false"
+    skip.click()
+    page.get_by_role("button", name="调整时段").click()
+    sheet = page.get_by_role("dialog", name="主动消息免打扰")
+    assert sheet.get_by_label("开始时间").input_value() == "00:00"
+    assert sheet.get_by_label("结束时间").input_value() == "08:00"
+    assert sheet.get_by_label("免打扰时区").input_value() == "local"
+    assert me.run(PROBLEMS) == []
+    sheet.get_by_label("开始时间").fill("08:00")
+    assert sheet.get_by_role("button", name="保存").is_disabled()
+    sheet.get_by_label("开始时间").fill("22:45")
+    sheet.get_by_label("结束时间").fill("06:15")
+    sheet.get_by_label("免打扰时区").select_option("America/New_York")
+    assert "持续到第二天" in sheet.inner_text()
+    sheet.get_by_role("button", name="保存").click()
+    sheet.wait_for(state="detached")
+    page.reload()
+    me.started()
+    assert skip.get_attribute("aria-checked") == "true"
+    page.get_by_text("22:45 至 06:15 · 纽约", exact=True).wait_for()
+    page.get_by_role("button", name="调整时段").click()
+    sheet.get_by_role("switch", name="定时免打扰").click()
+    assert sheet.get_by_label("结束时间").is_disabled()
+    sheet.get_by_role("button", name="保存").click()
+    me.until("return host.state.featurePreferences?.viewPreferences?.quietHours?.enabled === false")
+
+
+def test_invitation_is_shared_by_account_and_checks_quiet_before_connecting(visitor, site):
+    first = visitor(letters=True, timezone_id="America/New_York")
+    second = visitor(letters=True, phone=True, timezone_id="Asia/Shanghai")
+    name = register(first)
+    # One account-hosted route, opened once. Replacing it on each device would revoke the first handle.
+    first.run(SYNC)
+    first.connect()
+    first.until("return host.configured() && !!host.state.account?.line")
+    fill_in(second, name)
+    second.until("return host.state.account?.signed_in && !!host.state.cloud?.at")
+    for device in (first, second):
+        device.scene_settled()
+        if not device.run("return host.configured()"):
+            device.connect()
+        device.until("return host.configured() && !host.busy() && !host.state.staleProactiveWorld")
+        # Both pages have an overdue slot. Make the quiet period straddle
+        # the current hour, independent of the time of day of the CI worker.
+        device.run("""const stamp=h=>String((h+24)%24).padStart(2,'0')+':00', hour=new Date().getHours();
+          await host.saveUiPreferences({viewPreferences:{quietHours:{start:stamp(hour-1),end:stamp(hour+1),timeZone:'local'}}},true);
+          const { letters }=await import('/ui/news.js');
+          const { proactive }=await host.features();
+          window.scheduleReads=0;
+          const v2=host.v2;
+          host.v2=(url,...args)=>{if(url==='/proactive/schedule')++window.scheduleReads;return v2(url,...args);};
+          window.invite=async()=>{
+            await host.saveFeatureState('letters_visit_v1',{nextAt:Date.now()-1});
+            await letters(host,proactive);
+            return (await host.storeGet('app_state','letters_visit_v1')).nextAt-Date.now();
+          };
+          await invite();""")
+        assert device.run("return window.scheduleReads") == 0
+    assert site.count("letter") == 0
+    for device in (first, second):
+        assert device.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true);
+            return await invite();""") > 29 * 60000
+        assert device.run("return window.scheduleReads") == 1
+        assert site.count("letter") == 1
+    assert first.run("return (await host.v2('/proactive/schedule')).recent") == second.run("return (await host.v2('/proactive/schedule')).recent")
+
+
+def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_off(visitor, site, monkeypatch):
+    now = datetime.now(UTC)
+    monkeypatch.setattr("backend.snow_app.proactive_store._now", lambda: now)
     me = visitor(letters=True, expected=("429 /public/v2/letters",))
     # Refreshing as soon as an unread badge appears must not lose that badge.
     # Observe the real IndexedDB transactions, without delaying any writes.
@@ -68,9 +146,28 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
             }
             return put.call(this, value, ...args);
         };""")
+    me.scene_settled()
+    me.run("await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true)")
     me.connect()
+    me.until("return host.configured() && !host.busy()")
     arrived = "return host.state.characters.filter(item => host.unread(item.character_id)).length"
-    assert me.until(f"const count = await (async () => {{ {arrived} }})(); return count === 3 && count;", seconds=25) == 3
+    # Advance only the invitation clocks, never the credential or the world's signed date.
+    due = """const {letters}=await import('/ui/news.js');
+        const {proactive}=await host.features();
+        await host.saveFeatureState("letters_visit_v1",{nextAt:Date.now()-1});
+        await letters(host,proactive);
+        return (await host.storeGet('app_state','letters_visit_v1')).nextAt-Date.now()"""
+    me.until("return (await host.storeGet('app_state','letters_visit_v1'))?.nextAt > Date.now()")
+    assert me.run(arrived) == 0
+    for turn in range(3):
+        if turn:
+            assert me.run(due) > 29 * 60000  # A second online device sees the shared slot is still taken.
+            assert site.count("letter") == turn
+            now += timedelta(minutes=31)
+        assert me.run(due) > 30 * 60000
+        assert me.until(f"const count = await (async () => {{ {arrived} }})(); return count === {turn+1} && count;") == turn + 1
+    now += timedelta(minutes=31)
+    assert me.run(due) > 26 * 60000
     assert site.count("letter") == 3
     assert me.run("return window.letterCommits") == [1, 1, 1]
     me.run("host.go('home')")
@@ -110,5 +207,7 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
     other.started()
     other.page.locator("[role=switch][aria-label='她们主动发消息'][aria-checked=false]").wait_for()
     other.connect()
-    other.page.wait_for_timeout(3000)
+    other.run("await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true)")
+    assert other.run(due) <= 0
+    other.page.wait_for_timeout(500)
     assert site.count("letter") == 3 and other.run(arrived) == 0

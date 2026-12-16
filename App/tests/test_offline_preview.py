@@ -14,7 +14,7 @@ from scripts.serve_local_200 import LETTERS, environment, isolated_origin, let_t
 
 def test_offline_uses_its_own_origin_and_refuses_credentials(tmp_path):
     settings = environment(tmp_path, None, "off")
-    assert settings["PUBLIC_VOICE_DRAW_V1"] == settings["PUBLIC_VOICE_BILLING_V1"] == "false"
+    assert settings["PUBLIC_VOICE_DRAW_V1"] == "false"
     assert "PUBLIC_VOICE_LIBRARY_ROOT" not in settings
     app = FastAPI()
     origin = "http://localhost:8888"

@@ -153,11 +153,57 @@ test('existing empty group DB is inspected readonly and closed without importing
     setTimeout(()=>tx.oncomplete(),0);return tx;}}};queueMicrotask(()=>r.onsuccess());return r;}}});
   assert.equal(await x.run(),true);assert.equal(closed,1);assert.equal(x.calls.installs,0);
 });
-test('boot awaits config and gate before migration; all-history deletion retries group recovery first',()=>{
-  const boot=app.slice(app.indexOf('async function boot()'));
-  assert.ok(boot.indexOf('await ensureGroupSupport(config.group_chat)')<boot.indexOf('await migrateBrowserState()'));
-  assert.ok(boot.includes('await loadConfig(config)'));assert.ok(!boot.includes('await installGroupSupport()'));
-  const clear=app.slice(app.indexOf('async function performClearAllHistory('),app.indexOf('let pendingHistoryImport'));
-  assert.ok(clear.indexOf('if (!await ensureGroupSupport()) throw')<clear.indexOf('await clearSingleHistorySafely('));
-  assert.ok(clear.indexOf('key: "groups_clear_pending"')<clear.indexOf('await groupsRuntime?.beginClearAll()'));
+test('boot overlaps wardrobe loading with group recovery and awaits both before displaying history', async () => {
+  const boot = app.slice(app.indexOf('async function boot()'));
+  const start = boot.indexOf('await startTabCoordination()');
+  const end = boot.indexOf('$("me-avatar")', start);
+  assert.ok(start >= 0 && end > start);
+  const config = { group_chat: caps };
+  const events = [];
+  const gate = Promise.withResolvers();
+  const clothing = Promise.withResolvers();
+  const context = {
+    config, isPreview: () => false,
+    startTabCoordination: async () => {}, openDB: async () => {},
+    loadClothing(value) {
+      assert.equal(value, config);
+      events.push('wardrobe');
+      return clothing.promise;
+    },
+    ensureGroupSupport(value) {
+      assert.equal(value, caps);
+      events.push('gate');
+      return gate.promise;
+    },
+    migrateBrowserState: async () => { events.push('migrate'); },
+    pruneExpiredMessages: async () => {},
+    async loadConfig(value, pending) {
+      assert.equal(value, config);
+      assert.equal(pending, clothing.promise);
+      events.push('configure');
+      await pending;
+      events.push('ready');
+    }
+  };
+  const run = vm.runInNewContext('(async () => {' + boot.slice(start, end) + '})()', context);
+  const finished = run.then(() => events.push('display'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['wardrobe', 'gate']);
+  gate.resolve(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['wardrobe', 'gate', 'migrate', 'configure']);
+  clothing.resolve(null);
+  await finished;
+  assert.deepEqual(events, ['wardrobe', 'gate', 'migrate', 'configure', 'ready', 'display']);
+});
+test('all-history deletion retries group recovery and persists the marker before clearing', () => {
+  const start = app.indexOf('async function performClearAllHistory(');
+  const end = app.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start);
+  const clear = app.slice(start, end);
+  const recovery = clear.indexOf('if (!await ensureGroupSupport()) throw');
+  const marker = clear.indexOf('key: "groups_clear_pending"');
+  const begin = clear.indexOf('await groupsRuntime?.beginClearAll()');
+  const single = clear.indexOf('await clearSingleHistorySafely(');
+  assert.ok(recovery >= 0 && recovery < marker && marker < begin && begin < single);
 });

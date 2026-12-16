@@ -4,6 +4,18 @@ export function mountGatheringStage(host,options) {
   const {createCharacterStage,characters,prepareStatic,nameOf,gathering,epoch,mobile=false}=options;
   const scope={sceneKey:gathering.id,epoch};
   let disposed=false,stage,source=null;
+  // Only the first live recording may overtake a cold renderer. Let the first
+  // painted frame, a fallback or disposal release it. Text never waits here.
+  let pendingFrame = options.dynamicEnabled === true && !options.reducedMotion, releaseFrame;
+  function settleFrame() { pendingFrame = false; releaseFrame?.(); }
+  function waitForFirstFrame() {
+    if (!pendingFrame) return;
+    pendingFrame = false;
+    return new Promise(resolve => {
+      const timer = setTimeout(settleFrame, 2500);
+      releaseFrame = () => { clearTimeout(timer); releaseFrame = null; resolve(); };
+    });
+  }
   let productLoad;
   async function product(){
     productLoad ||= import('./character-stage/product.mjs').then(module=>{
@@ -14,7 +26,11 @@ export function mountGatheringStage(host,options) {
     return productLoad;
   }
   try { stage=createCharacterStage({host,mode:'gathering',characterIds:characters,channel:'in_person',mobile,dynamicEnabled:options.dynamicEnabled===true,reducedMotion:options.reducedMotion===true,
-    onStatus:options.onStatus,loadAssets:async(...args)=>(await product()).loadAssets(...args),
+    onStatus(status) {
+      if (status.reason !== "initial") settleFrame();
+      options.onStatus?.(status);
+    },
+    loadAssets:async(...args)=>(await product()).loadAssets(...args),
     createDynamic:async(args)=>(await product()).createDynamic(args),
     mountStatic({host:cell,characterId}) {
       cell.dataset.groupActor=characterId;
@@ -39,11 +55,12 @@ export function mountGatheringStage(host,options) {
     }});
   stage.setParticipants({...scope,characterIds:gathering.participants});
   } catch {
+    settleFrame();
     try{stage?.dispose();}catch{}
     const fallback=host.ownerDocument.createElement('p');fallback.textContent='立绘没有加载出来，可以继续聊。';host.replaceChildren(fallback);
     stage={presentUtterance:async()=>({applied:false}),setSpeaking(){},dispose(){fallback.remove();}};
   }
-  return {stage,scope,
+  return {stage,scope,waitForFirstFrame,
     async present(record,u,live,{isCurrent=()=>true}={}){
       const d=record.snapshot.envelope.chat;
       if(disposed||!isCurrent()||!live||d.communication_channel!=='in_person'||d.gathering_id!==scope.sceneKey)return null;
@@ -52,7 +69,7 @@ export function mountGatheringStage(host,options) {
       const result=await stage.presentUtterance(value);
       return !disposed&&isCurrent()&&result?.applied!==false?value:null;
     },setSpeaking(value,speaking){if(value&&!disposed)stage.setSpeaking({...value,speaking:Boolean(speaking)});},
-    stop(value){if(value&&!disposed)stage.setSpeaking({...value,speaking:false});},dispose(){disposed=true;stage.dispose();source?.dispose();}};
+    stop(value){if(value&&!disposed)stage.setSpeaking({...value,speaking:false});},dispose(){disposed=true;settleFrame();stage.dispose();source?.dispose();}};
 }
 
 // A per-utterance lease. Failure/late artwork cannot delay text or reopen a mouth
@@ -64,5 +81,12 @@ export function beginGroupPresentation(stage,record,utterance,live,current=()=>t
   const speak=()=>{try{if(value&&isCurrent())stage?.setSpeaking(value,speechActive);}catch{}};
   const done=Promise.resolve().then(()=>isCurrent()?stage?.present(record,utterance,live,{isCurrent}):null)
     .then(result=>{value=result;if(isCurrent())speak();else stop();return result;},()=>{stop();return null;});
-  return {done,setSpeaking(speaking){if(!isCurrent())return;speechActive=Boolean(speaking);speak();},stop(){closed=true;speechActive=false;stop();}};
+  return {done,
+    setSpeaking(speaking) {
+      // Audio samples arrive faster than an expression changes. Avoid extra stage draws.
+      if (!isCurrent() || speechActive === Boolean(speaking)) return;
+      speechActive = Boolean(speaking);
+      speak();
+    },
+    stop(){closed=true;speechActive=false;stop();}};
 }

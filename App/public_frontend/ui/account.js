@@ -1,5 +1,5 @@
 // 设置 · 账号与记录。没登录也能导出和导入；登录后多出云端记录、设备和安全。
-import { h, icon, ask, menu, sheet, toast, clock, dayLabel, ownDay, shortTime } from "/ui/dom.js";
+import { h, icon, loadOptionalModule, ask, menu, sheet, toast, clock, dayLabel, ownDay, shortTime } from "/ui/dom.js";
 import { bytes, group, row, toggle } from "/ui/parts.js";
 import { accountProblem, addPasskey, confirmed, openLogin, passkeysReady, showRecoveryCodes } from "/ui/login.js";
 import { exportAll, chooseBackup, openStorage } from "/ui/backup.js";
@@ -36,7 +36,7 @@ export async function accountPage(host, redraw) {
     row("导入备份", "支持 1.x 导出的 JSON、群聊记录和加密备份。重复导入只补缺失的记录。", h("button.btn.sm", { onclick: () => chooseBackup(host) }, icon("inb"), "选择文件")),
     row("这台设备上的记录", "查看消息数量、存储空间或清空记录。", h("button.btn.sm", { onclick: () => void openStorage(host) }, "管理")));
   if (host.legacyGuest?.()) head.push(h("p.note", {}, "这里有未绑定账号的旧版本记录。请先导出备份，再登录你自己的账号，选择「导入备份」。"));
-  if (!me?.signed_in) return [...head, h("p", {}, offline || host.state.config?.local_connected ? "不登录也能导出备份。注册后，可以换一个浏览器试试同步。" : offered ? `登录后，记录能存到云端，${site.voice_credit ? "也能让她开口说话" : "换设备接着聊"}。` : "聊天记录只存在这台设备上，可以随时导出。"),
+  if (!me?.signed_in) return [...head, h("p", {}, offline || host.state.config?.local_connected ? "不登录也能导出备份。注册后，可以换一个浏览器试试同步。" : offered ? `登录后，记录能存到云端，换设备接着聊。` : "聊天记录只存在这台设备上，可以随时导出。"),
     offered ? h("section.grp.card", {}, face(host), h("div", {}, h("b", {}, "还没登录")),
       h("div.card-do", {}, h("button.btn", { onclick: async () => { if (await openLogin(host, { mode: "register" })) redraw(); } }, "注册"),
         h("button.btn.primary", { onclick: async () => { if (await openLogin(host)) redraw(); } }, "登录"))) : null, files];
@@ -110,7 +110,7 @@ export async function accountPage(host, redraw) {
     const box = sheet({ title: "退出登录？", onclose: release, note: cloud ? "云端的记录还在，下次登录就能接着聊。" : "本机记录会单独保存，再次登录这个账号才能看到。", body: [h("label.tick", {}, wipe, h("span", {}, h("b", {}, "把这台设备上的聊天记录也删掉"), h("small", {}, cloud ? "公用电脑建议勾选。云端不受影响。" : "云端没有备份，删掉就找不回来了。")))], foot: [cancel, submit] });
     leaving.set(host, snapshot);
     async function signOut() {
-      const { syncBeforeSignOut, forgetCloud, holdForSignOut, releaseAfterSignOut } = await import("/ui/cloud.js");
+      const { syncBeforeSignOut, forgetCloud, holdForSignOut, releaseAfterSignOut } = await loadOptionalModule("/ui/cloud.js");
       // Whatever is still waiting goes up before the door closes.
       if (cloud && !await syncBeforeSignOut(host) && wipe.checked && !await ask({ title: "还有记录没存到云端", note: host.state.cloud?.problem || "现在退出并删掉，没存上去的就找不回来了。", action: "还是删掉", danger: true })) return;
       await deviceReads.get(host)?.pending.catch(() => {});
@@ -132,10 +132,10 @@ export async function accountPage(host, redraw) {
 
   // ---------- 云端记录 ----------
   const readable = host.state.storageAvailable && host.groupHistoryAvailable();
-  const syncNote = readable ? "换设备登录就能接着聊。服务器加密保存，日志里不出现聊天内容。" : "暂时读不到完整的本机记录。请刷新后再试。";
+  const syncNote = readable ? "打开窗口时同步，关闭时尝试上传，切回页面不会刷新聊天。换设备前可点「现在同步」。记录在服务器加密保存。" : "暂时读不到完整的本机记录。请刷新后再试。";
   const records = me.records, cloud = host.state.cloud || {}, cloudGroup = records && !closing ? group("云端记录",
     row("把聊天记录存到云端", syncNote, toggle("把聊天记录存到云端", records.enabled, attempt(async next => {
-      const { offerRecords, turnOff } = await import("/ui/cloud.js");
+      const { offerRecords, turnOff } = await loadOptionalModule("/ui/cloud.js");
       if (next) { await offerRecords(host); return Boolean(host.state.account?.records?.enabled); }
       if (!await ask({ title: "关掉云端记录？", note: "服务器上的副本会删除，每台设备上的还在。", action: "关掉并删除", danger: true })) return false;
       const done = await confirmed(host, async () => { await turnOff(host); return true; }, "删除云端副本前，确认一次是你。");
@@ -145,7 +145,7 @@ export async function accountPage(host, redraw) {
     records.enabled ? row(`已用 ${bytes(records.used_bytes)}，共 ${bytes(records.quota_bytes)}`, cloud.problem || (cloud.working ? "正在同步……" : cloud.pending || !cloud.at ? "等待同步" : `${when(cloud.at)}同步过`),
       h("span.meter", { role: "img", "aria-label": `用了 ${(records.used_bytes / records.quota_bytes * 100).toFixed(1)}%` }, h("i", { style: { width: `${Math.max(1, records.used_bytes / records.quota_bytes * 100)}%` } })),
       h("button.btn.sm", { disabled: cloud.working || !readable, onclick: attempt(async () => {
-        const { syncNow, offerRecords } = await import("/ui/cloud.js");
+        const { syncNow, offerRecords } = await loadOptionalModule("/ui/cloud.js");
         if (cloud.paused) return offerRecords(host);
         if (!await syncNow(host) && !host.state.cloud?.problem) toast("请等当前对话完成后再同步。");
         await refresh();
@@ -158,10 +158,9 @@ export async function accountPage(host, redraw) {
     sessions.length > 2 ? row("其他设备", "不认识的设备多的话，一次全部退出。", h("button.btn.sm", { onclick: attempt(async () => { await post(host, "/sign-out", { scope: "others" }); toast("其他设备都退出了"); redraw(); }) }, "全部退出")) : null);
   const safety = group("安全",
     row("恢复码", `${site.email === false ? "忘了密码" : "收不到邮件"}时用它登录，${who.recovery_codes_left ? `还剩 ${who.recovery_codes_left} 个` : "现在没有"}。`, h("button.btn.sm", { onclick: safely(async () => { const { recovery_codes: codes } = await post(host, "/recovery-codes"); await showRecoveryCodes(codes); await refresh(); }, "生成新恢复码前，确认一次是你。旧的会作废。") }, who.recovery_codes_left ? "重新生成" : "生成")),
-    who.role === "admin" ? null : row("注销账号", `7 天内可以反悔，之后云端数据全部删除。${site.voice_credit ? "声音额度要先退完。" : ""}`, h("button.btn.sm.danger", { onclick: safely(async () => {
+    who.role === "admin" ? null : row("注销账号", `7 天内可以反悔，之后云端数据全部删除。`, h("button.btn.sm.danger", { onclick: safely(async () => {
       if (!await ask({ title: "注销账号？", note: "7 天后，邮箱、云端记录、托管的 Key 都会删除，找不回来。这台设备上的记录还在。", action: "注销", danger: true })) return;
-      try { await post(host, "/close"); toast("7 天后注销，这之前随时可以反悔"); await refresh(); }
-      catch (error) { if (error.message !== "credit_left") throw error; toast("声音额度还没退完，先去「声音额度」里退款。"); }
+      await post(host, "/close"); toast("7 天后注销，这之前随时可以反悔"); await refresh();
     }, "注销前，确认一次是你。") }, "注销")));
 
   return [...head, h("p", {}, "记录在这台设备上始终有一份完整的，云端是加密的副本。"),

@@ -261,8 +261,8 @@ export async function installGroups(host) {
     if (!item) return void leave();
     const { group } = item, active = client.active?.record, mine = active?.groupId === selected && active.operation === "chat";
     renderRound(item, mine ? active : null);
-    composer.update({ locked: !host.isWriter() || working() || !!queued || !(gathering ? caps().gathering : caps().text),
-      interruptible: mine && canInterrupt(), ready: ui.configured() });
+    composer.update({ locked: !host.isWriter() || stage?.presenting() || working() || !!queued || !(gathering ? caps().gathering : caps().text),
+      interruptible: !stage?.presenting() && mine && canInterrupt(), ready: ui.configured() });
     if (gathering) return stage?.refresh(item, mine);
     if (dedicated(group)) return void leave();
     item = { ...item, messages:visibleChat(item.messages),
@@ -323,7 +323,7 @@ export async function installGroups(host) {
   async function send(blocks, selection, trigger = "user") {
     if (!ui.configured()) return void ui.openConnect();
     const group = current()?.group;
-    if (!group || queued || composer.form.dataset.play || gathering?.replay || dedicated(group) && !gathering) return;
+    if (!group || stage?.presenting() || queued || composer.form.dataset.play || gathering?.replay || dedicated(group) && !gathering) return;
     revealReady();
     if (gathering && trigger === "user") window.projectSnowVoice?.prime();
     if (working() || inFlight) {
@@ -546,7 +546,7 @@ export async function installGroups(host) {
     composer.open(item.group, "in_person", participants, item.group.drafts?.in_person);
     changed();
     const next = await mountGathering({ ...context, host, ui, gathering, messages: () => current()?.messages || [], chatOf, recordOf, end: () => void endGathering(), stop: stopRound, stopping: () => stopping,
-      address: person => composer.mention(person), recover: id => attempt(() => client.recover(id)), again: sendAgain, adjust: async () => (await forms()).openInvitation(context, current()) });
+      playbackChanged: () => render(), address: person => composer.mention(person), recover: id => attempt(() => client.recover(id)), again: sendAgain, adjust: async () => (await forms()).openInvitation(context, current()) });
     if (gathering !== session || !visible) { next.dispose(); return; }
     stage = next;
     render();
@@ -663,8 +663,8 @@ export async function installGroups(host) {
   }
 
   // ---------- 引擎来问的 ----------
-  client.on((type, value) => {
-    if (type === "change") { accept(value); host.listChanged(); render(); void readVisible(); ui.emit("group-changed", {}); }
+  client.on((type, value, context) => {
+    if (type === "change") { accept(value); host.listChanged(); render(); void readVisible(); ui.emit("group-changed", { fromCloud: context?.fromCloud === true }); }
     else if (type === "pending") {
       const chat = chatOf(value.record);
       if (value.record.groupId !== selected) return;
@@ -682,7 +682,7 @@ export async function installGroups(host) {
       if (value.record.groupId === selected && gathering?.id === chatOf(value.record)?.gathering_id) stage?.roundEnded(value.record.requestId);
     } else if (type === "complete") {
       const away = value.result.unavailable_members || [];
-      if (value.record.groupId === selected && away.length) toast(`${away.map(item => nameOf(item.character_id)).join("、")}这一轮没能来。`);
+      if (value.record.groupId === selected && away.length) toast(`${away.map(item => nameOf(item.character_id)).join("、")}这一轮没有发言。`);
       if (value.record.groupId === selected && gathering?.id === chatOf(value.record)?.gathering_id) stage?.roundEnded(value.record.requestId);
     } else if (type === "writer" && !value && gathering) void endGathering();
   });
@@ -694,7 +694,7 @@ export async function installGroups(host) {
     ui.on("line-changed", () => render()), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
   accept(await client.store.state());
 
-  return { client, openGroup, composeGroup, leave, memories, activityRoom, startActivityRoom,
+  return { client, openGroup, composeGroup, leave, endGathering, memories, activityRoom, startActivityRoom,
     get visible() { return visible; }, get selectedId() { return visible ? selected : ""; }, get gathering() { return gathering; },
     get unresolved() { return client.unresolved; }, get busy() { return Boolean(client.active); }, get typing() { return visible && (Boolean(composer.form.dataset.play) || composer.dirty()); },
     canCreate: () => caps().text, canGather: () => caps().gathering && feature("invite"),
@@ -702,7 +702,7 @@ export async function installGroups(host) {
       messages = visibleChat(messages);
       const last = messages.findLast(message => message.contentBlocks.length);
       return { id: group.groupId, name: group.title, members: group.members, at: Date.parse(last?.createdAt || group.createdAt) || 0, pinned: Boolean(group.pinned), muted: Boolean(group.muted),
-        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${last.replyAs === "voice" ? "〔语音消息〕" : messageText(last).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`, unread: unreadMessages(group, messages).length };
+        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${last.replyAs === "voice" ? "〔语音消息〕" : messageText(last.role === "user" ? last : { ...last, contentBlocks: last.contentBlocks.slice(-1) }).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`, unread: unreadMessages(group, messages).length };
     }),
     rowMenu(id, anchor) {
       const group = byGroup.get(id)?.group, change = edit => attempt(async () => { await client.store.updateLocal(id, edit); await client.refresh(); });
@@ -711,7 +711,7 @@ export async function installGroups(host) {
         { label: group.muted ? "恢复提醒" : "免打扰", icon: group.muted ? "bell" : "mute", run: () => void change(item => { item.muted = !item.muted; item.lastReadSeq = item.nextSeq - 1; }) }, null,
         { label: "解散这个群", icon: "x", danger: true, run: () => void forget(true, id) }]);
     },
-    search: query => searchGroups({ ...data, messages:data.messages.filter(m => inChat(m) && !dedicated(byGroup.get(m.groupId)?.group)) }, query, { nameOf, userName:userName() }),
+    search: query => searchGroups({ ...data, messages:visibleChat(data.messages).filter(m => !dedicated(byGroup.get(m.groupId)?.group)) }, query, { nameOf, userName:userName() }),
     favorites: () => searchGroups(data, "", { favorites: true, nameOf, userName:userName() }),
     unfavorite: (groupId, messageId) => client.store.favorite(groupId, messageId).then(() => client.refresh()),
     group: id => byGroup.get(id)?.group || null,
@@ -720,6 +720,6 @@ export async function installGroups(host) {
       const rows = spoken(current()?.messages || []).filter(message => gathering ? chatOf(recordOf(message))?.gathering_id === gathering.id : inChat(message));
       reconcileMarkup(root, rows.map(message => `<article class="transcript-entry" data-message-id="${escapeHtml(message.id)}"${message.characterId ? ` data-snow-character="${escapeHtml(message.characterId)}"` : ""}><header><b>${message.role === "user" ? "我" : escapeHtml(nameOf(message.characterId))}</b><time>${escapeHtml(clock(Date.parse(message.createdAt)))}</time></header><p>${message.contentBlocks.map(block => block.type === "action" ? `（${escapeHtml(block.text)}）` : escapeHtml(block.text || `〔${block.caption || "表情"}〕`)).join("\n")}</p></article>`).join("") || "<p>还没有人说话。</p>");
     },
-    refresh: () => client.refresh(), writerChanged: owned => client.writerChanged(owned), beginClearAll: () => client.beginClearAll(), finishClearAll: () => client.finishClearAll(),
+    refresh: options => client.refresh(null, options), writerChanged: owned => client.writerChanged(owned), beginClearAll: () => client.beginClearAll(), finishClearAll: () => client.finishClearAll(),
     close() { leave(); client.close(); for (const cleanup of cleanups) cleanup(); } };
 }

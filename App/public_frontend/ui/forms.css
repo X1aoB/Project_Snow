@@ -1,4 +1,5 @@
 /* 弹窗里的表单：欢迎、接通、登录、一起去、反馈。 */
+.gather .sheet-foot .gather-warning { flex: 1 0 100%; margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent, #d78b27); background: var(--soft); line-height: 1.5; font-size: 13px; }
 .map-sheet .sheet-body { padding-bottom: 22px; }
 .map-sheet .sheet-body > .seg { align-self: flex-start; }
 .view-album { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }

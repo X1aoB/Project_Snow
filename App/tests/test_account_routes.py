@@ -86,7 +86,7 @@ class Browser:
 
 def settings_for(tmp_path, **changes):
     base = {"accounts_v1": True, "account_keys": OLD_KEY, "cloud_records_v1": True, "cloud_object_root": tmp_path / "objects",
-            "voice_billing_v1": True, "development_origins": ("http://testserver", "http://localhost:8080"), "auto_create_schema": True,
+            "development_origins": ("http://testserver", "http://localhost:8080"), "auto_create_schema": True,
             "enabled_providers": ("deepseek", "moonshot")}
     return replace(_settings(), **{**base, **changes})
 
@@ -160,7 +160,7 @@ def test_signing_up_opens_an_account_and_signing_out_leaves_a_different_visitor(
     assert site.accounts.resolve(token).subject_id == visitor  # scene state and the day's schedule carry over
 
     view = browser.get()
-    assert view["signed_in"] and view["accepted"] == {"terms": True, "privacy": True, "key_hosting": False, "voice_credit": False}
+    assert view["signed_in"] and view["accepted"] == {"terms": True, "privacy": True, "key_hosting": False}
     assert token not in json.dumps(view)
     after = browser.cookie(DEVELOPMENT_ANONYMOUS_COOKIE)
     assert browser.post(PREFIX + "/sign-out") == {"ended": 1}
@@ -662,6 +662,20 @@ def test_hostile_text_is_data_everywhere(site, value):
     assert witness.get()["account"]["email"] == "witness@example.test" and witness.get()["records"]["enabled"]
     with site.accounts.engine.connect() as db:
         assert {"acct_account", "acct_session", "sync_space"} <= set(inspect(db).get_table_names())
+
+
+def test_retired_billing_is_absent_even_with_legacy_environment(site, monkeypatch):
+    from backend.snow_app.config import PublicSettings
+    monkeypatch.setenv("PUBLIC_VOICE_BILLING_V1", "true")
+    assert "voice_billing_v1" not in PublicSettings.__dataclass_fields__
+    retired = ("/public/v2/credit", "/public/v2/office", "/public/v2/voice/speak")
+    assert not any(getattr(route, "path", "").startswith(retired) for route in site.app.routes)
+    client = site.browser().client
+    config = client.get("/public/v1/config").json()
+    assert "voice_credit" not in config["accounts"] and "voice" not in config
+    assert not hasattr(site.app.state, "speech")
+    for endpoint in (*retired, "/public/v2/credit/topup", "/public/v2/credit/refund"):
+        assert client.post(endpoint, json={}, headers={"Origin": "http://testserver"}).status_code in (404, 405)
 
 
 def test_the_switch_is_off_by_default(tmp_path):

@@ -253,10 +253,6 @@ class PublicSettings:
     # Painted scene backgrounds, a separate media release. Without it every place uses its drawn scene.
     scene_art_root: Path | None = None
     voice_v1: bool = False
-    voice_billing_v1: bool = False
-    # Which voice belongs to whom with its two authorisations, and the key file of the separate Bailian account.
-    voice_registry: Path | None = None
-    voice_secret: Path | None = field(default=None, repr=False)
     # Optional accounts, and the sealed server copy of a signed-in visitor's records.
     accounts_v1: bool = False
     account_keys: dict[str, bytes] = field(default_factory=dict, repr=False)
@@ -393,9 +389,6 @@ class PublicSettings:
             proactive_messages_enabled=os.getenv("PUBLIC_PROACTIVE_MESSAGES_ENABLED", "false") == "true",
             voice_survey_v1=os.getenv("PUBLIC_VOICE_SURVEY_V1", "false") == "true",
             voice_v1=os.getenv("PUBLIC_VOICE_V1", "false") == "true",
-            voice_billing_v1=os.getenv("PUBLIC_VOICE_BILLING_V1", "false") == "true",
-            voice_registry=Path(os.environ["PUBLIC_VOICE_REGISTRY"]) if os.getenv("PUBLIC_VOICE_REGISTRY") else None,
-            voice_secret=Path(os.environ["PUBLIC_VOICE_SECRET"]) if os.getenv("PUBLIC_VOICE_SECRET") else None,
             accounts_v1=os.getenv("PUBLIC_ACCOUNTS_V1", "false") == "true",
             account_keys=_account_keys(_secret_value("PUBLIC_ACCOUNT_KEYS")),
             account_email_from=os.getenv("PUBLIC_ACCOUNT_EMAIL_FROM", "").strip(),

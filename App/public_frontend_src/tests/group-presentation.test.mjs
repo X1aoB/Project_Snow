@@ -91,3 +91,55 @@ test('the actual StageModel keeps one speaker and rejects an old lease closing a
   first.stop();assert.deepEqual(model.snapshot().characters.filter(v=>v.speaking).map(v=>v.characterId),[ids[1]]);
   next.stop();assert.equal(model.snapshot().characters.some(v=>v.speaking),false);stage.dispose();
 });
+
+function coldStage(options={}) {
+  let status;
+  const view=mountGatheringStage({},{
+    characters:['alice','bob'],gathering:{id:'scene',participants:['alice','bob']},epoch:4,
+    dynamicEnabled:true,...options,
+    createCharacterStage({onStatus}) {
+      status=onStatus;
+      onStatus({renderer:'static',reason:'initial'});
+      return {setParticipants(){},dispose(){}};
+    }
+  });
+  return {view,notify:reason=>status({renderer:reason==='ready'?'dynamic':'static',reason})};
+}
+test('only the first live voice waits for pending artwork, not a ready or static stage',async()=>{
+  for(const options of [{dynamicEnabled:false},{reducedMotion:true}]) {
+    assert.equal(coldStage(options).view.waitForFirstFrame(),undefined);
+  }
+  for(const reason of ['ready','disabled','resource_failure','webgl_lost','disposed']) {
+    const {view,notify}=coldStage();
+    let complete=false;
+    const first=view.waitForFirstFrame().then(()=>{complete=true;});
+    assert.equal(view.waitForFirstFrame(),undefined);
+    await Promise.resolve();
+    assert.equal(complete,false);
+    if(reason==='disposed')view.dispose();else notify(reason);
+    await Promise.resolve();
+    assert.equal(complete,true);
+    await first;
+    assert.equal(view.waitForFirstFrame(),undefined);
+  }
+  const warm=coldStage();warm.notify('ready');
+  assert.equal(warm.view.waitForFirstFrame(),undefined);
+});
+test('a renderer that never reports releases audio at the first-frame deadline',async t=>{
+  let expire,ms;
+  t.mock.method(globalThis,'setTimeout',(callback,delay)=>{expire=callback;ms=delay;});
+  const {view}=coldStage();
+  const pending=view.waitForFirstFrame();
+  assert.equal(ms,2500);
+  expire();await pending;
+  assert.equal(view.waitForFirstFrame(),undefined);
+});
+test('identical analyser samples do not repaint the whole group',async()=>{
+  const {stage,calls}=fixture(async()=>({applied:true}));
+  const lease=beginGroupPresentation(stage,record,utterance,true);
+  await lease.done;
+  calls.length=0;
+  for(const flag of [false,true,true,true,false,false])lease.setSpeaking(flag);
+  assert.deepEqual(calls.map(v=>v.speaking),[true,false]);
+  lease.stop();
+});

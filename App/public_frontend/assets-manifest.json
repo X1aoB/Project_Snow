@@ -37,8 +37,7 @@
     },
     {
       "source": "public_frontend/modules/character-stage/framing.mjs",
-      "public_url": "/modules/character-stage/framing.mjs",
-      "required_html": false
+      "public_url": "/modules/character-stage/framing.mjs"
     },
     {
       "source": "public_frontend/modules/character-stage/model.mjs",
@@ -101,9 +100,13 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/reply-pace.mjs",
-      "public_url": "/modules/reply-pace.mjs",
+      "source": "public_frontend/modules/proactive-clock.mjs",
+      "public_url": "/modules/proactive-clock.mjs",
       "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/reply-pace.mjs",
+      "public_url": "/modules/reply-pace.mjs"
     },
     {
       "source": "public_frontend/modules/runtime.js",
@@ -182,8 +185,7 @@
     },
     {
       "source": "public_frontend/ui/account-space.js",
-      "public_url": "/ui/account-space.js",
-      "required_html": false
+      "public_url": "/ui/account-space.js"
     },
     {
       "source": "public_frontend/ui/activities.css",
@@ -237,8 +239,7 @@
     },
     {
       "source": "public_frontend/ui/interaction.js",
-      "public_url": "/ui/interaction.js",
-      "required_html": false
+      "public_url": "/ui/interaction.js"
     },
     {
       "source": "public_frontend/ui/models.css",
@@ -262,8 +263,7 @@
     },
     {
       "source": "public_frontend/ui/voice-access.js",
-      "public_url": "/ui/voice-access.js",
-      "required_html": false
+      "public_url": "/ui/voice-access.js"
     },
     {
       "source": "public_frontend/ui/wardrobe.css",
@@ -323,6 +323,7 @@
       "source": "public_frontend/modules/snow-feature-runtime.js",
       "public_url": "/modules/snow-feature-runtime.js",
       "dependencies": [
+        "/modules/proactive-clock.mjs",
         "/modules/snow-proactive-client.js"
       ],
       "required_html": false
@@ -503,8 +504,7 @@
       "dependencies": [
         "/modules/character-stage/costume-poses.mjs",
         "/modules/character-stage/resources.mjs"
-      ],
-      "required_html": false
+      ]
     },
     {
       "source": "public_frontend/modules/group-client.mjs",
@@ -724,16 +724,6 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/ui/office.js",
-      "public_url": "/ui/office.js",
-      "dependencies": [
-        "/ui/dom.js",
-        "/ui/login.js",
-        "/ui/parts.js"
-      ],
-      "required_html": false
-    },
-    {
       "source": "public_frontend/ui/voices.js",
       "public_url": "/ui/voices.js",
       "dependencies": [
@@ -745,17 +735,6 @@
         "/ui/turnstile.js",
         "/ui/voice-access.js",
         "/ui/voice-usage.js"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/ui/wallet.js",
-      "public_url": "/ui/wallet.js",
-      "dependencies": [
-        "/ui/dom.js",
-        "/ui/legal.js",
-        "/ui/login.js",
-        "/ui/parts.js"
       ],
       "required_html": false
     },
@@ -832,9 +811,7 @@
       "dependencies": [
         "/modules/speech-timeline.js",
         "/ui/dom.js",
-        "/ui/login.js",
         "/ui/voice-access.js",
-        "/ui/voice-usage.js",
         "/ui/voices.js"
       ],
       "required_html": false
@@ -870,6 +847,7 @@
       "public_url": "/ui/news.js",
       "dependencies": [
         "/modules/group-proactive.mjs",
+        "/modules/proactive-clock.mjs",
         "/shared/brand/xiaoji-icon-192.png",
         "/ui/cloud.js",
         "/ui/dom.js",
@@ -893,6 +871,7 @@
       "source": "public_frontend/ui/pages.js",
       "public_url": "/ui/pages.js",
       "dependencies": [
+        "/modules/proactive-clock.mjs",
         "/ui/account.js",
         "/ui/codex.js",
         "/ui/dom.js",
@@ -903,13 +882,11 @@
         "/ui/line.js",
         "/ui/model-picker.js",
         "/ui/news.js",
-        "/ui/office.js",
         "/ui/panels.css",
         "/ui/parts.js",
         "/ui/usage.js",
         "/ui/voice-access.js",
-        "/ui/voices.js",
-        "/ui/wallet.js"
+        "/ui/voices.js"
       ],
       "required_html": false
     },
@@ -987,6 +964,8 @@
         "/modules/character-stage/solo.css",
         "/modules/character-stage/wardrobe-source.mjs",
         "/modules/credential-retention.js",
+        "/modules/group-backup.mjs",
+        "/modules/group-store.mjs",
         "/modules/reply-pace.mjs",
         "/modules/runtime.js",
         "/modules/snow-feature-logic.js",

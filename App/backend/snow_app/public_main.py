@@ -88,7 +88,7 @@ from .public_service import (
     CharacterUnavailable,
     GenerationBusy,
     PublicChatService,
-    _normalize_public_immersive_punctuation,
+    _public_content_blocks_payload,
 )
 from .scene_art import URL as SCENE_ART_URL
 from .scene_art import SceneArt
@@ -495,41 +495,6 @@ def _public_movement_status_payload(value: Any) -> dict[str, Any]:
     return projected
 
 
-def _public_content_blocks_payload(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    projected_blocks: list[dict[str, Any]] = []
-    for item in value[:8]:
-        if not isinstance(item, dict):
-            continue
-        block_type = str(item.get("type") or "").casefold()
-        if block_type not in {"message", "speech", "action", "sticker"}:
-            continue
-        block: dict[str, Any] = {"type": block_type}
-        if block_type == "sticker":
-            for key, limit in (
-                ("asset_id", 64),
-                ("caption", 120),
-                ("src", 500),
-                ("thumbnail_src", 500),
-                ("display_src", 500),
-                ("display_mime_type", 80),
-            ):
-                if key in item:
-                    block[key] = redact_sensitive_text(str(item.get(key) or ""), limit)
-            block["display_animated"] = bool(item.get("display_animated"))
-            block["animated"] = bool(item.get("animated"))
-        else:
-            text_value = _normalize_public_immersive_punctuation(
-                redact_sensitive_text(str(item.get("text") or ""), 1200)
-            )
-            if not text_value:
-                continue
-            block["text"] = text_value
-        projected_blocks.append(block)
-    return projected_blocks
-
-
 def _request_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
@@ -745,8 +710,6 @@ def create_app(
             for task in filter(None, (renewal, account_task)):
                 task.cancel()
             await asyncio.gather(*filter(None, (renewal, account_task)), return_exceptions=True)
-            if (speech := getattr(app.state, "speech", None)) is not None:
-                await speech.close()
             if account_runtime is not None:
                 await account_runtime.close()
             try:
@@ -803,8 +766,6 @@ def create_app(
                           and not public_settings.allow_insecure_dev)
     # Accounts stay out of the process entirely while the switch is off.
     account_gate = account_runtime = None
-    if public_settings.voice_billing_v1 and not public_settings.accounts_v1:
-        raise RuntimeError("PUBLIC_VOICE_BILLING_V1 needs PUBLIC_ACCOUNTS_V1")
     if public_settings.accounts_v1:
         if not public_settings.account_keys or store.engine is None:
             raise RuntimeError("PUBLIC_ACCOUNTS_V1 needs PUBLIC_ACCOUNT_KEYS and the public database")
@@ -823,10 +784,6 @@ def create_app(
             raise _error("credential_invalid", 401, retryable=False)
         if account_gate is not None and token.startswith("acct1."):
             return await account_gate.open_line(request, token, expected_provider)
-        if token.startswith("site1."):
-            # Reserved for the site's own vendor accounts, paid 1:1 from the wallet. Closed: nothing issues this
-            # handle. Opening it means returning the vendor key here and settling the reply's usage on completion.
-            raise _error("line_unavailable", 404, retryable=False)
         revoked_before = await async_store.call(
             "credential_revoked_before", request.state.subject_hash
         )
@@ -1056,8 +1013,6 @@ def create_app(
                 ip_limits = [("account_ip_hour", "hour", 120), ("account_ip_day", "day", 600)]
             elif path.startswith("/public/v2/records"):
                 ip_limits = [("records_ip_hour", "hour", 1800), ("records_ip_day", "day", 12000)]
-            elif path.startswith(("/public/v2/credit", "/public/v2/office")):
-                ip_limits = [("credit_ip_hour", "hour", 60), ("credit_ip_day", "day", 300)]
             elif path == "/public/v1/feedback":
                 ip_limits = [("feedback_ip_hour", "hour", 20), ("feedback_ip_day", "day", 50)]
             elif path == "/public/v1/voice-survey":
@@ -1086,7 +1041,7 @@ def create_app(
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"
         if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
-                            "/public/v2/account", "/public/v2/records", "/public/v2/credit", "/public/v2/office")):
+                            "/public/v2/account", "/public/v2/records")):
             response.headers["Cache-Control"] = "no-store"
         if session_ended:
             account_gate.forget(response)
@@ -1237,9 +1192,7 @@ def create_app(
             "proactive_messages": proactive_config(public_settings),
             "voice_survey": voice_survey_config(public_settings),
             **({"accounts": {"enabled": True, "email": bool(public_settings.account_email_from) or public_settings.allow_insecure_dev,
-                             "cloud_records": public_settings.cloud_records_v1,
-                             "voice_credit": public_settings.voice_billing_v1}} if account_gate else {}),
-            **({"voice": voices} if (speech := getattr(app.state, "speech", None)) and (voices := speech.describe()) else {}),
+                             "cloud_records": public_settings.cloud_records_v1}} if account_gate else {}),
             **({"voice_draw": {"model": library.model, "characters": drawn, "price_url": "https://help.aliyun.com/zh/model-studio/model-pricing",
                                **({"local_test": True} if library.local_test else {})}}
                if (library := getattr(app.state, "voice_library", None)) and (drawn := library.describe()) else {}),
@@ -1720,13 +1673,6 @@ def create_app(
             install_record_routes(app, account_gate, records, async_store)
             app.state.before_account_purge.append(records.forget)
             upkeep.append(records.maintain)
-        if public_settings.voice_billing_v1:
-            from .voice_pay.routes import install_credit_routes
-
-            finance = install_credit_routes(app, public_settings, account_gate, async_store, client_ip=_client_ip)
-            # Books first: while a day does not add up, no more money is moved here.
-            upkeep += [finance.close_finished_days, finance.settle_lost_speech,
-                       lambda: finance.return_credit_of_closing_accounts(account_gate.accounts.now_ms())]
         upkeep.insert(1, lambda: account_gate.accounts.purge_due(*app.state.before_account_purge))
 
         def account_upkeep() -> None:

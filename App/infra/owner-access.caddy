@@ -1,7 +1,16 @@
 # Loaded inside a route. Never use a forwarded address or client-supplied
 # identity header to authorize a visitor. Only live health remains public.
+# Keep documents, API calls, waiting pages and failed assets out of all
+# caches. Only the gate below can opt a successful static GET into reuse.
+vars snow_cache "private, no-store, max-age=0"
 header {
 	>Cache-Control "private, no-store, max-age=0"
+	match {
+		status 4xx 5xx
+	}
+}
+header {
+	>Cache-Control "{http.vars.snow_cache}"
 	>CDN-Cache-Control "no-store"
 	>Cloudflare-CDN-Cache-Control "no-store"
 	+Vary Cookie
@@ -77,6 +86,14 @@ handle @visitor {
 		}
 	}
 }
+# This point is reachable only with the signed-in workstation cookie. Never
+# cache a private API response, the entry document, or the unversioned index.
+# Vary on the original browser Cookie even though we strip the gate upstream.
+@versioned_art {
+	method GET HEAD
+	path_regexp versioned_art `^/(?:((?:ui/|modules/(?:character-stage/)?|shared/brand/|privacy/|assets/(?:avatars/|immersive/scenes/))?[a-zA-Z0-9_-]+\.[a-f0-9]{16}\.(?:js|mjs|css|webp|svg|png|ico))|media/[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[A-Za-z0-9.]+/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:webp|png|jpg|jpeg|gif|json)|(?:spine-stage/(?:controllers|objects|geometry|reactions)|wardrobe/\d{4}\.\d{2}\.\d{2}\.\d{1,4}/objects)/[a-f0-9]{64}\.(?:webp|png|json|mjs|atlas))$`
+}
+vars @versioned_art snow_cache "private, max-age=86400, immutable"
 @prepare {
 	method POST
 	path /_owner/prepare

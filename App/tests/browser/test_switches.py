@@ -27,12 +27,13 @@ def switched_on(version):
     return {name: getattr(release, name) for name in names if name != "spine_stage_v1"}
 
 
-@pytest.fixture(scope="module", params=["release file", "with accounts"])
+@pytest.fixture(scope="module", params=["release file", "opposite account setting"])
 def running_site(request, tmp_path_factory):
     switches = switched_on("2.0.0")
-    assert not any(switches[name] for name in ("voice_v1", "voice_billing_v1", "voice_survey_v1")) and switches["group_chat_v1"]
-    if request.param == "with accounts":
-        switches.update(accounts_v1=True, cloud_records_v1=True)
+    assert not any(switches[name] for name in ("voice_v1", "voice_survey_v1")) and switches["group_chat_v1"]
+    if request.param == "opposite account setting":
+        enabled = not switches["accounts_v1"]
+        switches.update(accounts_v1=enabled, cloud_records_v1=enabled)
     # The published image does not contain these folders, so nothing may need them while paid voices are off.
     left_out = [line.strip("/").replace("/", ".") for line in (APP / ".dockerignore").read_text(encoding="utf-8").splitlines() if line.startswith("/backend/")]
     assert len(left_out) == 2

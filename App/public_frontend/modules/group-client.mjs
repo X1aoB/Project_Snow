@@ -64,14 +64,14 @@ export class GroupClient {
     }catch(error){this.close();throw error;}
   }
   on(listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
-  emit(type,data) {
+  emit(type,data,context) {
     for(const listener of this.listeners) {
       // A presentation callback cannot change the durable transport/accounting result.
-      try { listener(type,data); }
+      try { listener(type,data,context); }
       catch { this.host.notice?.('群里没有刷新出来，重新打开就能看到。'); }
     }
   }
-  async refresh(record=null){
+  async refresh(record=null,{fromCloud=false}={}){
     // Only the active local round changes during a single-writer stream. Read
     // its rows by group, and fall back on any ownership or history boundary.
     const id=record?.snapshot?.envelope?.chat?.turn_style==='natural'&&record.groupId;
@@ -93,7 +93,7 @@ export class GroupClient {
     }
     this.lastState=state;
     this.unresolved=state.records.some(pending);
-    this.emit('change',state);
+    this.emit('change',state,{fromCloud});
     return state;
   }
   async writerChanged(owned){

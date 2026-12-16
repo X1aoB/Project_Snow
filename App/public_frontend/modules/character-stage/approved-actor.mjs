@@ -70,10 +70,43 @@ export function retriggerApproved(pose,value,time) {
   triggerApproved(pose,value,time);
 }
 
+// The original 015 mesh has two concentric fans on the head bone. Its loop
+// fades them all the way out and draws above the fringe. Adjust this instance
+// only, leaving other costumes, source rigs and expressions untouched.
+export function prepareHeldBlush(skeleton,manifest,recipe) {
+  if(manifest.gameId!=='015'||recipe.state!=='embarrassed')return null;
+  const slot=skeleton.findSlot('xj_i9_cheek_015'),face=skeleton.findSlot('face');
+  if(!slot||!face)return null;
+  const art=skeleton.getAttachment(slot.data.index,'xj_i9_015_blush');
+  if(!art||art.bones||art.vertices?.length!==1200)return null;
+  const v=art.vertices,mid=v.length/2;
+  for(const start of [0,mid]){
+    const center=v[start+1],inward=start===0?-16:12;
+    for(let i=start;i<start+mid;i+=2){
+      v[i]+=27;
+      v[i+1]=center+inward+(v[i+1]-center)*.90;
+    }
+  }
+  return {slot,face,art,start:null};
+}
+
+function holdBlush(blush,order,time) {
+  const {slot,face,art}=blush;
+  if(slot.attachment!==art)slot.setAttachment(art);
+  blush.start??=time;
+  slot.color.a=.036*Math.min(1,Math.max(0,(time-blush.start)/.32));
+  const i=order.indexOf(slot),f=order.indexOf(face);
+  if(f>=0&&i>f+1){
+    order.splice(i,1);
+    order.splice(f+1,0,slot);
+  }
+}
+
 export function applyApprovedPose(pose,spine,time,speaking) {
   const {skeleton,actor,data,mouth,descriptor}=pose;
   skeleton.x=skeleton.y=0;skeleton.scaleX=skeleton.scaleY=1;
   actor.apply(skeleton,time);
+  if(pose.blush)holdBlush(pose.blush,skeleton.drawOrder,time);
   if(!speaking)return;
   const animation=data.findAnimation('snow_runtime_mouth');
   if(!animation)return;
@@ -141,7 +174,14 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
       const speechSource=isNeutral?recipe.neutralSpeech:recipe.speech;
       const nativeSpeech=speechSource?await asset.json(speechSource.file,abortSignal,task):clipList.find(([n])=>n===recipe.base)[1];
       const mouth=speechAnimation(rig,nativeSpeech,descriptor);
-      if(mouth.slots.size&&!mouthDisabled)await task.steps('speech_mouth',readApprovedAnimation(spine,reader,data,'snow_runtime_mouth',mouth.clip));
+      // A costume may carry names from another rig. Only animate slots and
+      // timelines actually present on this pose, never swap in a generic jaw.
+      const available=new Set(rig.slots.map(slot=>slot.name));
+      for(const name of mouth.slots)if(!available.has(name))mouth.slots.delete(name);
+      const voiceReady=mouth.slots.size>0&&!mouthDisabled && (Object.keys(mouth.clip.slots).some(name=>mouth.slots.has(name))
+        || Object.values(mouth.clip.deform).some(skin=>Object.keys(skin).some(name=>mouth.slots.has(name)))
+        || Object.keys(nativeSpeech.bones||{}).some(name=>Object.hasOwn(mouth.clip.bones,name)&&/talk/i.test(name)));
+      if(voiceReady)await task.steps('speech_mouth',readApprovedAnimation(spine,reader,data,'snow_runtime_mouth',mouth.clip));
       const actor=await task.run('controller',()=>make(spine,data,descriptor));
       const skeleton=await task.run('initial_pose',()=>{
         const skeleton=new spine.Skeleton(data);
@@ -152,7 +192,8 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
       const pad=visible.height*.05;
       const bounds={x:visible.x-pad,y:visible.y-pad,width:visible.width+pad*2,height:visible.height+pad*2};
       const total=recipe.rig.bytes+entries.reduce((n,[,f])=>n+f.bytes,0);
-      return {actor,skeleton,bounds,data,atlas,textureKeys,skeletonBytes:total*2,descriptor,recipe,mouth:mouth.slots};
+      const blush=prepareHeldBlush(skeleton,manifest,recipe);
+      return {actor,skeleton,blush,bounds,data,atlas,textureKeys,skeletonBytes:total*2,descriptor,recipe,mouth:mouth.slots,voiceReady};
     }catch(error){drop({textureKeys});throw error;}
   }
   function select(value) {
@@ -201,7 +242,7 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
   }
   return {characterId:asset.characterId,playback,
     prepareReview,
-    get changing(){return !!loading;},get speaking(){return speaking;},mouthDisabled,get skeleton(){return active.skeleton;},get atlas(){return active.atlas;},get bounds(){return framing;},
+    get changing(){return !!loading;},get speaking(){return speaking;},get mouthDisabled(){return !active.voiceReady;},get skeleton(){return active.skeleton;},get atlas(){return active.atlas;},get bounds(){return framing;},
     get textureBytes(){return [...pool.values()].reduce((sum,p)=>sum+p.size,0);},
     get encodedBytes(){return [...pool.values()].reduce((sum,p)=>sum+p.encoded,0);},
     get skeletonBytes(){return active.skeletonBytes;},get expression(){return presented;},
@@ -211,7 +252,7 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
       else if(!paused)clock+=dt;
       if(value&&!(Number.isFinite(reviewTime)&&reviewState===value.expressionState))select(value);
       const {skeleton}=active;
-      speaking=!!(!paused&&value?.speaking&&!mouthDisabled);
+      speaking=!!(!paused&&value?.speaking&&active.voiceReady);
       applyApprovedPose(active,spine,clock,speaking);
       blend(skeleton,blendFrom,Math.min(1,(clock-blendStart)/.25));
       if(clock-blendStart>=.25)blendFrom=null;

@@ -17,9 +17,9 @@ def main():
         def run():return subprocess.run([sys.executable,'-m','pytest','tests/test_voice_v1.py','-q'],cwd=root,env=env,capture_output=True,text=True,encoding='utf-8',timeout=90)
         baseline=run()
         if baseline.returncode:raise RuntimeError(baseline.stdout)
-        mutations.append(('paid_private_clone_allowed', 'if private_loopback and voice.kind == "private_clone":', 'if voice.kind == "private_clone":'))
+        mutations.append(('private_clone_kind', "self.kind=='authorized'", "self.kind in ('authorized','private_clone')"))
         for name,before,after in mutations:
-            relative='voice_pay/rights.py' if name=='paid_private_clone_allowed' else 'voice_v1/service.py'
+            relative='voice_v1/security.py' if name=='private_clone_kind' else 'voice_v1/service.py'
             target=root/'backend/snow_app'/relative
             original=target.read_text(encoding='utf-8')
             if original.count(before)!=1:raise ValueError('ambiguous mutation '+name)

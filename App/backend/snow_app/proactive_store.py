@@ -6,6 +6,7 @@ Old binaries may clean that cache without restoring a daily allowance.
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
@@ -50,8 +51,11 @@ CREATE INDEX IF NOT EXISTS public_proactive_attempt_expiry_idx
 """
 
 
-# How long after the first letter of a visit the next visit can begin.
-VISIT = timedelta(hours=4)
+# A rolling window (including attempts begun by an older version), shared by
+# every device signed in to the same account. Calendar boundaries do not reset it.
+VISIT = timedelta(hours=2)
+LETTER_GAP = timedelta(minutes=30)
+LETTER_LIMIT = 3
 
 
 def _now():
@@ -167,12 +171,31 @@ class ProactiveStoreMixin:
             self._open_attempt(connection, {**params, "counter": day})
             return "claimed", None
 
-    def claim_letter(self, request_id, subject, request_hash, *, day, character_id, expires, owner_token):
-        """At most three characters write per visit, one after another and each once.
+    @staticmethod
+    def _letter_window(connection, subject, now):
+        rows = connection.execute(text("""SELECT created_at,character_id FROM public_proactive_attempt
+            WHERE subject_hash=:subject AND substr(rendezvous_id,1,7)='letter:'
+              AND created_at>:since ORDER BY created_at DESC LIMIT :maximum"""),
+            {"subject": subject, "since": now - VISIT, "maximum": LETTER_LIMIT}).mappings().all()
 
-        A visit begins with its first letter and lasts ``VISIT``. Its counter is a row of the day table under a
-        key that is not a date, so the 0-3 check of that table holds here as well.
-        """
+        def sent(row):
+            value = row["created_at"]
+            when = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+            return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+        ready = sent(rows[0]) + LETTER_GAP if rows else now
+        if len(rows) == LETTER_LIMIT:
+            ready = max(ready, sent(rows[-1]) + VISIT)
+        return {"wait_seconds": max(0, math.ceil((ready - now).total_seconds())),
+                "recent": [row["character_id"] for row in rows], "remaining": LETTER_LIMIT - len(rows)}
+
+    def letter_schedule(self, subject):
+        """Advisory only. No reservation, request data, or provider work."""
+        with self.begin() as connection:
+            return self._letter_window(connection, subject, _now())
+
+    def claim_letter(self, request_id, subject, request_hash, *, day, character_id, expires, owner_token):
+        """Lock one subject, then re-check the window even if two clients saw a free slot."""
         now = _now()
         with self.begin() as connection:
             params = {"request_id": request_id, "subject": subject, "hash": request_hash, "day": day,
@@ -184,7 +207,7 @@ class ProactiveStoreMixin:
                 ON CONFLICT (subject_hash,schedule_date) DO UPDATE SET reserved=0,expires_at=EXCLUDED.expires_at
                 WHERE public_proactive_day.expires_at<=:now"""), params)
             lock = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
-            visit = connection.execute(text("""SELECT reserved,expires_at FROM public_proactive_day
+            connection.execute(text("""SELECT reserved FROM public_proactive_day
                 WHERE subject_hash=:subject AND schedule_date=:counter""" + lock), params).mappings().one()
             existing = connection.execute(text("""SELECT subject_hash,request_hash FROM public_proactive_attempt
                 WHERE request_id=:request_id"""), params).mappings().first()
@@ -196,12 +219,18 @@ class ProactiveStoreMixin:
                 WHERE attempt.subject_hash=:subject AND substr(attempt.rendezvous_id,1,7)='letter:'
                   AND lease.lease_expires_at>:now LIMIT 1"""), params).first():
                 return "letter_in_progress", None
-            if visit["reserved"] >= 3:
+            # Failed and uncertain attempts still count. Never retry a possibly paid
+            # request on another device just because the response was lost here.
+            window = self._letter_window(connection, subject, now)
+            if not window["remaining"]:
                 return "letter_visit_limit", None
-            params["rid"] = f"letter:{visit['expires_at']}:{character_id}"
-            if connection.execute(text("""SELECT 1 FROM public_proactive_attempt
-                WHERE subject_hash=:subject AND rendezvous_id=:rid"""), params).first():
+            if character_id in window["recent"]:
                 return "letter_already_sent", None
+            if window["wait_seconds"]:
+                return "letter_cooldown", None
+            params.update(rid="letter:" + request_id, used=len(window["recent"]))
+            connection.execute(text("""UPDATE public_proactive_day SET reserved=:used,expires_at=:visit_ends
+                WHERE subject_hash=:subject AND schedule_date=:counter"""), params)
             self._open_attempt(connection, params)
             return "claimed", None
 

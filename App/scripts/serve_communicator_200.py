@@ -180,7 +180,7 @@ def environment(args):
     # The standalone communicator has no key ring, persistent account DB or cloud-object directory.
     # serve_local_200.py supplies these together only for the full preview.
     os.environ.update(PUBLIC_ACCOUNTS_V1="false", PUBLIC_CLOUD_RECORDS_V1="false",
-                      PUBLIC_VOICE_DRAW_V1="false", PUBLIC_VOICE_BILLING_V1="false", PUBLIC_VOICE_V1="false")
+                      PUBLIC_VOICE_DRAW_V1="false", PUBLIC_VOICE_V1="false")
     os.environ.update(getattr(args, "extra_environment", {}))
     return origin
 

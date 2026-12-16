@@ -1,7 +1,6 @@
 // 用量：只在这台设备上统计，分开看你发起的和她们发起的。
-import { h, dateLabel, dayKey, segmented } from "/ui/dom.js";
+import { h, dateLabel, dayKey, segmented, loadOptionalModule } from "/ui/dom.js";
 import { hasVoices } from "/ui/voice-access.js";
-import { voiceUsage } from "/ui/voice-usage.js";
 import { face } from "/ui/parts.js";
 
 const SVG = "http://www.w3.org/2000/svg", RANGES = [["1", "今天"], ["7", "近 7 天"], ["30", "近 30 天"]], HEIGHT = 200, BASE = 166, TOP = 18, LEFT = 34;
@@ -69,8 +68,14 @@ export async function usagePage(host) {
     const mine = ++revision;
     const count = Number(range), today = dayKey(), days = Array.from({ length: count }, (_, index) => new Date(Date.parse(today) - (count - 1 - index) * 86400000).toISOString().slice(0, 10)), owners = new Map(), columns = [];
     if (channel === "voice") {
-      const summary = await voiceUsage(host, new Set(days));
-      if (mine === revision) paintVoice(host, body, summary);
+      try {
+        const { voiceUsage } = await loadOptionalModule("/ui/voice-usage.js");
+        const summary = await voiceUsage(host, new Set(days));
+        if (mine === revision) paintVoice(host, body, summary);
+      } catch {
+        if (mine === revision) body.replaceChildren(h("p.none", {}, "语音用量暂时读不出来。"),
+          h("button.btn", { onclick: () => void draw() }, "重试"));
+      }
       return;
     }
     let unknown = false;
@@ -100,7 +105,8 @@ export async function usagePage(host) {
     host.bindAvatarImages(body);
   }
   await draw();
-  const note = host.state.config?.offline_preview ? "前瞻版只用本机模拟回复，不调用付费模型。" : "只统计当前账号或访客在本设备上的用量。按香港时间算一天，费用以厂商账单为准。";
+  const scope = host.state.config?.accounts?.enabled ? "只统计当前账号或访客在本设备上的用量。" : "只统计你在这台设备上的用量。";
+  const note = host.state.config?.offline_preview ? "前瞻版只用本机模拟回复，不调用付费模型。" : scope + "按香港时间算一天，费用以厂商账单为准。";
   return [h("div.phead", {}, h("div", {}, h("h1", { tabIndex: -1 }, "用量"), h("p", {}, note)), segmented("时间", RANGES, range, async next => { range = next; await draw(); })),
     ...((host.state.config?.voice || hasVoices(host)) ? [h("div", {}, segmented("用量类别", [["chat", "聊天用量"], ["voice", "语音用量"]], channel, async next => { channel = next; await draw(); }))] : []), body];
 }

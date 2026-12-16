@@ -4,13 +4,13 @@ const object = value => value && typeof value === "object" && !Array.isArray(val
 const array = value => Array.isArray(value) ? value : [];
 const text = value => typeof value === "string" ? value : "";
 const PREF_KEY = "project-snow-public:reading:v1", AUTO_KEY = "project-snow-public:reading:auto";
-const defaults = { textSpeed: "normal", autoDelay: "normal", fastForwardRead: true };
+const defaults = { textSpeed: "normal", autoDelay: "normal", fastForwardRead: true, skipEnabled: false };
 const boundary = (value, index) => !(index > 0 && index < value.length
   && /[\uD800-\uDBFF]/.test(value[index - 1]) && /[\uDC00-\uDFFF]/.test(value[index]));
 export function normalizeReadingPreferences(value) {
   return { textSpeed: ["slow", "normal", "fast", "instant"].includes(value?.textSpeed) ? value.textSpeed : "normal",
     autoDelay: ["short", "normal", "long"].includes(value?.autoDelay) ? value.autoDelay : "normal",
-    fastForwardRead: value?.fastForwardRead !== false };
+    fastForwardRead: value?.fastForwardRead !== false, skipEnabled: value?.skipEnabled === true };
 }
 function stored(storage, key, fallback) {
   try { return JSON.parse(storage?.getItem(key) || "null") ?? fallback; } catch { return fallback; }
@@ -20,6 +20,7 @@ export function importReadingPreferences(storage, value, previous = stored(stora
   const patch = {};
   if (["slow", "normal", "fast", "instant"].includes(value?.textSpeed)) patch.textSpeed = value.textSpeed;
   if (["short", "normal", "long"].includes(value?.autoDelay)) patch.autoDelay = value.autoDelay;
+  if (typeof value?.skipEnabled === "boolean") patch.skipEnabled = value.skipEnabled;
   if (typeof value?.fastForwardRead === "boolean") patch.fastForwardRead = value.fastForwardRead;
   const next = normalizeReadingPreferences({ ...normalizeReadingPreferences(previous), ...patch });
   if (Object.keys(patch).length) store(storage, PREF_KEY, next);
@@ -179,8 +180,9 @@ export function createReadingLogic(adapter) {
       void markRead(item.message.id, span.blockIndex, span.blockStart + Math.min(page.end, span.textEnd) - span.textStart)
         .then(() => { if (session === item) draw(); }).catch(() => {});
     }
-    if (item.index === item.pages.length - 1) finish("complete");
-    else scheduleAuto();
+    if (item.index === item.pages.length - 1) {
+      if (!item.track || item.track.done) finish("complete");
+    } else scheduleAuto();
   }
   function scheduleAuto() {
     stopAuto();
@@ -200,6 +202,23 @@ export function createReadingLogic(adapter) {
     if (!session) return;
     const item = session, page = item.pages[item.index]; item.autoElapsed = 0; item.autoBegan = null;
     item.revealedEnd = preservedEnd === null ? page.start : Math.max(page.start, Math.min(page.end, preservedEnd));
+    if (item.track && item.browsing) {
+      // The reader can get ahead of the subtitles or reread a page while
+      // the same recording keeps playing. Never rewind on the next tick.
+      notify(adapter.announce, pageText(item, item.index));
+      completePage();
+      const settle = () => {
+        timer = null;
+        if (item !== session || !item.track) return;
+        if (!item.track.done) { timer = clock.setTimeout(settle, 60); return; }
+        item.track = null;
+        if (item.index === item.pages.length - 1) finish("complete");
+        else scheduleAuto();
+        draw();
+      };
+      settle();
+      return;
+    }
     if (item.track && !page.lead) {
       const tick = () => {
         timer = null;
@@ -244,21 +263,33 @@ export function createReadingLogic(adapter) {
     };
     timer = clock.setTimeout(step, Math.max(0, plan.initialDelay * speed));
   }
-  function advance(skipping) {
+  function advance(skipping, nextPage = false) {
     if (!session) return false;
     const item = session;
-    if (item.track) { item.track.skip(); item.track = null; clearReveal(); }
-    if (item.revealedEnd < item.pages[item.index].end) { completePage(); return true; }
+    if (item.track && skipping) { item.track.skip(); item.track = null; clearReveal(); }
+    if (item.track) item.browsing = true;
+    if (item.revealedEnd < item.pages[item.index].end) {
+      if (item.track) revealPage();
+      else completePage();
+      if (!nextPage) return true;
+    }
     if (item.index === item.pages.length - 1) return false;
     let next = item.index + 1;
     if (skipping && preferences.fastForwardRead) while (next < item.pages.length - 1 && pageRead(item, next)) next += 1;
     item.index = next; revealPage(); return true;
   }
+  // The dialogue, keyboard and in-site Back gesture share one speech guard.
+  function protectsSpeech() { return Boolean(session?.track && !session.track.done && !preferences.skipEnabled); }
+  function warnBeforeLeaving() {
+    if (!protectsSpeech() || session.warnedOnExit) return false;
+    session.warnedOnExit = true;
+    return true;
+  }
   // 回到上一页：那一页已经显示过，直接整页显示，不再逐字。
   function back() {
     if (!session || session.index === 0) return false;
     const item = session;
-    item.track?.skip(); item.track = null;
+    if (item.track) item.browsing = true;
     item.index -= 1; revealPage(item.pages[item.index].end); return true;
   }
   function cancel(reason = "cancelled") { session?.track?.skip(); clearReveal(); stopAuto(); finish(reason); session = null; }
@@ -271,7 +302,7 @@ export function createReadingLogic(adapter) {
     if (typeof backUnsubscribe === "function") backUnsubscribe(); pager = value;
     advanceUnsubscribe = autoUnsubscribe = backUnsubscribe = undefined;
     if (pager) {
-      advanceUnsubscribe = pager.onAdvance(() => advance(false));
+      advanceUnsubscribe = pager.onAdvance(next => advance(false, next === true));
       if (typeof pager.onBack === "function") backUnsubscribe = pager.onBack(() => back());
       autoUnsubscribe = pager.onToggleAuto(value => setAuto(typeof value === "boolean" ? value : !auto));
     }
@@ -356,7 +387,7 @@ export function createReadingLogic(adapter) {
   }
   const unsubscribe = adapter.on?.("history-changed", () => { void refresh().catch(() => {}); });
   const ready = refresh();
-  return { ready, refresh, readUpTo, markRead, autoDelayMs, setPager, present, reflow, wait, skip: () => advance(true), back, cancel,
+  return { ready, refresh, readUpTo, markRead, autoDelayMs, setPager, present, reflow, wait, skip: () => advance(true), back, cancel, protectsSpeech, warnBeforeLeaving,
     enabled: () => !disposed && pager !== null, owns: key => !disposed && finishes.has(key), active: () => !disposed && session !== null && !session.finished,
     preferences: () => clone(preferences),
     async setPreferences(patch) { if (!disposed) { preferences = normalizeReadingPreferences({ ...preferences, ...object(patch) }); store(adapter.localPreferences, PREF_KEY, preferences); } return clone(preferences); },

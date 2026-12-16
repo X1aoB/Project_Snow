@@ -31,6 +31,27 @@ export function h(description, ...rest) {
   return node;
 }
 
+// A failed module fetch stays in the document's module map. Only a failed
+// import gets a fresh URL on the next attempt. All callers then share that
+// instance, including its current voice selection or cloud write queue.
+const optionalModules = new Map();
+export function loadOptionalModule(path) {
+  let entry = optionalModules.get(path);
+  if (!entry) {
+    entry = { attempts: 0, loading: null };
+    optionalModules.set(path, entry);
+  }
+  if (!entry.loading) {
+    const source = entry.attempts ? path + "?retry=" + entry.attempts : path;
+    entry.loading = import(source).catch(error => {
+      entry.attempts++;
+      entry.loading = null;
+      throw error;
+    });
+  }
+  return entry.loading;
+}
+
 const sheets = new Map();
 /** Styles of a page that is not part of the first screen. Resolves once they apply. */
 export function loadStyles(href) {

@@ -1,14 +1,10 @@
 // 她的声音只在两种时候出现：你在通讯器里请她发语音，她回一条语音消息；你们面对面时，她开口就是她的声音。
-// 普通的文字消息不能拿来读。声音来自你在她资料卡里抽到的那个（用你自己的百炼账号），或者站内的声音额度。
+// 只有带服务器签名的角色台词可用你自己的百炼音色合成。
 // 合成过的存在这台设备上，再听不花钱。
 // 页面不能播放 blob 地址（安全策略），所以用 Web Audio 解码；顺便按声音大小带动嘴型。
-import { voiceReceipt } from "/ui/voice-usage.js";
-import { speechTimeline } from "/modules/speech-timeline.js";
-import { ask, icon, iconMarkup, toast } from "/ui/dom.js";
+import { icon, iconMarkup, toast, loadOptionalModule } from "/ui/dom.js";
 
-const FILES = "project-snow-voice-1", LIMIT = 60 * 1024 * 1024, INDEX = "project-snow-public:voice-files", TAKES = "project-snow-public:voice-takes", AUTO = "project-snow-public:voice-auto";
-const PROBLEMS = { payer_daily_limit: "今天用到 20 元了，香港时间 0 点后再来听。", reconciliation_required: "上一句的结果还在查，查清前先不能再合成。", voice_result_unknown: "没有收到结果，这笔先冻结，查清后再结。", voice_not_submitted: "现在合成不了，没有扣钱。过一会儿再点。",
-  voice_unavailable: "她的声音还没有准备好。", line_not_hers: "这句读不了，它是登录这个账号之前留下的。", rate_limit_exceeded: "听得太快了，歇一会儿再点。", price_changed: "价格刚刚变了，请再点一次。", network: "网络断了，请再点一次。已经合成的不会重复扣钱。" };
+const FILES = "project-snow-voice-1", LIMIT = 60 * 1024 * 1024, INDEX = "project-snow-public:voice-files", AUTO = "project-snow-public:voice-auto";
 // What her face says becomes how the line is read.
 const STYLE_OF = { happy: "happy", amused: "happy", teasing: "happy", gentle_smile: "gentle", relieved: "gentle", embarrassed: "gentle", sad: "sad", disappointed: "sad", concerned: "sad",
   annoyed: "angry", angry: "angry", serious: "serious", focused: "serious", skeptical: "serious", thinking: "serious" };
@@ -28,16 +24,17 @@ export function requestsVoice(input) {
 
 import { hasVoices } from "/ui/voice-access.js";
 export async function startVoice(host) {
-  const credit = new Set(host.state.config?.voice?.characters || []), drawn = !credit.size && hasVoices(host);
-  if ((!credit.size && !drawn) || window.projectSnowVoice) return;
-  const voices = drawn ? await import("/ui/voices.js") : null;
-  if (voices) await voices.restoreVoiceLink(host);
-  if (window.projectSnowVoice) return;
-  voices?.guardVoiceAccess(host);
-  const offered = id => voices ? Boolean(voices.keptVoice(host, id)) : credit.has(id);
-  // Whether her voice can be made without asking anything first: a kept voice and a Bailian key, or an account for the credit.
-  // Only then does she speak on her own; a tap on a voice message still says what is missing.
-  const canSpeak = id => voices ? Boolean(voices.keptVoice(host, id) && voices.voiceLine(host) && voices.autoAllowed(host)) : credit.has(id) && Boolean(host.state.account?.signed_in);
+  if (!hasVoices(host) || window.projectSnowVoice) return;
+  // Finish the small playback dependency before opening the settings graph.
+  // A disconnect here must not poison shared settings imports in WebKit.
+  const { speechTimeline } = await loadOptionalModule("/modules/speech-timeline.js");
+  if (navigator.onLine === false || !hasVoices(host)) return;
+  const voices = await loadOptionalModule("/ui/voices.js");
+  await voices.restoreVoiceLink(host);
+  if (window.projectSnowVoice || !hasVoices(host)) return;
+  voices.guardVoiceAccess(host);
+  const offered = id => Boolean(voices.keptVoice(host, id));
+  const canSpeak = id => Boolean(offered(id) && voices.voiceLine(host) && voices.autoAllowed(host));
   const { localPreferences: storage } = host, read = (key, fallback) => { try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; } }, write = (key, value) => storage.setItem(key, JSON.stringify(value));
   const lengths = new Map(read(INDEX, []).map(item => [item.key, item])); // Also says which lines are free to hear again.
   const fileCache = host.storageName?.(FILES) || FILES;
@@ -57,8 +54,8 @@ export async function startVoice(host) {
     if (!message?.voiceProof || message.partial || !(message.role === "character" || message.role === "assistant" && message.status === "sent") || !offered(message.characterId)) return null;
     const { characterId, requestId, voiceProof: proof, utteranceIndex: index = 0 } = message, text = spoken(message.contentBlocks);
     // A recording belongs to one voice: drawing another one means hearing the line anew.
-    const voice = voices ? `:${voices.keptVoice(host, characterId).slice(-12)}` : "";
-    return text ? { key: `${requestId}:${index}${voice}`, characterId, requestId, index, text, proof, style: STYLE_OF[message.expressionState] || "neutral" } : null;
+    const voice = `:${voices.keptVoice(host, characterId).slice(-12)}`;
+    return text ? { key: `${requestId}:${index}${voice}`, characterId, requestId, index, text, proof, style: STYLE_OF[message.expressionState || message.performance?.expression_state] || "neutral" } : null;
   }
 
   // ---------- 录音 ----------
@@ -78,34 +75,7 @@ export async function startVoice(host) {
     } catch { /* Full or private storage: the line can still be heard now. */ }
   }
   const kept = async key => "caches" in window && lengths.has(key) ? (await (await caches.open(fileCache)).match(address(key)))?.arrayBuffer() : undefined;
-  async function buy(item, automatic = false, wanted) {
-    if (voices) return voices.speak(host, item, { automatic, wanted });
-    for (let attempt = 0; ; attempt += 1) {
-      const takes = read(TAKES, {}), take = takes[item.key] || 0;
-      const receipt = voiceReceipt(host, item.characterId, "speech", `${item.requestId}:${item.index}:${take}`);
-      let response;
-      try {
-        response = await fetch("/public/v2/voice/speak", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ character_id: item.characterId, request_id: item.requestId, utterance_index: item.index, text: item.text, proof: item.proof, take }) });
-      } catch { receipt(null); throw Error("network"); }
-      if (response.ok) {
-        const data = await response.arrayBuffer().catch(() => { receipt(null); throw Error("network"); });
-        receipt(response, item.text);
-        return data;
-      }
-      const code = (await response.json().catch(() => null))?.detail?.code || "network", again = () => write(TAKES, Object.fromEntries([...Object.entries({ ...takes, [item.key]: take + 1 })].slice(-200)));
-      // The same request asks for the same recording; only a finished or refused one needs a new number.
-      if (code === "voice_in_progress" && attempt < 20) { await new Promise(resolve => setTimeout(resolve, 1500)); continue; }
-      if (code === "voice_not_submitted") again();
-      if (code === "voice_audio_gone") {
-        if (!await ask({ title: "这句的录音已经不在了", note: "再听要重新合成，会再扣一次，通常不到 1 分钱。", action: "重新合成" })) throw Error("cancelled");
-        again();
-        continue;
-      }
-      if (["network", "voice_result_unknown", "voice_in_progress"].includes(code)) receipt(null);
-      throw Error(code);
-    }
-  }
+  const synthesize = (item, automatic, wanted) => voices.speak(host, item, { automatic, wanted });
 
   // ---------- 播放 ----------
   function changed() {
@@ -121,30 +91,45 @@ export async function startVoice(host) {
     if (!last || last.characterId === staying) return;
     current = null;
     clearInterval(last.watch);
+    if (last.source) last.source.onended = null;
     try { last.source?.stop(); } catch { /* Not started yet. */ }
+    try { last.source?.disconnect(); last.analyser?.disconnect(); } catch { /* The graph has closed. */ }
     last.track?.finish();
     last.mouth?.(last.track ? false : null);
     last.done();
     changed();
   }
+  const foreground = () => new Promise(resolve => {
+    const visible = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", visible); resolve(); } };
+    document.addEventListener("visibilitychange", visible);
+    visible();
+  });
+  async function decode(audio) {
+    let timer;
+    try {
+      return await Promise.race([context.decodeAudioData(audio.slice(0)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Error("voice_unavailable")), 8000); })]);
+    } finally { clearTimeout(timer); }
+  }
   const playable = () => !document.hidden && context?.state === "running" && !document.querySelector("dialog[open]")
     && (!host.hasActivities?.() || location.hash === "#chat");
   const autoReady = id => automatic() && canSpeak(id) && playable();
-  async function play(item, { mouth = null, automatic = false, sync = false, cachedOnly = false } = {}) {
+  async function play(item, { mouth = null, automatic: autoPlay = false, sync = false, cachedOnly = false, beforeStart = null } = {}) {
     hush();
     const valid = cacheGuard();
     // Browsers only let sound start from a click, so the context is opened inside it.
     let done;
-    const finished = new Promise(resolve => { done = resolve; }), mine = current = { key: item.key, characterId: item.characterId, loading: true, mouth, done, finished, watch: 0, automatic };
+    const finished = new Promise(resolve => { done = resolve; }), mine = current = { key: item.key, requestId: item.requestId, characterId: item.characterId, loading: true, mouth, done, finished, watch: 0, automatic: autoPlay };
     if (sync) {
       mine.track = speechTimeline(() => { if (current === mine) hush(); });
       mouth?.(false);
     }
     changed();
     try {
-      context ||= new AudioContext();
+      if (!context || context.state === "closed") context = new AudioContext();
       void context.resume().catch(() => {});
       let saved = fresh.get(item.key) || await kept(item.key);
+      saved ||= fresh.get(item.key);
       // Being recorded already (a voice message that just came in): wait for it instead of paying twice.
       const pending = making.get(item.key);
       if (!saved && pending) {
@@ -152,53 +137,74 @@ export async function startVoice(host) {
         saved = fresh.get(item.key) || await kept(item.key);
       }
       // Never follow a failed warm-up with another automatic or overlapping purchase.
-      if (!saved && (automatic || pending) && prepareFailures.has(item.key)) {
+      if (!saved && (mine.automatic || pending) && prepareFailures.has(item.key)) {
         throw Error(prepareFailures.get(item.key));
       }
       if (current !== mine) return;
       if (!saved && (cachedOnly || mine.automatic && !autoReady(item.characterId))) throw Error("cancelled");
-      const audio = saved || await buy(item, mine.automatic, () => current === mine && (!mine.automatic || autoReady(item.characterId)));
-      const buffer = await context.decodeAudioData(audio.slice(0));
-      if (!saved && valid()) { hold(item.key, audio); await keep(item.key, audio, buffer.duration, valid); if (!voices) host.emit("credit-changed", {}); }
+      const audio = saved || await synthesize(item, mine.automatic, () => current === mine && (!mine.automatic || autoReady(item.characterId)));
+      if (!valid()) throw Error("cancelled");
+      if (!saved) hold(item.key, audio);
+      const buffer = await decode(audio);
+      if (!saved && valid()) void keep(item.key, audio, buffer.duration, valid);
       if (current !== mine) return;
-      if (mine.automatic && !autoReady(item.characterId)) throw Error("cancelled");
+      if (beforeStart && !document.hidden) {
+        const frame = beforeStart();
+        if (frame) await Promise.race([frame, finished]);
+        if (current !== mine) return;
+        if (!valid()) throw Error("cancelled");
+      }
+      if (document.hidden && sync) {
+        await Promise.race([foreground(), finished]);
+        if (current !== mine) return;
+      }
+      if (mine.automatic && (!automatic() || !canSpeak(item.characterId))) throw Error("cancelled");
       const source = context.createBufferSource(), analyser = context.createAnalyser(), wave = new Float32Array(1024);
       analyser.fftSize = 1024;
       source.buffer = buffer;
       source.connect(analyser).connect(context.destination);
       source.onended = () => { if (current === mine) hush(); };
-      Object.assign(mine, { loading: false, source });
-      let loud = 0;
-      mine.watch = setInterval(() => {
-        analyser.getFloatTimeDomainData(wave);
-        if (Math.sqrt(wave.reduce((sum, value) => sum + value * value, 0) / wave.length) > .012) loud = performance.now();
-        mine.mouth?.(performance.now() - loud < 170);
-      }, 70);
+      Object.assign(mine, { source, analyser });
       if (context.state !== "running") {
         await Promise.race([context.resume(),new Promise(resolve => setTimeout(resolve,450))]);
         if (current !== mine) return;
         if (context.state !== "running") throw Error("cancelled");
       }
       const at = context.currentTime;
-      mine.track?.start(context, at, buffer.duration);
+      if (mine.automatic && !autoReady(item.characterId)) throw Error("cancelled");
       source.start(at);
+      mine.loading = false;
+      mine.track?.start(context, at, buffer.duration);
+      // onended alone is not reliable after a device switch or a suspended tab.
+      // Measure progress on the audio clock, with a separate foreground stall limit.
+      let loud = -Infinity, progress = at, moved = performance.now(), prompted = false;
+      mine.watch = setInterval(() => {
+        if (current !== mine) return;
+        const now = performance.now(), t = context.currentTime;
+        if (document.hidden) { moved = now; mine.mouth?.(false); return; }
+        if (t > progress) { progress = t; moved = now; prompted = false; }
+        if (t >= at + buffer.duration + .12 || now - moved >= 3500 || context.state === "closed") { hush(); return; }
+        if (now - moved > 450 && !prompted) { prompted = true; void context.resume().catch(() => {}); }
+        let energy = 0;
+        try {
+          analyser.getFloatTimeDomainData(wave);
+          for (const sample of wave) energy += sample * sample;
+        } catch { /* A missing analyser must not block playback or subtitles. */ }
+        if (context.state === "running" && Math.sqrt(energy / wave.length) > .008) loud = now;
+        mine.mouth?.(now - loud < 125 && now - moved < 200);
+      }, 50);
       changed();
     } catch (error) {
-      if (current === mine) hush();
-      // Something she said on her own stays quiet about a missing key or credit; a tap always hears why.
-      if (error.message === "cancelled" || mine.automatic && ["insufficient_balance", "sign_in_required", "voice_key_missing", "voice_not_kept", "credential_invalid", "credential_expired", "line_expired"].includes(error.message)) return;
+      if (current !== mine) return;
+      hush();
+      // Something she said on her own stays quiet about a missing key; a tap always hears why.
+      if (error.message === "cancelled" || mine.automatic && ["sign_in_required", "voice_key_missing", "voice_not_kept", "credential_invalid", "credential_expired", "line_expired"].includes(error.message)) return;
       await explain(error.message);
     }
   }
   async function explain(code) {
-    if (voices) {
-      if (["voice_key_missing", "credential_invalid", "credential_expired"].includes(code)) { if (await voices.openVoiceKey(host)) toast("保存好了，再点一次就能听。"); return; }
-      toast(voices.say(code));
-      return;
-    }
-    if (code === "sign_in_required") { const { openLogin } = await import("/ui/login.js"); await openLogin(host, { why: "声音额度记在账号上，登录后才能用。" }); return; }
-    if (code === "insufficient_balance") { if (await ask({ title: "声音额度不够了", note: "一句话通常不到 1 分钱，没用完的随时能退。", action: "去充值" })) host.go("page", "voice"); return; }
-    toast(PROBLEMS[code] || "没有听到，请再点一次。已经合成的不会重复扣钱。");
+    if (["voice_key_missing", "credential_invalid", "credential_expired"].includes(code)) { if (await voices.openVoiceKey(host)) toast("保存好了，再点一次就能听。"); return; }
+    toast(voices.say(code));
   }
   const toggle = (item, options) => {
     if (!item) return;
@@ -217,13 +223,13 @@ export async function startVoice(host) {
       const valid = cacheGuard();
       const work = (async () => {
         try {
-          const audio = await buy(item, true, () => valid() && (!forStage || autoReady(item.characterId)));
-          context ||= new AudioContext();
-          const buffer = await context.decodeAudioData(audio.slice(0));
+          const audio = await synthesize(item, true, () => valid() && (!forStage || autoReady(item.characterId)));
+          if (!context || context.state === "closed") context = new AudioContext();
           if (!valid()) return false;
           hold(item.key, audio);
+          const buffer = await decode(audio);
+          if (!valid()) return false;
           await keep(item.key, audio, buffer.duration, valid);
-          if (!voices) host.emit("credit-changed", {});
           return true;
         } catch (error) {
           if (!valid()) return false;
@@ -245,14 +251,14 @@ export async function startVoice(host) {
     const item = lineOf(message), text = spoken(message.contentBlocks || []);
     if (presenting || !message.contentBlocks?.length) return '<div class="voice-note recording" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>正在录语音</span></div>';
     if (!item) {
-      const choose = voices && message?.voiceProof && voices.offered(host,message.characterId);
+      const choose = message?.voiceProof && voices.offered(host,message.characterId);
       return `<div class="voice-note-wrap"><div class="voice-note-foot">${choose ?
         '<button type="button" class="btn sm" data-select-voice="' + host.escapeHtml(message.characterId) + '">选择音色后收听</button>' :
         '本条语音暂时无法合成'}</div><p class="voice-text">${host.escapeHtml(text)}</p></div>`;
     }
     const on = current?.key === item.key, loading = on && current.loading || making.has(item.key), known = lengths.get(item.key), seconds = known?.seconds || guess(text), transcript = transcripts.get(message.id);
     const open = transcript === "open", pending = transcript === "pending";
-    const label = open ? "收起文字" : pending ? "识别中（本机模拟）" : transcript === "failed" ? "读取失败，重试" : "转文字";
+    const label = open ? "收起文字" : pending ? "识别中…" : transcript === "failed" ? "读取失败，重试" : "转文字";
     const width = Math.round(Math.min(230, 104 + seconds * 6));
     return `<div class="voice-note-wrap"><button type="button" class="voice-note${on ? " on" : ""}${loading ? " loading" : ""}" data-hear="${host.escapeHtml(item.key)}" style="--w:${width}px" aria-label="${on && !loading ? "停下" : "听她的语音"}，${time(seconds)}">${iconMarkup(on && !loading ? "pause" : "play", true)}<span class="bars" aria-hidden="true">${BARS.slice(0, Math.min(BARS.length, 6 + Math.round(seconds))).map(size => `<i style="--h:${size}%"></i>`).join("")}</span><span class="len">${loading ? "合成中" : known ? time(known.seconds) : time(seconds)}</span></button><span class="voice-note-foot"><em>AI 语音</em><button type="button" class="link" data-transcript="${host.escapeHtml(message.id)}" aria-expanded="${open}" aria-busy="${pending}" aria-live="polite" title="显示合成语音的原文，不上传音频"${pending ? " disabled" : ""}>${label}</button></span>${open ? `<p class="voice-text">${host.escapeHtml(text)}</p>` : ""}</div>`;
   }
@@ -288,7 +294,7 @@ export async function startVoice(host) {
 
   // ---------- 面对面 ----------
   // Face to face she speaks with her voice, unless the visitor turned the sound off.
-  const automatic = () => (!voices || voices.autoAllowed(host)) && ["on", "true", "1"].includes(storage.getItem(AUTO) ?? (voices ? "on" : "off"));
+  const automatic = () => voices.autoAllowed(host) && ["on", "true", "1"].includes(storage.getItem(AUTO) ?? "on");
   const heard = new Set();
   const latest = () => { const item = host.groups()?.gathering ? null : lineOf(host.latestInPersonMessage("assistant")); return item && { item, notify: speaking => host.setMouth(item.requestId, speaking) }; };
   function paintStage() {
@@ -308,17 +314,18 @@ export async function startVoice(host) {
   window.projectSnowVoice = {
     // Plain text messages are not read out; only a voice message she sent has something to play.
     button: () => "", bar: () => "", note, toggle: message => toggle(lineOf(message)),
-    offered, asks: requestsVoice, supports: id => voices ? voices.offered(host,id) : offered(id),
-    choose: id => voices?.openChoice(host,id),
+    offered, asks: requestsVoice, supports: id => voices.offered(host,id),
+    choose: id => voices.openChoice(host,id),
     expects: id => Boolean(autoReady(id)),
+    following: id => Boolean(current?.track && current.requestId === id),
     skipSpeech: () => current?.track?.skip(),
     transcript,
     /** Inside a click: browsers let sound start only from one, so the player is opened here for later. */
-    prime() { try { context ||= new AudioContext(); void context.resume().catch(() => {}); } catch { /* No sound here. */ } },
+    prime() { try { if (!context || context.state === "closed") context = new AudioContext(); void context.resume().catch(() => {}); } catch { /* No sound here. */ } },
     /** Record on receipt. Listening always requires a tap. */
     arrived(message) {
       const item = lineOf(message);
-      if (!item || !canSpeak(item.characterId) || (voices && !automatic())) return;
+      if (!item || !canSpeak(item.characterId) || !automatic()) return;
       void prepare(item);
     },
     /** Her first words face to face: recorded before the curtain goes up, so voice and words come together. */
@@ -340,11 +347,11 @@ export async function startVoice(host) {
       return current?.key === item?.key ? current?.track : null;
     },
     /** One person's turn in a gathering. Looking back at an old one only plays what is already paid for. */
-    line({ message, live = false, again = false, notify = null }) {
+    line({ message, live = false, again = false, notify = null, beforeStart = null }) {
       const item = lineOf(message);
       stageLine = item && { item, notify };
-      if (item && autoReady(item.characterId) && (live || again && lengths.has(item.key))) {
-        void play(item, { automatic: true, sync:true, mouth: notify, cachedOnly:again });
+      if (item && autoReady(item.characterId) && (live || again && (fresh.has(item.key) || lengths.has(item.key)))) {
+        void play(item, { automatic: true, sync:true, mouth: notify, cachedOnly:again, beforeStart });
       }
       paintStage();
       return current?.key === item?.key ? current?.track : null;
@@ -353,7 +360,7 @@ export async function startVoice(host) {
     async toggleStage() {
       const next = !automatic();
       if (next) window.projectSnowVoice.prime();
-      if (voices && !await voices.permitAutomatic(host, next)) return;
+      if (!await voices.permitAutomatic(host, next)) return;
       window.projectSnowVoice.setAutomatic(next);
     },
     finished: () => current?.finished || Promise.resolve(),
@@ -365,8 +372,18 @@ export async function startVoice(host) {
       storage.removeItem(INDEX);
       try { if ("caches" in window) await caches.delete(fileCache); } catch { /* Browser storage may be disabled. */ }
     } };
-  addEventListener("pagehide", () => hush());
-  document.addEventListener("visibilitychange", () => { if (document.hidden) hush(); });
+  addEventListener("pagehide", event => { if (!event.persisted) hush(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!current || !context) return;
+    current.mouth?.(false);
+    if (document.hidden && context.state === "running") {
+      current.pausedByPage = true;
+      void context.suspend?.().catch(() => {});
+    } else if (!document.hidden && current.pausedByPage) {
+      current.pausedByPage = false;
+      void context.resume().catch(() => {});
+    }
+  });
   host.on("history-cleared", ({ all }) => { if (all) void window.projectSnowVoice.forget(); });
   host.on("voices-changed", () => changed());
   if (host.state.account?.private_voice) host.emit("voices-changed", {});

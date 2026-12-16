@@ -99,12 +99,15 @@ export async function mountScene(host, { speaking, busy }) {
 
   // ---------- 对白框 ----------
   const advance = h("span.stage-advance", { id: "stage-advance", "aria-hidden": "true" }, icon("down"));
-  const skip = h("button", { dataset: { stageQuick: "skip" }, title: "立即显示", onclick: event => { event.stopPropagation(); host.finishReceivedPresentation(); } }, icon("skip", true), h("span", {}, "跳过"));
+  const skip = h("button", { dataset: { stageQuick: "skip" }, hidden: true, title: "显示当前台词并停止语音", onclick: event => { event.stopPropagation(); if (logic.reading.preferences().skipEnabled) host.finishReceivedPresentation(); } }, icon("skip", true), h("span", {}, "跳过"));
   const back = h("button", { dataset: { stageQuick: "backlog" }, title: "回看对话", onclick: event => { event.stopPropagation(); host.openDrawer("transcript-panel"); } }, icon("hist"), h("span", {}, "回看"));
   // Her voice face to face: on unless the visitor turned it off here.
   const hear = window.projectSnowVoice && h("button", { dataset: { stageQuick: "voice" }, title: "关掉她的声音", hidden: true, "aria-pressed": "true", onclick: event => { event.stopPropagation(); window.projectSnowVoice.toggleStage(); } }, icon("sound"), h("span", {}, "声音"));
   if (hear) $("stage-speaker").after(h("span.speaking-now", { hidden: true }, h("i"), h("i"), h("i"), "AI 语音"));
   const quick = h("nav.stage-quick-menu", { id: "stage-quick-menu", "aria-label": "对白" }, hear, skip, back);
+  const syncSkip = () => { skip.hidden = !logic.reading.preferences().skipEnabled; };
+  host.on("skip-setting", syncSkip);
+  syncSkip();
   dialogue.append(advance, quick);
   // The marker for "more to read" stands left of the buttons, however wide they are.
   new ResizeObserver(() => dialogue.style.setProperty("--snow-menu-w", `${quick.offsetWidth}px`)).observe(quick);
@@ -115,7 +118,7 @@ export async function mountScene(host, { speaking, busy }) {
     move, finish,
     playing: () => !card.hidden, waiting: () => Boolean(pending),
     show(on) { visible = on; if (!on) finish(); else if (!sequence) move({ key: host.state.scene?.visual_key || "generic", location: "", activity: "" }, () => {}); },
-    controls({ ready, skippable }) { advance.classList.toggle("is-ready", ready); skip.disabled = !skippable; },
+    controls({ ready, skippable }) { advance.classList.toggle("is-ready", ready); syncSkip(); skip.disabled = !skippable; },
     setPeriod(next) {
       period = next;
       $("stage-time").textContent = ` · ${host.periodNames[next]}`;

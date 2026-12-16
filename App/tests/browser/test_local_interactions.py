@@ -254,6 +254,13 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     looks = {cid: [dict(id=f"look-{i}", title="试穿装束", armor="装甲", asset=rig, thumbnail=preview, still=preview)]
              for i, cid in enumerate(NAMES.values())}
     body = dict(schema="snow.local-wardrobe/1", version=version, characters=looks)
+    if released:
+        def image(width):
+            raw = BytesIO()
+            Image.new("RGBA", (width, width * 2), "#a8cbec").save(raw, "WEBP")
+            return asset(raw.getvalue(), "webp", "image/webp")
+        small, home, face = image(24), image(60), image(14)
+        body["previews"] = {cid: dict(thumbnail=small, portrait=home, face=face) for cid in looks}
     manifest = asset(json.dumps(body).encode(), "json", "application/json")
 
     def configure(route):
@@ -286,6 +293,11 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     guide = page.get_by_role("dialog", name="本机前瞻指南")
     if released:
         page.locator(".terminal-links").get_by_text("切换皮肤", exact=True).tap()
+        picture = page.locator(".roster-sheet .roster-figure img").first
+        picture.wait_for()
+        assert picture.evaluate("e => e.naturalWidth") == 24
+        assert (small["path"], True) in received
+        assert me.run("return await host.homePortrait(host.characterById(value))", LIFU).endswith(home["path"])
         page.locator(".roster-sheet").get_by_text("里芙", exact=True).tap()
     else:
         guide.get_by_role("button", name="试穿装甲").click()
@@ -485,9 +497,10 @@ def test_queued_letter_rechecks_the_signed_location_after_a_visit(visitor):
     assert me.run("""const { letters } = await import('/ui/news.js');
         const characters = host.state.characters.slice(0, 2);
         const present = Object.fromEntries(characters.map(row => [row.character_id, {location:'走廊'}]));
-        let here='观景区', sent=0, stored=null;
+        let here='观景区', sent=0, stored={nextAt:Date.now()-1};
         const env={state:{config:{proactive_messages:{letters:{enabled:true,max_per_visit:2}}},
-                characters, threads:new Map(), writerOwned:true},
+                characters, threads:new Map(), writerOwned:true,featurePreferences:{viewPreferences:{quietHours:{enabled:false}}}},
+            v2:()=>({recent:[],wait_seconds:0,remaining:3}),
             worldPresence:()=>present, here:()=>here, unread:()=>false, signedPendingRendezvous:()=>({}),
             characterById:host.characterById, configured:()=>true, setProactiveWriting:()=>{},
             storeGet:()=>stored, dbGetThread:()=>({messages:[]}), saveFeatureState:(_,v)=>{stored=structuredClone(v)}};
@@ -498,7 +511,8 @@ def test_queued_letter_rechecks_the_signed_location_after_a_visit(visitor):
             return {ok:true};
         }};
         await letters(env,mock);
-        return sent===1 && stored.finished && stored.asked.length===1;""")
+        await letters(env,mock);
+        return sent===1 && stored.nextAt>Date.now()+30*60000;""")
 
 
 def test_picker_uses_chat_projection_respects_ime_and_rejects_specialised_endpoints(visitor):

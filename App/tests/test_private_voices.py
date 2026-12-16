@@ -41,7 +41,7 @@ def put_shelf(store, uid, first=FIRST, second=SECOND):
 
 @pytest.fixture
 def private(tmp_path):
-    settings = settings_for(tmp_path, voice_billing_v1=False, voice_draw_v1=False)
+    settings = settings_for(tmp_path, voice_draw_v1=False)
     site = Site(settings)
     vendor = FakeBailian()
     site.app.state.voice_sockets = vendor.socket

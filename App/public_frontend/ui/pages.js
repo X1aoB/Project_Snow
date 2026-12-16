@@ -1,14 +1,14 @@
 // 设置、用量和收藏夹的外框，以及几页简单的设置。重一点的页面各有自己的文件，点到才加载。
-import { h, icon, ask, sheet, toast, segmented, loadStyles, dayLabel } from "/ui/dom.js";
+import { h, icon, loadOptionalModule, ask, sheet, toast, segmented, loadStyles, dayLabel } from "/ui/dom.js";
 import { door, face, group, row, toggle } from "/ui/parts.js";
 import { closeLine, providerName, useModel } from "/ui/line.js";
 import { loadFeed, markUpdateRead, published } from "/ui/feed.js";
 import { documentTitle, openDocument } from "/ui/legal.js";
 import { groupWritingOn, notificationsOn, notificationsReady, setGroupWriting, setNotifications, setWriting, writingOn } from "/ui/news.js";
+import { quietHours, invitationTime } from "/modules/proactive-clock.mjs";
 
 const VERSION_NOTE = "非官方的同人应用，角色的话由 AI 生成，可能出错。";
 const signedIn = host => host.state.account?.signed_in === true;
-const creditOffered = host => host.state.config?.accounts?.voice_credit === true;
 import { privateVoice, hasVoices as drawOffered } from "/ui/voice-access.js";
 /** Saving a setting either works or puts the switch back and says so. */
 const save = action => async next => { try { return await action(next) !== false; } catch { toast("没有存上，请再试一次。"); return false; } };
@@ -45,14 +45,57 @@ function linePage(host, redraw) {
 }
 
 // ---------- 聊天 ----------
-async function chatPage(host) {
+const ZONES = { local: "跟随本机", "Asia/Shanghai": "北京", "Asia/Hong_Kong": "香港", "Asia/Taipei": "台北", "Asia/Tokyo": "东京",
+  "Asia/Singapore": "新加坡", "America/New_York": "纽约", "America/Los_Angeles": "洛杉矶", "Europe/London": "伦敦", UTC: "UTC" };
+function quietSummary(host) {
+  const { enabled, start, end, timeZone } = quietHours(host.state.featurePreferences);
+  return enabled ? `${start} 至 ${end} · ${ZONES[timeZone] || timeZone}` : "已关闭";
+}
+function editQuietHours(host, redraw) {
+  const prefs = quietHours(host.state.featurePreferences);
+  const start = h("input", { type: "time", value: prefs.start, "aria-label": "开始时间" });
+  const end = h("input", { type: "time", value: prefs.end, "aria-label": "结束时间" });
+  const zones = new Set([...Object.keys(ZONES), prefs.timeZone, ...Intl.supportedValuesOf?.("timeZone") || []]);
+  const zone = h("select", { "aria-label": "免打扰时区" }, [...zones].map(value =>
+    h("option", { value, selected: value === prefs.timeZone }, ZONES[value] || value)));
+  const preview = h("small", { "aria-live": "polite" });
+  const update = () => {
+    start.disabled = end.disabled = zone.disabled = !prefs.enabled;
+    const invalid = !start.value || !end.value || start.value === end.value;
+    confirm.disabled = prefs.enabled && invalid;
+    if (!prefs.enabled) { preview.textContent = "全天都可以收到主动消息。"; return; }
+    if (invalid) { preview.textContent = "请选择不同的开始和结束时间。"; return; }
+    Object.assign(prefs, { start: start.value, end: end.value, timeZone: zone.value });
+    const { time, quiet } = invitationTime({ viewPreferences: { quietHours: prefs } });
+    preview.textContent = `所选时区现在是 ${time}，${quiet ? "正在免打扰" : "可以收到主动消息"}。${prefs.start > prefs.end ? "免打扰持续到第二天。" : ""}`;
+  };
+  const confirm = h("button.btn.primary", { onclick: async () => {
+    confirm.disabled = true;
+    try {
+      await host.saveUiPreferences(current => ({ viewPreferences: { ...current.viewPreferences, quietHours: { ...prefs } } }), true);
+      host.emit("quiet-hours-changed", {});
+      box.close();
+      redraw();
+    } catch { toast("没有存上，请再试一次。"); confirm.disabled = false; }
+  } }, "保存");
+  for (const field of [start, end, zone]) field.oninput = field.onchange = update;
+  const box = sheet({ title: "主动消息免打扰", note: "时段内她们不会主动来聊，也不会在群里开场。你发消息仍能得到回复，自己设的约定提醒照常显示。",
+    body: [row("定时免打扰", "", toggle("定时免打扰", prefs.enabled, on => { prefs.enabled = on; update(); })),
+      h("label.field", {}, "开始时间", start), h("label.field", {}, "结束时间", end),
+      h("label.field", {}, "时区", zone), preview], foot: [confirm] });
+  update();
+}
+
+async function chatPage(host, redraw) {
   const offline = host.state.config?.offline_preview;
   const { state } = host, logic = await host.logic(), reading = logic.reading.preferences(), groups = Boolean(host.groups()), proactive = state.config?.proactive_messages?.enabled, speaking = groups && state.config?.group_chat?.features?.proactive ? await groupWritingOn(host) : false;
   return [h("h1", { tabIndex: -1 }, "聊天"), h("p", {}, signedIn(host) && state.account.records?.enabled ? "随时可以改，会跟着你的账号走。" : "随时可以改，只影响这台设备。"),
     group("日期", row("新的一天怎么聊", "单聊、群聊和小聚都适用，按香港时间 0 点换天。记忆、关系和约定一直保留。", segmented("新的一天怎么聊", [["start_today", "从今天开始"], ["continue_previous", "接着昨天聊"]], state.dayContinuityPreference, save(async next => { state.dayContinuityPreference = next; await host.saveConversationPreferences(); host.renderTimeline({ preserveScroll: true }); })))),
     group("主动发消息",
-      proactive ? row("她们主动发消息", offline ? "打开小吉终端时，可能会收到本机模拟的来信或约定提醒。" : "打开小吉终端时，她们可能已经先来找你了。有约定时也会来提醒。每条调用一次线路。", toggle("她们主动发消息", writingOn(host), save(next => setWriting(host, next)))) : null,
+      proactive ? row("她们主动发消息", `空闲时，任意两小时内最多 3 位不同的角色来找你，至少相隔 30 分钟。${state.config?.accounts?.enabled ? "登录后各设备共用次数。" : ""}${offline ? "这里使用本机模拟。" : "每条调用一次线路。"}`, toggle("她们主动发消息", writingOn(host), save(next => setWriting(host, next)))) : null,
       groups && state.config?.group_chat?.features?.proactive ? row("群里主动说话", "群里安静一阵后，可能有人先开口。每个群每天最多 1 轮，全部群合计 2 轮。", toggle("群里主动说话", speaking, save(next => setGroupWriting(host, next)))) : null,
+      proactive || state.config?.group_chat?.features?.proactive ? row("主动消息免打扰", quietSummary(host),
+        h("button.btn.sm", { onclick: () => editQuietHours(host, redraw) }, "调整时段")) : null,
       row("约定提醒", "到点在页面和系统通知里提醒，不产生费用。", toggle("约定提醒", logic.reminders.preferences().enabled, save(next => logic.reminders.setPreferences({ enabled: next }))))),
     group("对话",
       row("自动整理前情", offline ? "每 12 轮演示一次整理流程，使用本机示例摘要。" : "每 12 轮整理一次，让她记得前面聊过什么。每次多调用一次线路。", toggle("自动整理前情", state.autoSummaryEnabled, save(async next => { state.autoSummaryEnabled = next; if (!next) host.cancelBackgroundSummaries(); await host.saveConversationPreferences(); }))),
@@ -60,7 +103,11 @@ async function chatPage(host) {
     group("面对面的台词",
       row("文字速度", "", segmented("文字速度", [["slow", "慢"], ["normal", "标准"], ["fast", "快"], ["instant", "立即"]], reading.textSpeed, save(next => logic.reading.setPreferences({ textSpeed: next })))),
       row("自动翻页停留", "", segmented("自动翻页停留", [["short", "短"], ["normal", "标准"], ["long", "长"]], reading.autoDelay, save(next => logic.reading.setPreferences({ autoDelay: next })))),
-      row("跳过时略过读过的", "点「跳过」时，读过的几页一次翻完。", toggle("跳过时略过读过的", reading.fastForwardRead, save(next => logic.reading.setPreferences({ fastForwardRead: next })))))];
+      row("显示「跳过」按钮", drawOffered(host) ? "面对面和小聚时可点「跳过」立即显示台词并停止当前语音。关闭时，轻触对白框也不会打断语音。" : "在面对面与小聚的对白框里显示「跳过」，点一下就能看完当前页。", toggle("显示「跳过」按钮", reading.skipEnabled, save(async next => {
+        await logic.reading.setPreferences({ skipEnabled: next });
+        host.emit("skip-setting", {});
+      }))),
+      row("快进已读台词", "需先显示「跳过」按钮。点一下会显示完当前页，再点会略过已读的页，停在没读过的台词。关闭快进后每次只翻一页。", toggle("快进已读台词", reading.fastForwardRead, save(next => logic.reading.setPreferences({ fastForwardRead: next })))))];
 }
 
 // ---------- 显示与通知 ----------
@@ -71,8 +118,7 @@ async function viewPage(host) {
   const tones = h("div.rcards", { role: "radiogroup", "aria-label": "外观" }), paint = () => { for (const card of tones.children) { const on = card.dataset.tone === host.tonePreference(); card.setAttribute("aria-checked", String(on)); card.tabIndex = on ? 0 : -1; } };
   tones.append(...TONES.map(([id, label, picture]) => h("button", { role: "radio", dataset: { tone: id }, onclick: () => { if (id === "auto") host.localPreferences.removeItem(host.TONE_KEY); else host.localPreferences.setItem(host.TONE_KEY, id); host.syncInterfaceTone(); paint(); } }, h("i", { style: { background: picture } }), h("span", {}, label))));
   paint();
-  // Drawn voices have their own page, 「角色声音」 (12-09); only the credit voice is switched here.
-  const motion = host.localPreferences.getItem("project-snow-public:motion") || "auto", voice = creditOffered(host) ? window.projectSnowVoice : null;
+  const motion = host.localPreferences.getItem("project-snow-public:motion") || "auto";
   return [h("h1", { tabIndex: -1 }, nameOf(host, "view")), h("p", {}, "只影响这台设备。台词出现的速度在「聊天」里改。"),
     group("外观", tones),
     group("文字", row("字号", "", segmented("字号", [["small", "小"], ["normal", "标准"], ["large", "大"], ["larger", "特大"]], view().textSize || "normal", change("textSize"))),
@@ -81,8 +127,7 @@ async function viewPage(host) {
     group("立绘与动态",
       state.config?.group_chat?.features?.spine ? row("显示动态立绘", "关闭后使用静态立绘，更省电。", toggle("显示动态立绘", state.featurePreferences?.dynamicPortraits !== false, save(async next => { await host.saveUiPreferences({ dynamicPortraits: next }); host.renderStage(); }))) : null,
       row("动态效果", "系统开启「减少动态」时自动减弱。", segmented("动态效果", [["auto", "完整"], ["light", "轻量"], ["off", "关闭"]], motion, next => { host.localPreferences.setItem("project-snow-public:motion", next); host.applyMotionPreference(); }))),
-    group(voice ? "声音与通知" : "通知",
-      voice ? row("见面时用她的声音", "面对面时她开口就读出来，从声音额度里扣。所有语音都标注「AI 语音」。", toggle("见面时用她的声音", voice.automatic(), save(next => voice.setAutomatic(next)))) : null,
+    group("通知",
       drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "百炼 Key、给她抽声音", () => host.go("page", "voices")) : null,
       row("系统通知", notificationsReady() ? "页面在后台时，她来消息或约定到点会通知你，只显示是谁，不显示内容。" : "这个浏览器不支持系统通知。", toggle("系统通知", notificationsOn(host), save(next => setNotifications(host, next)), { disabled: !notificationsReady() })))];
 }
@@ -95,7 +140,7 @@ async function aboutPage(host) {
   if (statistics) statistics.hidden = !statistics.childElementCount;
   return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
     group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
-    group("说明和协议", h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting", creditOffered(host) ? "voice_credit" : ""].filter(Boolean).map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
+    group("说明和协议", h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting"].map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
     offline ? group("本机前瞻", door("写反馈", "仅存本机", () => void host.openFeedback())) :
       group("告诉我们", door("写反馈", "", () => void host.openFeedback())),
     statistics, group("关于", row("版本", [build.app_version, build.revision?.slice(0, 8)].filter(Boolean).join(" · ") || "读取失败"), !offline && h("a.sr.door", { href: "https://xiaob.dev/projects/project-snow/", target: "_blank", rel: "noreferrer" }, h("b", {}, "项目介绍和源代码"), h("span", {}, icon("go"))))];
@@ -108,17 +153,16 @@ function mePage(host) {
   holder.innerHTML = host.analystAvatarMarkup();
   return [h("h1", { tabIndex: -1 }, "我的"),
     h("button.grp.card", { onclick: page("account") }, holder.content, h("div", {}, h("b", {}, me?.account.username || (me || !host.state.config?.accounts?.enabled ? "分析员" : "还没登录")), h("small", {}, me ? host.recordStatus() : host.state.config?.accounts?.enabled ? "登录或注册" : "")), icon("chev")),
-    group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage")), creditOffered(host) ? door("声音额度", me?.credit ? `¥ ${(me.credit.available_micro / 1e6).toFixed(2)}` : "", page("voice")) : null, me?.account.role === "admin" ? door("账目", "", page("office")) : null),
+    group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage"))),
     group("设置", door("通讯线路", state.credential === host.constants.LOCAL_DEMO_SESSION ? "接入 API" : host.configured() ? "已接通" : "还没有接通", page("line")), door("聊天", state.dayContinuityPreference === "start_today" ? "从今天开始" : "接着昨天聊", page("chat")),
       drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "声音复刻与抽奖", page("voices")) : null,
       door(nameOf(host, "view"), words(TONES, host.tonePreference()) + (view.textSize && view.textSize !== "normal" ? " · 字号已调" : ""), page("view")), door(nameOf(host, "account"), "", page("account")), door("隐私与关于", state.update ? "有更新" : "", page("about")))];
 }
 
-const PAGES = { account: ["user", "账号与记录"], line: ["line", "通讯线路"], voices: ["mic", "角色声音"], chat: ["msg", "聊天"], view: ["eye", "显示与声音"], voice: ["mic", "声音额度"], about: ["shield", "隐私与关于"], usage: ["bars", "用量"], favorites: ["star", "收藏夹"], office: ["wallet", "账目"] };
-// Two names change with what the site offers: without accounts and without voices there is nothing to call them after.
-const nameOf = (host, id) => id === "account" && !host.state.config?.accounts?.enabled ? "聊天记录" : id === "view" && !creditOffered(host) ? "显示与通知" : PAGES[id]?.[1] || "我的";
-const offered = (host, name) => name === "voice" ? creditOffered(host) : name === "voices" ? drawOffered(host) : name === "office" ? host.state.account?.account?.role === "admin" : true;
-const REDRAWN_BY = { view: ["voices-changed"], voices: ["voices-changed", "line-changed", "account-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], voice: ["account-changed", "credit-changed"], me: ["account-changed", "line-changed", "cloud-changed", "credit-changed"] };
+const PAGES = { account: ["user", "账号与记录"], line: ["line", "通讯线路"], voices: ["mic", "角色声音"], chat: ["msg", "聊天"], view: ["eye", "显示与通知"], about: ["shield", "隐私与关于"], usage: ["bars", "用量"], favorites: ["star", "收藏夹"] };
+const nameOf = (host, id) => id === "account" && !host.state.config?.accounts?.enabled ? "聊天记录" : PAGES[id]?.[1] || "我的";
+const offered = (host, name) => name === "voices" ? drawOffered(host) : name === "me" || Object.hasOwn(PAGES, name);
+const REDRAWN_BY = { view: ["voices-changed"], voices: ["voices-changed", "line-changed", "account-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], me: ["account-changed", "line-changed", "cloud-changed"] };
 let run = 0, listening = false, shown = { name: "", redraw: null };
 
 export async function showPage(host, root, wanted, initiator = document.activeElement) {
@@ -130,11 +174,11 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
   shown = { name, redraw };
   if (!listening) {
     listening = true;
-    for (const type of ["account-changed", "line-changed", "cloud-changed", "credit-changed", "voices-changed"]) host.on(type, () => { if (REDRAWN_BY[shown.name]?.includes(type)) shown.redraw(); });
+    for (const type of ["account-changed", "line-changed", "cloud-changed", "voices-changed"]) host.on(type, () => { if (REDRAWN_BY[shown.name]?.includes(type)) shown.redraw(); });
   }
   const statistics = document.getElementById("snow-statistics-settings-host"), item = id => h("button", { "aria-current": id === name ? "page" : null, onclick: () => host.go("page", id, { replace: true }) }, icon(PAGES[id][0]), nameOf(host, id));
   // Signing in, or the first answer of the server, can add a page.
-  const lists = [["account", "line", "voices", "chat", "view", "voice", "about"], ["usage", "favorites", "office"]].map(list => list.filter(id => offered(host, id))), drawn = `${name}:${lists.join(":")}`;
+  const lists = [["account", "line", "voices", "chat", "view", "about"], ["usage", "favorites"]].map(list => list.filter(id => offered(host, id))), drawn = `${name}:${lists.join(":")}`;
   const navigation = () => h("nav.pnav", { "aria-label": "设置", dataset: { drawn } }, h("h2", {}, "设置"), lists[0].map(item), h("hr"), lists[1].map(item));
   let body = root.querySelector(".pbody");
   if (!body || !same) {
@@ -143,8 +187,8 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
     root.setAttribute("aria-label", nameOf(host, name));
     root.replaceChildren(navigation(), body);
   } else if (root.querySelector(".pnav").dataset.drawn !== drawn) root.querySelector(".pnav").replaceWith(navigation());
-  const draw = { me: mePage, line: linePage, chat: chatPage, view: viewPage, about: aboutPage, voices: async () => (await import("/ui/voices.js")).voicesPage(host), account: async () => (await import("/ui/account.js")).accountPage(host, redraw), voice: async () => (await import("/ui/wallet.js")).walletPage(host, redraw),
-    usage: async () => (await import("/ui/usage.js")).usagePage(host), favorites: async () => (await import("/ui/favorites.js")).favoritesPage(host, redraw), office: async () => (await import("/ui/office.js")).officePage(host, redraw) }[name];
+  const draw = { me: mePage, line: linePage, chat: chatPage, view: viewPage, about: aboutPage, voices: async () => (await loadOptionalModule("/ui/voices.js")).voicesPage(host), account: async () => (await loadOptionalModule("/ui/account.js")).accountPage(host, redraw),
+    usage: async () => (await loadOptionalModule("/ui/usage.js")).usagePage(host), favorites: async () => (await loadOptionalModule("/ui/favorites.js")).favoritesPage(host, redraw) }[name];
   let content;
   try { content = await draw(host, redraw); }
   catch (error) {

@@ -12,7 +12,7 @@ from sqlalchemy import text
 from ..accounts.routes import problem, signed_in
 from ..accounts.store import AccountError
 from ..public_contracts import StrictModel
-from ..voice_marks import is_hers
+from ..voice_marks import verified_speech
 from .routes import SpeakRequest
 from .vendor import Bailian, VendorError, open_socket
 
@@ -196,7 +196,6 @@ def install_private_voices(app, settings, gate, async_store, provider_http):
     @app.post(PREFIX + "/speak")
     async def speak(request: Request, payload: Speech):
         owner(request)
-        if not is_hers(settings, request.state.subject_hash, payload.character_id, payload.request_id,
-                       payload.utterance_index, payload.text, payload.proof):
+        if not await verified_speech(settings, async_store, request.state.subject_hash, payload):
             raise problem("line_not_hers", 403)
         return await audio(request, payload, "speak", payload.text)

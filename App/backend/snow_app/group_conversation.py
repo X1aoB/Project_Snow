@@ -21,19 +21,34 @@ def unquoted(text):
 
 
 def direct_names(sentence, registry):
-    # Single-character names must be word-like addresses. A reference such as
-    # “我问过芬妮” or “天气放晴” creates neither a turn nor a private audience.
+    # Match a vocative, including joined lists ("甲和乙、丙"), rather than
+    # every reference in the sentence. Mask quotations before resolving aliases.
     sentence = unquoted(sentence)
-    matches = []
+    names = {}
     for cid, card in registry.items():
         for name in [card["name"], *card.get("aliases", [])]:
-            if not name:
-                continue
-            pattern = r"(?:^|[\s。！？，、,!?＠@])" + re.escape(name) + r"(?=[啊呀呢，,。!！?？、\s]|你|请|来|$)"
-            hit = re.search(pattern, sentence)
-            if hit:
-                matches.append((hit.start(), -len(name), cid))
-    return list(dict.fromkeys(cid for _, _, cid in sorted(matches)))
+            if name:
+                names.setdefault(name, set()).add(cid)
+    if not names:
+        return []
+    choices = "|".join(re.escape(n) for n in sorted(names, key=lambda n: (-len(n), n)))
+    join = r"(?:和|跟|与|还有|以及|、)"
+    call = re.compile(r"(?P<name>" + choices + r")(?=[啊呀呢，,。：:!！?？、\s]|你|请|来|先|说说|觉得|帮我|要不要|都来|" + join + r"|$)")
+    found, consumed = [], -1
+    for start in re.finditer(r"(?:^|[\s。！？，、,!?＠@：:；;])(?:请问|请|那就|再请|还有|然后是)?", sentence):
+        at = start.end()
+        if at < consumed:
+            continue
+        while match := call.match(sentence, at):
+            consumed = match.end()
+            ids = names[match["name"]]
+            if len(ids) == 1:
+                found.append(next(iter(ids)))
+            connector = re.match(r"\s*" + join + r"\s*", sentence[match.end():])
+            if not connector:
+                break
+            at = match.end() + connector.end()
+    return list(dict.fromkeys(found))
 
 
 def address_parts(text, registry, members):
@@ -77,8 +92,17 @@ def priority(data, registry, available):
     return list(dict.fromkeys(c for c in [*explicit, quote, *direct] if c in available))
 
 
+def directed(data, first):
+    return (data.get("communication_channel") == "in_person" and bool(first)
+            and not re.search("大家|你们都|各位|都来|轮流|各自|其他人|全体", unquoted(message(data["content_blocks"]))))
+
+
 def order(data, registry, rotated):
     first = priority(data, registry, rotated)
+    if directed(data, first):
+        # Directed in-person speech is public to the room but an unrelated
+        # character must not fill in for someone who could not answer.
+        return first[:3]
     history = [u["speaker"] for turn in data.get("recent_history", []) for u in turn["utterances"]]
     if not first and history and data.get("trigger", "user") == "user":
         # A brief follow-up is normally for the person who just spoke. A new
@@ -97,7 +121,12 @@ def greeting(data):
 
 def speaker_prompt(data, cid, registry, available, previous):
     preferred = addresses().get(cid)
-    note = ("在场的人都能看到同一条聊天。@ 只是优先请她接话，不代表整段都在对她说。"
+    together = data["communication_channel"] == "in_person"
+    opening = ("大家就在同一个地方，能听到彼此说话。priority 是分析员转向或叫到的人，按顺序回应。"
+               "像当面交谈，别说收到消息、上线、通知或赶过来，也不用再打招呼。"
+               if together and not greeting(data) else "大家就在同一个地方，能听到彼此说话。" if together else
+               "在场的人都能看到同一条聊天。@ 只是优先请她接话，不代表整段都在对她说。")
+    note = (opening +
             "clauses 里 to 为空的句子按语义判断对象，面向大家的话谁都可以接，"
             "引用是接着一条旧消息说话。没被问到的事不要代答，也别逐句照单全收。"
             "previously_spoken 是本轮已发送的发言，后发时先听别人说了什么，顺着她的话补充、打趣、"
@@ -117,8 +146,17 @@ def speaker_prompt(data, cid, registry, available, previous):
         note += "刚见面，主动招呼在场的人，接住前一位的招呼或先开口。不要重复报到、点名或等分析员先说。"
     if preferred:
         note += f"直接称呼用户时用「{preferred}」，无需每条都加，和同伴交谈不套用这个称呼。"
-    return note, {"priority": priority(data, registry, available), "quotes": data.get("quote"),
-                  "clauses": address_parts(message(data["content_blocks"]), registry, available),
+    addressed = priority(data, registry, available)
+    body = message(data["content_blocks"])
+    clauses = address_parts(body, registry, available)
+    if together:
+        clauses = []
+        for part in re.split(r"(?<=[。！？；;!?\n])", unquoted(body)):
+            if part.strip():
+                to = [who for who in direct_names(part, registry) if who in available]
+                clauses.append({"to": to or ([] if re.search("大家|各位|其他人|全体", part) else addressed[:3]), "words": part.strip()})
+    return note, {"priority": addressed, "quotes": data.get("quote"),
+                  "clauses": clauses,
                   "last_speaker": previous[-1]["speaker"] if previous else None}
 
 
@@ -150,14 +188,18 @@ def next_turn(data, registry, queue, published, hint, excluded):
     rest = [c for c in queue if c not in heard and c not in excluded]
     text = message(published[-1]["content_blocks"])
     user = message(data["content_blocks"])
-    for c in priority(data, registry, queue):
+    first = priority(data, registry, queue)
+    for c in first:
         if c in rest:
             return c
+    if directed(data, first):
+        return None
     if greeting(data):
         return rest[0] if rest else None
     handoff = [*direct_names(text, registry), hint]
     for c in handoff:
-        if c in queue and c != last and c not in excluded:
+        if (c in queue and c != last and c not in excluded
+                and (c not in heard or data.get("communication_channel") != "in_person")):
             return c
     if not rest:
         return None
