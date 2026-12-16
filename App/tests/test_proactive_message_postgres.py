@@ -61,20 +61,22 @@ def test_concurrent_daily_quota_and_same_rendezvous_are_atomic(database):
         assert connection.execute(text("SELECT count(*) FROM public_proactive_attempt")).scalar_one() == 3
 
 
-def test_letters_asked_for_at_once_are_written_one_by_one_and_stop_at_three(database):
+def test_eight_devices_only_one_claim_per_slot_across_rolling_windows(database, monkeypatch):
     migrate(database)
     store = PublicStore("", engine=database)
-    later = datetime.now(UTC) + timedelta(days=3)
+    now = datetime.now(UTC)
+    later = now + timedelta(days=3)
     written = []
-    for turn in range(5):
+    for turn, minute in enumerate((0, 1, 29, 30, 60, 119, 120)):
+        monkeypatch.setattr("backend.snow_app.proactive_store._now", lambda: now + timedelta(minutes=minute))
         with ThreadPoolExecutor(max_workers=8) as pool:
             statuses = list(pool.map(lambda index: store.claim_letter(f"letter:{turn}:{index}", "synthetic-subject", "hash",
                 day="2026-10-19", character_id=f"synthetic-character-{turn}-{index}", expires=later, owner_token="worker")[0], range(8)))
         written.append(statuses.count("claimed"))
-        assert set(statuses) <= {"claimed", "letter_in_progress", "letter_visit_limit"}
+        assert set(statuses) <= {"claimed", "letter_in_progress", "letter_visit_limit", "letter_cooldown"}
         if "claimed" in statuses:
             store.complete_proactive(f"letter:{turn}:{statuses.index('claimed')}", {"status": "completed"}, owner_token="worker")
-    assert written == [1, 1, 1, 0, 0]
+    assert written == [1, 0, 0, 1, 1, 0, 1]
 
 
 def test_concurrent_same_rendezvous_and_permanent_close_cannot_reopen(database):

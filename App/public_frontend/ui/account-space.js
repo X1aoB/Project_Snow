@@ -125,11 +125,30 @@ export async function openSpace(account) {
 // document reads its own signed-in identity from the same-origin endpoint.
 export function watchSession(recheck, leave) {
   const key = "project-snow-public:session-change";
-  let bus = null;
-  try { bus = new BroadcastChannel(key); bus.onmessage = () => leave(); } catch {}
-  addEventListener("storage", e => { if (e.key === key) leave(); });
-  addEventListener("pageshow", e => { if (e.persisted) leave(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) recheck(); });
+  let bus = null, suspended = false, generation = 0;
+  // Hide a cached document before it freezes. A same-owner return must not
+  // re-open the database, reset the composer or start another cloud pull.
+  function protect() {
+    suspended = true;
+    document.documentElement.style.visibility = "hidden";
+    document.body.inert = true;
+    return ++generation;
+  }
+  async function verify() {
+    const ticket = protect();
+    let accepted = false;
+    try { accepted = await recheck(true); } catch {}
+    if (ticket !== generation) return;
+    if (!accepted) { leave(); return; }
+    document.body.inert = false;
+    document.documentElement.style.visibility = "";
+    suspended = false;
+  }
+  try { bus = new BroadcastChannel(key); bus.onmessage = verify; } catch {}
+  addEventListener("storage", e => { if (e.key === key) void verify(); });
+  addEventListener("pagehide", e => { if (e.persisted) protect(); });
+  addEventListener("pageshow", e => { if (e.persisted) void verify(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !suspended) void recheck(false); });
   return () => {
     if (bus) bus.postMessage("changed");
     else try { localStorage.setItem(key, fresh()); } catch {}

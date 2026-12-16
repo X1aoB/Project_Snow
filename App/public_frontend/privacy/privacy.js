@@ -12,7 +12,7 @@ try {
 } catch { /* Private storage: stay light. */ }
 
 async function fillConfig() {
-  const config = await read("/public/v1/config"), on = { accounts: config.accounts?.enabled, voice: config.voice || config.accounts?.voice_credit, spine: config.group_chat?.features?.spine, scenes: config.scene_art,
+  const config = await read("/public/v1/config"), on = { accounts: config.accounts?.enabled, spine: config.group_chat?.features?.spine, scenes: config.scene_art,
     groups: config.group_chat?.enabled || config.group_chat?.gathering_enabled, relay: config.providers?.some(provider => provider.provider_id === "relay"), codex: config.subscription?.enabled,
     voicedraw: config.voice_draw?.characters?.length > 0 };
   for (const node of document.querySelectorAll("[data-when]")) node.hidden = !on[node.dataset.when];
@@ -22,7 +22,7 @@ async function fillConfig() {
   $("provider-privacy-links").replaceChildren(...(config.providers || []).map(provider => out(provider.privacy_url || provider.documentation_url, `${provider.display_name} 的隐私说明`)));
   if (!on.accounts) return;
   const { documentText, documentTitle } = await import("/ui/legal.js");
-  $("account-documents").replaceChildren(...["terms", "privacy", "key_hosting", on.voice ? "voice_credit" : ""].filter(Boolean).map(name => h("details", { id: `document-${name}` }, h("summary", {}, documentTitle(name)), documentText(name))));
+  $("account-documents").replaceChildren(...["terms", "privacy", "key_hosting"].map(name => h("details", { id: `document-${name}` }, h("summary", {}, documentTitle(name)), documentText(name))));
 }
 async function fillCredits() {
   const { avatars = [], stickers = [], knowledge_data: knowledge = {} } = await read("/public/v1/attributions");

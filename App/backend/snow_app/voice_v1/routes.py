@@ -23,7 +23,7 @@ class CredentialRequest(BaseModel):
 
 def install_voice_routes(app,settings,service,async_store):
     def enabled():
-        # These imported T-1 development routes have no prepaid wallet. Even an
+        # These imported T-1 routes are for development only. Even an
         # operator flag or allow_real=True may not dispatch a real provider here.
         if (not getattr(settings,'voice_v1',False) or not service.enabled
                 or any(not provider.synthetic for provider in service.providers.values())):

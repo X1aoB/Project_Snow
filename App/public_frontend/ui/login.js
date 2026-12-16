@@ -1,5 +1,5 @@
 // 登录、注册，和做重要操作前「再确认一次是你」。
-import { h, icon, sheet, toast, segmented, loadStyles } from "/ui/dom.js";
+import { h, icon, loadOptionalModule, sheet, toast, segmented, loadStyles } from "/ui/dom.js";
 import { agreement } from "/ui/legal.js";
 import { humanToken } from "/ui/turnstile.js";
 
@@ -334,7 +334,7 @@ async function welcome(host, created, autoSync = false) {
   if (kept && !created && !host.state.account?.line) { host.clearCredential(); toast(`${said}线路要重新接通一次。`); } else toast(said);
   // An existing account which disabled sync must not be silently opted back in.
   if (!host.state.account?.records?.enabled && !(created && autoSync)) return;
-  const { offerRecords } = await import("/ui/cloud.js");
+  const { offerRecords } = await loadOptionalModule("/ui/cloud.js");
   try { await offerRecords(host, { registering: created && autoSync }); }
   catch { toast("登录成功，自动同步未完成。请在账号与记录里重试。"); }
 }

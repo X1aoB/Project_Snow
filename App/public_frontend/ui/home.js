@@ -1,5 +1,5 @@
 // 首页只展示一位角色。其他人的位置、偶遇和房间统一从基地地图进入。
-import { h, icon, shortTime, dayLabel, sheet, loadStyles } from "/ui/dom.js";
+import { h, icon, shortTime, dayLabel, sheet, loadStyles, loadOptionalModule } from "/ui/dom.js";
 import { placePortrait } from "/modules/character-stage/framing.mjs";
 
 const GREETING = { dawn: "清晨好", morning: "早上好", afternoon: "下午好", dusk: "傍晚好", night: "晚上好", late: "夜深了" };
@@ -25,12 +25,12 @@ function later(done) {
 const ready = new Set(), observed = new WeakSet();
 const panels = () => loadStyles("/ui/panels.css");
 const prepare = {
-  map: () => [import("/ui/map.js"), import("/ui/floor-plan.js"), loadStyles("/ui/floor-plan.css"), loadStyles("/ui/forms.css")],
-  activities: () => [import("/ui/activities.js"), loadStyles("/ui/activities.css"), panels()],
-  account: () => [import("/ui/pages.js"), import("/ui/account.js"), loadStyles("/ui/forms.css"), panels()],
-  feedback: () => [import("/ui/feedback.js")],
-  wardrobe: () => [import("/ui/wardrobe.js"), loadStyles("/ui/wardrobe.css")],
-  profile: () => [import("/ui/profile.js"), panels()],
+  map: () => [loadOptionalModule("/ui/map.js"), loadOptionalModule("/ui/floor-plan.js"), loadStyles("/ui/floor-plan.css"), loadStyles("/ui/forms.css")],
+  activities: () => [loadOptionalModule("/ui/activities.js"), loadStyles("/ui/activities.css"), panels()],
+  account: () => [loadOptionalModule("/ui/pages.js"), loadOptionalModule("/ui/account.js"), loadStyles("/ui/forms.css"), panels()],
+  feedback: () => [loadOptionalModule("/ui/feedback.js")],
+  wardrobe: () => [loadOptionalModule("/ui/wardrobe.js"), loadStyles("/ui/wardrobe.css")],
+  profile: () => [loadOptionalModule("/ui/profile.js"), panels()],
 };
 function prepareHome(root) {
   const allowed = () => {
@@ -146,8 +146,8 @@ function birthdayLine(item) {
 
 function openRoster(view, outfits) {
   const rows = outfits ? view.people.map(character => ({ character })) : view.calendar;
-  const pending = new Map();
-  let observer;
+  const pending = new Map(), visible = new Set(), active = new Set();
+  let observer, closed = false;
   function entry({ character, days, ...date }) {
     const pick = () => {
       box.close();
@@ -164,9 +164,24 @@ function openRoster(view, outfits) {
   const box = sheet({ title: outfits ? "切换皮肤" : "生日提醒", className: outfits ? "roster-sheet wide" : "roster-sheet",
     note: outfits ? "选一位角色试穿，确认后才会换上。" : "按下次生日排序，采用北京时间。点角色可以写祝福。",
     body: h(outfits ? "div.home-roster.outfit-roster" : "div.home-roster", {}, rows.map(entry)),
-    onclose: () => { observer?.disconnect(); pending.clear(); } });
+    onclose: () => {
+      closed = true;
+      observer?.disconnect(); pending.clear(); visible.clear();
+      for (const image of active) image.removeAttribute("src");
+    } });
   if (!outfits) { view.bindImages(box.body); return; }
-  // The initial homepage has no wardrobe image requests. Resolve only visible rows.
+  // Bound parallel downloads. Desktop can fit four rows into one observer
+  // callback, each with its own expression manifest and a full stage image.
+  let running = 0;
+  function pump() {
+    while (!closed && running < 3 && visible.size) {
+      const frame = visible.values().next().value;
+      visible.delete(frame);
+      if (!pending.has(frame)) continue;
+      running++;
+      void reveal(frame).catch(() => {}).finally(() => { running--; pump(); });
+    }
+  }
   async function reveal(frame) {
     const character = pending.get(frame);
     if (!character) return;
@@ -174,19 +189,34 @@ function openRoster(view, outfits) {
     observer?.unobserve(frame);
     const id = character.character_id, look = view.lookId(id);
     const src = await view.portrait(character, { thumbnail: true });
-    if (!src || !frame.isConnected) return;
-    const image = h("img", { alt: "", decoding: "async", fetchPriority: "low" });
+    if (!src || closed || !frame.isConnected) return;
+    const image = h("img", { alt: "", decoding: "async" });
     placePortrait(image, id, look, "fitting");
-    image.onload = () => frame.replaceChildren(image);
-    image.src = src;
+    active.add(image);
+    try {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 12000);
+        image.onload = image.onerror = () => {
+          clearTimeout(timer);
+          if (!closed && frame.isConnected && image.naturalWidth) frame.replaceChildren(image);
+          resolve();
+        };
+        image.src = src;
+      });
+    } finally { active.delete(image); }
   }
   if (window.IntersectionObserver) observer = new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.isIntersecting) void reveal(entry.target);
+    for (const entry of entries) {
+      if (entry.isIntersecting) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    pump();
   }, { root: box.body, rootMargin: "32px" });
   for (const frame of pending.keys()) {
     if (observer) observer.observe(frame);
-    else void reveal(frame);
+    else visible.add(frame);
   }
+  if (!observer) pump();
 }
 
 function birthdayNote(view) {

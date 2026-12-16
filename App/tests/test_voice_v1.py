@@ -154,13 +154,10 @@ def test_registry_verifies_operator_authorization_files(tmp_path):
     with pytest.raises(VoiceError,match='changed'):load_registry(path)
 
 
-def test_paid_rights_gate_rejects_private_clone_even_if_t1_has_a_sandbox():
-    from backend.snow_app.voice_pay.rights import authorize_voice
-
-    private = Voice("synthetic", "character", "local", "synthetic", "private_clone", "a"*64, "")
-    with pytest.raises(VoiceError, match="voice_rights_required"):
-        authorize_voice(private)
-    authorize_voice(private, private_loopback=True)
+def test_private_clones_remain_ineligible_even_with_authorization_hashes():
+    private = Voice("synthetic", "character", "local", "synthetic", "private_clone", "a"*64, "",
+                    authorization_sha256=("b"*64, "c"*64))
+    assert not private.public_allowed()
 
 
 def test_expired_audio_is_not_replayed_or_kept_alive_by_a_second_id(tmp_path):

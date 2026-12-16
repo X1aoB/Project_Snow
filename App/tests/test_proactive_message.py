@@ -152,23 +152,43 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.provider.await_count, 1)
         self.assertEqual((await self.endpoint(self.request, self.payload))["status"], "completed")  # reminders are separate
 
-    async def test_a_visit_brings_at_most_three_letters_each_from_someone_else(self):
-        writers = MVP_CHARACTERS[1:6]
-        for character in writers[:3]:
-            self.assertEqual((await (await self.letter(character))[1])["status"], "completed")
-            if character is writers[0]:
-                self.assertEqual(await self.refuse_letter("letter_already_sent", character), 409)
-        self.assertEqual(await self.refuse_letter("letter_visit_limit", writers[3]), 429)
-        self.assertEqual(self.provider.await_count, 3)
+    async def test_devices_share_a_rolling_two_hour_window_and_do_not_use_a_call_for_collisions(self):
         from backend.snow_app import proactive_store
-        now = proactive_store._now()
-        with patch.object(proactive_store, "_now", return_value=now + timedelta(hours=3, minutes=59)):
-            await self.refuse_letter("letter_visit_limit", writers[3])
-        with patch.object(proactive_store, "_now", return_value=now + timedelta(hours=4, minutes=1)):
-            claims = [self.store.claim_letter(f"later-{index}", self.scene.subject, "hash", day=self.scene.day,
-                character_id=character.character_id, expires=now + timedelta(days=3), owner_token="synthetic")[0]
-                for index, character in enumerate(writers[:2])]
-        self.assertEqual(claims, ["claimed", "letter_in_progress"])  # the same people may write again, one at a time
+        writers = MVP_CHARACTERS[1:6]
+        start = proactive_store._now()
+        schedule = self.routes["/public/v2/proactive/schedule"]
+
+        async def check(remaining, wait):
+            response = await schedule(self.make_request(False))
+            self.assertIn("no-store", response.headers["cache-control"])
+            data = json.loads(response.body)
+            self.assertEqual((data["remaining"], data["wait_seconds"]), (remaining, wait))
+            return data["recent"]
+
+        with patch.object(proactive_store, "_now") as clock:
+            clock.return_value = start
+            self.assertEqual(await check(3, 0), [])
+            for i, character in enumerate(writers[:3]):
+                clock.return_value = start + timedelta(minutes=30 * i)
+                self.assertEqual((await (await self.letter(character))[1])["status"], "completed")
+                recent = await check(2 - i, 1800 if i < 2 else 3600)
+                self.assertEqual(recent[0], character.character_id)
+                if i < 2:
+                    clock.return_value += timedelta(minutes=29, seconds=59)
+                    await check(2 - i, 1)
+                    self.assertEqual(await self.refuse_letter("letter_already_sent", character), 409)
+                    self.assertEqual(await self.refuse_letter("letter_cooldown", writers[i + 1]), 429)
+            clock.return_value = start + timedelta(hours=2, seconds=-1)
+            await check(0, 1)
+            self.assertEqual(await self.refuse_letter("letter_visit_limit", writers[3]), 429)
+            self.assertEqual(self.provider.await_count, 3)
+            self.assertEqual(self.store.letter_schedule("another-subject")["remaining"], 3)
+            clock.return_value += timedelta(seconds=1)
+            self.assertNotIn(writers[0].character_id, await check(1, 0))
+            await self.refuse_letter("letter_already_sent", writers[1])
+            self.assertEqual((await (await self.letter(writers[0]))[1])["status"], "completed")
+            await check(0, 1800)
+            self.assertEqual(self.provider.await_count, 4)
 
     async def test_letters_give_way_to_conversations(self):
         gate = self.legacy.gate
@@ -211,12 +231,14 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         await prefer(self.request, ProactivePreferenceRequest(channel="letter", enabled=True))
         self.assertEqual((await (await self.letter())[1])["status"], "completed")
         self.assertEqual(proactive_config(self.settings)["letters"], {"enabled": True, "notice_version": "proactive-cost-3",
-                                                                      "max_per_visit": 3, "hours_between_visits": 4})
+                                                                      "max_per_visit": 3, "hours_between_visits": 2, "minimum_gap_minutes": 30})
         self.assertFalse(proactive_config(replace(self.settings, proactive_messages_enabled=False))["letters"]["enabled"])
 
     async def test_a_letter_fits_the_hour_of_the_visitor_not_of_the_server(self):
         for character, hour, word in zip(MVP_CHARACTERS[1:4], (6, 15, 0), ("清晨", "午后", "深夜")):
-            await (await self.letter(character, local_hour=hour))[1]
+            offset = (6, 15, 0).index(hour) * 30
+            with patch("backend.snow_app.proactive_store._now", return_value=datetime.now(UTC) + timedelta(minutes=offset)):
+                await (await self.letter(character, local_hour=hour))[1]
             self.assertIn(f"现在是{word}", self.provider.await_args.kwargs["user_prompt"])
         for wrong in (24, -1, "8", True):
             with self.assertRaises(ValueError):

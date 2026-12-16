@@ -216,6 +216,6 @@ export async function openStorage(host) {
   const box = sheet({ title: "这台设备上的记录", note: `本站在浏览器中约占 ${bytes(size)}。`,
     body: [counts ? h("dl.facts", {}, h("dt", {}, "单聊消息"), h("dd", {}, `${counts.single.length} 条`),
       h("dt", {}, "群聊消息"), h("dd", {}, `${counts.group.length} 条`)) : h("p.note", {}, "暂时无法统计完整的消息数量。"),
-    h("p.note", {}, "浏览器中的记录没有加密。清空前，请先在账号页导出备份并核对文件。")],
+    h("p.note", {}, `浏览器中的记录没有加密。清空前，请先在「${host.state.config?.accounts?.enabled ? "账号与记录" : "聊天记录"}」导出备份并核对文件。`)],
     foot: [h("button.btn", { onclick: () => box.close() }, "返回"), all] });
 }

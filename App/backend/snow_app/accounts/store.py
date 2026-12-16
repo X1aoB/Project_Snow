@@ -28,7 +28,7 @@ CODE_LIFETIME_MS = 10 * 60_000
 CODE_ATTEMPTS = 5
 CODE_INTERVAL_MS = 60_000
 CONFIRM_WINDOW_MS = 15 * 60_000
-DOCUMENTS = ("terms", "privacy", "key_hosting", "voice_credit")
+DOCUMENTS = ("terms", "privacy", "key_hosting")
 # 「记住本设备」keeps a device signed in for 30 days from signing in, however often it is used.
 # Without it the cookie ends with the browser, and the session within a day.
 REMEMBERED_MS = 30 * DAY_MS
@@ -68,7 +68,7 @@ class Session:
     # Takes the place of the anonymous cookie value, so state binding and limits need no second scheme.
     subject_id: str
     closing: bool
-    # The one account that may open the office.
+    # The one account in the administrator seat.
     admin: bool
     # Deleting data, changing how to sign in and moving money ask for a recent proof of identity.
     recently_confirmed: bool
@@ -656,7 +656,7 @@ class AccountStore:
     def close(self, account_id: str) -> int:
         """Start the cooling-off period. Asking again does not push the date back."""
         with self._begin() as db:
-            if self._is_admin(db, account_id):  # the office would be left without anyone
+            if self._is_admin(db, account_id):  # keep the administrator seat assigned
                 raise AccountError("admin_account")
             row = self._rows(db, "UPDATE acct_account SET status='closing',purge_after_ms=COALESCE(purge_after_ms,:after) "
                                  "WHERE account_id=:a RETURNING purge_after_ms",
@@ -672,9 +672,9 @@ class AccountStore:
     def purge_due(self, *before: Callable[[Connection, str], None]) -> int:
         """Delete accounts whose cooling-off period ended, each in its own transaction.
 
-        ``before`` clears data other features keep for the account. Synced history and wallets are deliberately
-        not cascading children: without their hook the deletion fails instead of stranding files or money. A hook
-        that raises ``account_held`` keeps the account until the next round. Neither holds up the other accounts.
+        Hooks remove other features' data before deleting an account. Synced history is
+        intentionally not a cascading child, so missing hooks cannot strand files.
+        An account on hold does not block cleanup of other accounts.
         """
         now, purged, problem = self.now_ms(), 0, None
         with self._begin() as db:

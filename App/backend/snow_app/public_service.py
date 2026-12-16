@@ -459,6 +459,41 @@ def _normalize_public_immersive_punctuation(value: str) -> str:
     return "".join(normalized) + suffix
 
 
+def _public_content_blocks_payload(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    projected_blocks: list[dict[str, Any]] = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        block_type = str(item.get("type") or "").casefold()
+        if block_type not in {"message", "speech", "action", "sticker"}:
+            continue
+        block: dict[str, Any] = {"type": block_type}
+        if block_type == "sticker":
+            for key, limit in (
+                ("asset_id", 64),
+                ("caption", 120),
+                ("src", 500),
+                ("thumbnail_src", 500),
+                ("display_src", 500),
+                ("display_mime_type", 80),
+            ):
+                if key in item:
+                    block[key] = redact_sensitive_text(str(item.get(key) or ""), limit)
+            block["display_animated"] = bool(item.get("display_animated"))
+            block["animated"] = bool(item.get("animated"))
+        else:
+            text_value = _normalize_public_immersive_punctuation(
+                redact_sensitive_text(str(item.get("text") or ""), 1200)
+            )
+            if not text_value:
+                continue
+            block["text"] = text_value
+        projected_blocks.append(block)
+    return projected_blocks
+
+
 def _strip_sticker_filenames(value: str) -> str:
     """Prevent a provider from leaking local media filenames into dialogue."""
 

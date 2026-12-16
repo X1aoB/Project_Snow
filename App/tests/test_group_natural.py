@@ -59,6 +59,23 @@ def test_conversation_language_never_rewrites_a_job_title_or_quoted_story():
         assert spoken_block(cid, line) == line
 
 
+def test_gathering_calls_only_present_people_in_order_without_an_extra_director():
+    registry = {"a": {"name": "芬妮"}, "b": {"name": "米娅", "aliases": ["米米"]},
+                "c": {"name": "晴"}, "d": {"name": "里芙"}}
+    seated = ["a", "b", "c"]
+    data = {"communication_channel": "in_person", "turn_style": "natural", "participants": seated,
+            "content_blocks": [{"type": "speech", "text": "里芙、米米和芬妮，你们想去哪里？"}]}
+    assert turns.order(data, registry, seated) == ["b", "a"]
+    spoken = [{"character_id":"b", "content_blocks":[{"type":"speech", "text":"你也来吗？"}]}]
+    assert turns.next_turn(data, registry, ["b", "a"], spoken, "c", set()) == "a"
+    assert turns.next_turn(data, registry, seated, spoken + [{**spoken[0],"character_id":"a"}], "b", set()) is None
+    data.update(mentions=["c", "a"], content_blocks=[{"type":"speech", "text":"说说吧。"}])
+    assert turns.order(data, registry, seated) == ["c","a"]
+    prompt, audience = turns.speaker_prompt(data, "a", registry, seated, [])
+    assert "@" not in prompt and audience["clauses"][0]["to"] == ["c", "a"]
+    assert turns.direct_names("天气放晴，前面是“米米和芬妮，你们好”。", registry) == []
+
+
 def test_in_room_priority_and_clause_boundaries():
     registry = {"a": {"name": "甲乙"}, "b": {"name": "丙丁"}, "c": {"name": "晴"}}
     parts = turns.address_parts("我先选。@甲乙 喝茶吗？大家自己来，@丙丁 你呢？", registry, list(registry))

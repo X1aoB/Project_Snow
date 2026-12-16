@@ -122,6 +122,32 @@ def test_home_entry_and_truth_without_a_communicator_group(visitor, site, phone)
 
 
 @pytest.mark.parametrize("phone", [True, False])
+def test_gather_invitation_recovers_from_busy_and_warns_about_extra_people(visitor, phone):
+    me = visitor(phone=phone)
+    p = preview(me)
+    p.locator(".home-tiles").get_by_text("发起小聚").click()
+    box = p.locator("dialog[open]")
+    me.run("host.state.presenceResolvePending = true")
+    for cid in (FENNI, LIFU, MIYA):
+        box.locator(f'.pick[data-id="{cid}"]').click()
+    start = box.get_by_role("button", name="开始小聚")
+    assert start.is_disabled()
+    me.run("host.state.presenceResolvePending = false")
+    me.until("return !document.querySelector('dialog[open] .sheet-foot .primary').disabled", seconds=2)
+    assert not box.locator(".gather-warning").is_visible()
+    fourth = box.locator('.pick[aria-pressed="false"]').first
+    fourth.tap() if phone else fourth.click()
+    assert box.locator(".gather-warning").is_visible() and "额度" in box.locator(".gather-warning").inner_text()
+    assert start.is_enabled() and start.is_visible() and box.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    box.locator('.pick[aria-pressed="true"]').last.click()
+    assert not box.locator(".gather-warning").is_visible()
+    click(box, "开始小聚")
+    p.locator("#chat-app[data-surface='in_person:gathering']").wait_for()
+    assert not p.locator('[data-stage-quick="skip"]').is_visible()
+    settled(me, 3)
+
+
+@pytest.mark.parametrize("phone", [True, False])
 def test_standalone_gathering_greets_then_read_only_in_memories(visitor, site, phone):
     me = visitor(phone=phone)
     p = preview(me)

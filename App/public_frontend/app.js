@@ -1,7 +1,7 @@
 import { typingDelay } from "/modules/reply-pace.mjs";
 import { loadStageRelease, writeDraftsDatabase, MAX_VISIBLE_MESSAGES, historyWindow, reconcileMarkup, createHttpClient, pruneHistoryDatabase, mergeHistoryDatabase, createSafeStorage, compareMessageCursor, beforeMessageCursor, buildIdentity, portableCopy, PRESENTATION_TIMING, remainingNaturalWait, segmentWait, COMMUNICATOR_TIMING, communicatorDelayPlan, CommittedReply, MotionScope, anonymousServerTimings } from "/modules/runtime.js";
 import { DIALOGUE_PROTOCOL, SCENE_PROTOCOL, dialogueRecordKey, decodeSidecar, mergeDialogueReceipts, relevantDialogueReceipts, fitDialogueContext, isPureRendezvousJoin, sceneVisualKey } from "/dialogue-context.js";
-import { h, icon, iconMarkup, toast, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
+import { h, icon, iconMarkup, toast, loadOptionalModule, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
 import { installDock, installPressLight } from "/ui/interaction.js";
 import { renderHome } from "/ui/home.js";
 import { privateVoice } from "/ui/voice-access.js";
@@ -240,6 +240,9 @@ async function installFeatures() {
     request: (path, options) => dialogueHttp.request(path, options), savePreferences: patch => saveUiPreferences(patch, true),
     preferences: () => structuredClone(state.featurePreferences), loadState: key => storeGet("app_state", key), saveState: saveFeatureState,
     readRequests: async () => structuredClone((await storeAll("app_state")).filter(record => record.key.startsWith("proactive_request_v1:"))),
+    // Registration can adopt the guest's database, including unfinished
+    // invitations. Only the profile that opened a request may recover it.
+    letterScope: () => state.account?.signed_in ? state.account.history_scope || state.account.records?.owner_tag : "guest",
     readLetters: async () => structuredClone((await storeAll("app_state")).filter(record => record.key.startsWith("letter_request_v1:"))),
     withRequest: withFeatureWrite, retention: () => state.credentialRetention, storageForRetention: kind => kind === "tab" ? tabPreferences : localPreferences,
     contextCurrent: value => !state.changingAccount && !state.staleProactiveWorld
@@ -796,6 +799,7 @@ function showRoute() {
   }
   if (view === "page") void openPage(detail);
   syncSurface();
+  syncContactPhotos();
   if (view === "chat") markRead(state.selected);
 }
 // 面对面和小聚共用一个舞台，占满整个窗口；被首页、设置盖住时舞台停下，回来再继续。
@@ -818,6 +822,7 @@ function syncSurface() {
   if (shell.classList.contains("ui-hidden")) hideStageInterface(false, { focus: false });
   shell.dataset.surface = shown;
   shell.dataset.channel = channel;
+  syncContactPhotos();
   stageComposerObserver.disconnect();
   $("in-person-surface").style.removeProperty("--composer-height");
   if (channel === "in_person") {
@@ -833,7 +838,7 @@ let pagesModule = null;
 async function openPage(name) {
   const initiator = document.activeElement;
   try {
-    pagesModule ||= import("/ui/pages.js");
+    pagesModule ||= loadOptionalModule("/ui/pages.js");
     const { showPage } = await pagesModule;
     if (route().view === "page" && route().detail === name) await showPage(host, $("page-surface"), name || "me", initiator);
   } catch {
@@ -911,7 +916,26 @@ async function visitCharacter(characterId, { opener = "" } = {}) {
   }
   return true;
 }
-window.addEventListener("popstate", () => { $("chat-app").dataset.nav = "back"; showRoute(); });
+window.addEventListener("popstate", () => {
+  const shell = $("chat-app"), { view, detail } = route();
+  // Only a same-document trip from the stage to the list or home. An explicit
+  // exit, a second Back, closing a tab or leaving the site is always available.
+  if (shell.dataset.view === "chat" && shell.dataset.channel === "in_person" &&
+      !detail && (view === "home" || view === "list")) {
+    const meeting = gatheringOpen();
+    if (snowFeatureLogic?.reading.warnBeforeLeaving()) {
+      history.pushState(null, "", "#chat");
+      toast("正在播放语音。再按一次返回即可离开。");
+      return;
+    }
+    if (hasActivities() && meeting && !meeting.replay) {
+      void groupsRuntime.endGathering();
+      return;
+    }
+  }
+  shell.dataset.nav = "back";
+  showRoute();
+});
 PHONE.addEventListener("change", showRoute);
 // 她主动发来、还没点开的消息数。存在本机偏好里，跟着记录一起走。
 function unreadCount(characterId) { return Number(state.featurePreferences?.unread?.[characterId] || 0); }
@@ -985,6 +1009,8 @@ async function homePortrait(character, { original = false, thumbnail = false } =
   try {
     const look = !original && wardrobe?.current(character.character_id);
     if (look) return wardrobe.image(look, thumbnail);
+    const small = wardrobe?.neutralImage(character.character_id, thumbnail ? "thumbnail" : "portrait");
+    if (small) return small;
     const manifest = await loadExpressionManifest(character);
     const presentation = manifest.expressions?.neutral?.presentation || Object.values(manifest.expressions || {})[0]?.presentation;
     return plain(presentation?.stageAssetPath) || "";
@@ -2418,15 +2444,19 @@ function takeBootRequest(name, path) {
   return early || api(path, { headers: {} });
 }
 let wardrobe = null;
-async function loadConfig(config) {
-  state.config = config;
+async function loadClothing(config) {
   if (config.wardrobe || config.local_wardrobe) {
     try {
       const { readWardrobe } = await import("/modules/character-stage/wardrobe-source.mjs");
-      wardrobe = await readWardrobe(config, localPreferences);
-      $("stage-wardrobe").hidden = false;
-    } catch { wardrobe = null; }
+      return await readWardrobe(config, localPreferences);
+    } catch { /* A missing costume catalog does not block the communicator. */ }
   }
+  return null;
+}
+async function loadConfig(config, clothing = loadClothing(config)) {
+  state.config = config;
+  wardrobe = await clothing;
+  $("stage-wardrobe").hidden = !wardrobe;
   syncMotionState();
   syncReadingSize();
   if (localPreferences.getItem("project-snow-public:byok-revoke")) void import("/modules/credential-retention.js").then(module => module.revokeCredential(api, localPreferences));
@@ -2470,7 +2500,7 @@ function leaveAccountSpace(announce = false) {
   history.replaceState(null, "", location.pathname + "#home");
   location.reload();
 }
-async function loadAccount({ signedIn = false, autoSync = false } = {}) {
+async function loadAccount({ signedIn = false, autoSync = false, verifyOnly = false } = {}) {
   if (!state.config?.accounts?.enabled || leavingSpace) return null;
   const before = state.account;
   try {
@@ -2482,11 +2512,15 @@ async function loadAccount({ signedIn = false, autoSync = false } = {}) {
       return null;
     }
     if (state.account !== before || leavingSpace) return state.account;
+    // On focus only verify ownership. Re-issuing the same route/voice credentials
+    // looks like an account switch to the composer, playback and activity views.
+    if (verifyOnly && before && before.session_id === account?.session_id && before.signed_in === account?.signed_in) return before;
     setAccount(account);
     if (signedIn) notifyAccount();
     if (worldOwnerCheck) await worldOwnerCheck;
   } catch (error) {
     if (signedIn || error.message === "record_session_changed") { leaveAccountSpace(signedIn); return null; }
+    if (verifyOnly) return null;
   }
   return state.account;
 }
@@ -2692,19 +2726,20 @@ function characterAvatar(character) {
   const avatar = CHARACTER_AVATAR_OVERRIDES[character?.character_id] || character?.avatar || null, face = character?.avatar?.face_src;
   if (!face) return avatar;
   const [x,y,scale] = FACE_FRAMES[character.character_id] || [74,70,1];
-  return { ...avatar, src:face, thumbnail_src:face, portrait_scale:scale, portrait_focus_x:50, portrait_focus_y:50,
+  const small = wardrobe?.neutralImage(character.character_id, "face");
+  return { ...avatar, src:face, thumbnail_src:small || face, portrait_scale:scale, portrait_focus_x:50, portrait_focus_y:50,
     frameX:(74-x)*scale/148, frameY:(70-y)*scale/148 };
 }
 function portraitStyle(avatar) {
   if (!avatar) return "";
   return ` style="--portrait-focus-x:${Number(avatar.portrait_focus_x || 50)}%;--portrait-focus-y:${Number(avatar.portrait_focus_y || 50)}%;--portrait-scale:${Number(avatar.portrait_scale || 1)};--face-x:${(100*(avatar.frameX || 0)).toFixed(2)}%;--face-y:${(100*(avatar.frameY || 0)).toFixed(2)}%"`;
 }
-function avatarMarkup(character, { thumbnail = true, priority = false, className = "" } = {}) {
+function avatarMarkup(character, { thumbnail = true, priority = false, className = "", contact = false } = {}) {
   const avatar = characterAvatar(character);
   const src = avatar ? (thumbnail ? avatar.thumbnail_src : avatar.src) : "";
   const focus = portraitStyle(avatar);
-  const image = src ? `<img src="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
-  return `<span class="portrait portrait-text ${className}${src ? " has-image" : ""}"${focus}><span class="portrait-fallback">${escapeHtml(character?.display_name?.slice(0, 1) || "?")}</span>${image}</span>`;
+  const image = src ? `<img ${contact ? "data-contact-src" : "src"}="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
+  return `<span class="portrait portrait-text ${className}${src && !contact ? " has-image" : ""}"${focus}><span class="portrait-fallback">${escapeHtml(character?.display_name?.slice(0, 1) || "?")}</span>${image}</span>`;
 }
 function analystAvatarMarkup({ thumbnail = true, priority = false, className = "" } = {}) {
   const avatar = state.config?.analyst_avatar || null;
@@ -3086,9 +3121,9 @@ function visibleBlocksFor(message) {
   const queue = message ? presentationFor(message.characterId || state.selected) : null;
   if (queue && queue.messageId === message?.id) return queue.blocks.slice(0, queue.visibleCount);
   const ready = state.completedPresentationByCharacter.get(message?.characterId);
-  if (ready?.messageId === message?.id) return presentationBlocks(message).slice(0, ready.visibleCount);
+  if (ready && ready.messageId === message?.id) return presentationBlocks(message).slice(0, ready.visibleCount);
   const streaming = state.streamingPresentationByCharacter.get(message?.characterId);
-  if (streaming?.requestId === message?.requestId) return presentationBlocks(message).slice(0, streaming.visibleCount);
+  if (streaming && streaming.requestId === message?.requestId) return presentationBlocks(message).slice(0, streaming.visibleCount);
   if (message?.communicationChannel === "in_person") {
     return message?.contentBlocks?.length ? message.contentBlocks : message?.displayBlocks || [];
   }
@@ -3274,6 +3309,20 @@ async function presentAssistantTurn(characterId, requestId, message, { visibleCo
     ? blocks.map((_block, index) => index + 1)
     : [1, 2, 3, blocks.length];
   state.presentationByCharacter.set(characterId, queue);
+  if (inPerson && characterId === state.selected && !gatheringOpen() && $("chat-app").dataset.channel === "in_person"
+      && message.status === "sent" && inPersonSurfaceText(blocks, "speech")) {
+    queue.waitingForSound = true;
+    const track = window.projectSnowVoice?.stage(message, true);
+    if (track?.waiting) {
+      renderStage();
+      const stop = () => track.skip();
+      queue.controller.signal.addEventListener("abort", stop, { once: true });
+      await track.ready;
+      queue.controller.signal.removeEventListener("abort", stop);
+    }
+    queue.waitingForSound = false;
+    if (!ownsPresentation()) return false;
+  }
   updateTypingPhase(characterId, requestId, "presenting");
   syncFastForward();
   if (characterId === state.selected) {
@@ -3439,7 +3488,7 @@ function updateTypingPhase(characterId, requestId, phase) {
   state.typingByCharacter.set(characterId, current);
   if (characterId === state.selected) {
     renderRequestStatus();
-    if (current.channel === "text") renderTimeline();
+    if (current.channel === "text") { renderTimeline(); renderCharacters(); }
     if (current.channel === "in_person") renderStage();
   }
 }
@@ -3449,7 +3498,7 @@ function clearTypingState(characterId, requestId) {
   state.typingByCharacter.delete(characterId);
   if (characterId === state.selected) {
     renderRequestStatus();
-    if (current.channel === "text") renderTimeline();
+    if (current.channel === "text") { renderTimeline(); renderCharacters(); }
     if (current.channel === "in_person") renderStage();
   }
   updateComposerAvailability();
@@ -3505,16 +3554,36 @@ function bindStickerImages(root = document) {
     stickerObserver.observe(image);
   });
 }
+// The saved reply may already contain the entire turn. Sidebars and search
+// share the timeline cursor, without changing the durable signed message.
+function releasedMessage(message) {
+  if (message.role !== "assistant") return message;
+  if (state.readyReplyIds.has(message.id)) return null;
+  const queue = presentationFor(message.characterId);
+  if (queue?.messageId === message.id && queue.waitingForSound) return null;
+  const contentBlocks = visibleBlocksFor(message);
+  if (!contentBlocks.length) return message.contentBlocks?.length ? null : message;
+  return { ...message, contentBlocks, content: renderBlocksText(contentBlocks) };
+}
 function lastLine(message) {
   if (!message) return "";
-  const sticker = message.contentBlocks?.find(item => item.type === "sticker");
-  const text = message.content ? message.content.replace(/\s+/g, " ").slice(0, 60) : sticker ? `〔${sticker.caption || "表情"}〕` : "";
+  if (message.role === "assistant" && message.replyAs === "voice") return "〔语音消息〕";
+  const last = message.role === "assistant" && message.communicationChannel === "text" ? message.contentBlocks?.at(-1) : null;
+  const sticker = last ? (last.type === "sticker" ? last : null) : message.contentBlocks?.find(item => item.type === "sticker");
+  const body = last ? last.text : message.content;
+  const text = body ? body.replace(/\s+/g, " ").slice(0, 60) : sticker ? `〔${sticker.caption || "表情"}〕` : "";
   return text && message.role === "user" ? `我：${text}` : text;
 }
 function conversationRows() {
   const people = state.characters.map((character, order) => {
     const characterId = character.character_id, thread = state.threads.get(characterId);
-    const last = [...(thread?.messages || [])].reverse().find(message => message.status === "sent" || message.role === "user");
+    let last;
+    for (let index = (thread?.messages?.length || 0) - 1; index >= 0; index--) {
+      const message = thread.messages[index];
+      if (message.role !== "user" && message.status !== "sent" && presentationFor(characterId)?.messageId !== message.id) continue;
+      last = releasedMessage(message);
+      if (last) break;
+    }
     return { kind: "character", id: characterId, name: character.display_name, character, order, at: last?.createdAt || 0, text: lastLine(last) || presenceText(characterId),
       unread: unreadCount(characterId), pinned: state.pinnedCharacters.has(characterId), tokens: [character.display_name, ...(character.aliases || []),
         ...(character.search_tokens || []), ...(LOCAL_PINYIN_TOKENS[characterId] || [])] };
@@ -3522,14 +3591,38 @@ function conversationRows() {
   const groups = (groupsRuntime?.rows?.() || []).map((row, order) => ({ ...row, kind: "group", order, tokens: [row.name, ...row.members.map(member => characterById(member)?.display_name || "")] }));
   return [...groups, ...people].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at || a.order - b.order);
 }
+// Native lazy loading still downloads the entire list underneath the home cover.
+let contactObserver;
+function contactListVisible() {
+  const { view, channel } = $("chat-app").dataset;
+  return !document.hidden && (view === "list" || view === "chat" && (communicatorOpen() || !PHONE.matches && channel !== "in_person"));
+}
+function syncContactPhotos() {
+  contactObserver?.disconnect();
+  const list = $("character-list");
+  if (!list || !contactListVisible()) return;
+  const reveal = image => {
+    if (!list.contains(image) || image.hasAttribute("src")) return;
+    image.src = image.dataset.contactSrc;
+  };
+  if ("IntersectionObserver" in window) contactObserver ??= new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting && contactListVisible()) {
+      contactObserver.unobserve(entry.target); reveal(entry.target);
+    }
+  }, { root: list, rootMargin: "42px" });
+  for (const image of list.querySelectorAll("img[data-contact-src]:not([src])")) {
+    if (contactObserver) contactObserver.observe(image);
+    else reveal(image);
+  }
+}
 function rowMarkup(row) {
   const current = row.kind === "group" ? groupsRuntime?.selectedId === row.id : row.id === state.selected && !groupsRuntime?.visible && route().view === "chat";
   const picture = row.kind === "group"
-    ? `<span class="trio">${row.members.slice(0, 3).map(member => avatarMarkup(characterById(member))).join("")}</span>`
-    : row.unread ? `<span class="ring">${avatarMarkup(row.character, { priority: current })}</span>` : avatarMarkup(row.character, { priority: current });
+    ? `<span class="trio">${row.members.slice(0, 3).map(member => avatarMarkup(characterById(member), { contact: true })).join("")}</span>`
+    : row.unread ? `<span class="ring">${avatarMarkup(row.character, { priority: current, contact: true })}</span>` : avatarMarkup(row.character, { priority: current, contact: true });
   const mark = row.kind === "character" ? ` data-snow-character="${escapeHtml(row.id)}"` : "";
   const key = row.kind === "group" ? `data-group="${escapeHtml(row.id)}"` : `data-character="${escapeHtml(row.id)}"`;
-  return `<div class="row${row.at ? "" : " quiet"}" role="listitem"${mark}><button class="row-main" type="button" ${key} aria-current="${current}">${picture}<span class="row-copy"><span class="row-top"><b>${escapeHtml(row.name)}</b>${row.at ? `<time>${escapeHtml(shortTime(row.at))}</time>` : ""}</span><span class="row-last">${row.pinned ? iconMarkup("pinned") : ""}${row.muted ? iconMarkup("mute") : ""}<span>${escapeHtml(row.text)}</span></span></span>${row.unread ? `<span class="badge" aria-label="${row.unread} 条未读">${row.unread > 99 ? "99+" : row.unread}</span>` : ""}</button></div>`;
+  return `<div class="row${row.at ? "" : " quiet"}" role="listitem" data-ui-key="${row.kind}-${escapeHtml(row.id)}"${mark}><button class="row-main" type="button" ${key} aria-current="${current}">${picture}<span class="row-copy"><span class="row-top"><b>${escapeHtml(row.name)}</b>${row.at ? `<time>${escapeHtml(shortTime(row.at))}</time>` : ""}</span><span class="row-last">${row.pinned ? iconMarkup("pinned") : ""}${row.muted ? iconMarkup("mute") : ""}<span>${escapeHtml(row.text)}</span></span></span>${row.unread ? `<span class="badge" aria-label="${row.unread} 条未读">${row.unread > 99 ? "99+" : row.unread}</span>` : ""}</button></div>`;
 }
 let searchRun = 0;
 function renderCharacters() {
@@ -3541,6 +3634,7 @@ function renderCharacters() {
   }
   reconcileMarkup(list, shown.map(rowMarkup).join("") || (state.characters.length && !query ? "" : query ? '<p class="rows-note">没有叫这个名字的角色或群。</p>' : ""));
   bindAvatarImages(list);
+  syncContactPhotos();
   const dot = document.querySelector(".tab-dot");
   if (dot) dot.hidden = !rows.some(row => row.unread && !row.muted);
   const run = ++searchRun;
@@ -3548,7 +3642,7 @@ function renderCharacters() {
 }
 async function searchMessages(query, run) {
   const { findMessages } = await import("/ui/search.js");
-  const hits = await findMessages(query, { single: async () => (await storeAll("messages")).map(normalizeMessage), groups: () => groupsRuntime?.search($("character-search").value.trim()) || [] });
+  const hits = await findMessages(query, { single: async () => (await storeAll("messages")).map(normalizeMessage).map(releasedMessage).filter(Boolean), groups: () => groupsRuntime?.search($("character-search").value.trim()) || [] });
   if (run !== searchRun || !hits.length) return;
   $("character-list").append(h("p.rows-note", {}, "聊天内容"), ...hits.map(hit => {
     const owner = hit.groupId ? null : characterById(hit.characterId);
@@ -3605,6 +3699,11 @@ async function loadCharacters({ select = true } = {}) {
   await restoreInterruptedChatRequests();
   renderCharacters();
   renderHomeSoon();
+  if (select) {
+    void loadOptionalModule("/ui/news.js").then(module => module.startHomeServices(host)).catch(() => {});
+    if (!configured() && localPreferences.getItem(WELCOME_KEY) !== "seen")
+      void openLazily("/ui/connect.js", module => module.openWelcome(host));
+  }
   const remembered = state.characters.find(item => item.character_id === plain(state.featurePreferences?.lastCharacterId));
   const initial = remembered || state.characters[0];
   // Somebody may already have been clicked while the page was starting.
@@ -4668,9 +4767,12 @@ async function selectCharacter(characterId) {
   const controller = state.selectionController;
   state.stageWarmController?.abort();
   state.stageWarmController = controller;
-  // Start artwork alongside local history and presence resolution, while the user…
-  const warmNeutral = () => { void warmCharacterStage(characterById(characterId), "neutral", "", controller.signal); };
-  // Data-saver or 2G/3G visitors who stay in the communicator never download the…
+  // Boot also restores a selected thread behind the home screen. Avoid
+  // preloading an invisible layered actor or an unselected costume.
+  const visibleStage = () => chatVisible() && route().view === "chat" && !groupsRuntime?.visible && !wardrobe?.current(characterId);
+  const warmNeutral = () => {
+    if (visibleStage()) void warmCharacterStage(characterById(characterId), "neutral", "", controller.signal);
+  };
   const connection = navigator.connection;
   const constrainedNetwork = Boolean(connection?.saveData || /(^|-)(2g|3g)$/.test(connection?.effectiveType || ""));
   const flushNeutralWarm = deferUntilFirstScreenSettled(() => { if (!constrainedNetwork) warmNeutral(); }, controller.signal);
@@ -4683,7 +4785,7 @@ async function selectCharacter(characterId) {
     if (dialogueV2Enabled()) await loadDialogueRecord(characterId);
     if (sequence !== state.selectionSequence) return;
     const previousReply = [...thread.messages].reverse().find(message => message.role === "assistant" && message.communicationChannel === "in_person");
-    if (previousReply && (expressionStateForMessage(previousReply) !== "neutral" || previousReply.performanceId)) {
+    if (visibleStage() && previousReply && (expressionStateForMessage(previousReply) !== "neutral" || previousReply.performanceId)) {
       void warmCharacterStage(characterById(characterId), expressionStateForMessage(previousReply), previousReply.performanceId, controller.signal);
     }
     if (!(await ensureContinuityDecision(thread)) || sequence !== state.selectionSequence) return;
@@ -4934,7 +5036,8 @@ function dayCardMarkup(thread) {
 }
 function polaroidMarkup(character, caption = "") {
   const picture = characterAvatar(character);
-  return `<span class="pola" data-snow-character="${escapeHtml(character?.character_id || "")}" aria-hidden="true"><span class="pic"${portraitStyle(picture)}>${picture ? `<img src="${escapeHtml(picture.src || picture.thumbnail_src)}" alt="" loading="lazy" decoding="async" />` : ""}</span>${caption ? `<span class="cap">${escapeHtml(caption)}</span>` : ""}</span>`;
+  const preview = wardrobe?.neutralImage(character?.character_id, "face");
+  return `<span class="pola" data-snow-character="${escapeHtml(character?.character_id || "")}" aria-hidden="true"><span class="pic"${portraitStyle(picture)}>${picture ? `<img src="${escapeHtml(preview || picture.src || picture.thumbnail_src)}" alt="" loading="lazy" decoding="async" />` : ""}</span>${caption ? `<span class="cap">${escapeHtml(caption)}</span>` : ""}</span>`;
 }
 // 她记进手账的那几轮，回复下面有一行小字。
 function notebookRequests(characterId) {
@@ -5347,13 +5450,15 @@ function syncSingleSpine(character, message, expressionState, live) {
       if (slot.latest) stage.present(slot.latest); speaking();
     }).catch(() => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = "false"; });
   }
-  singleSpine.live = Boolean(live);
+  if (message?.requestId !== singleSpine.latest?.requestId || live) singleSpine.live = Boolean(live);
   // The body can stream before the final expression is validated. Do not spend
   // the stage's one event for this turn on an interim neutral placeholder.
   if (message?.status === "pending") return;
   const value = {requestId:message?.requestId || "entry", utteranceIndex:0, expressionState,
     stageMotion:message?.stageMotion || "none", live:Boolean(live)};
-  if(singleSpine.latest?.requestId!==value.requestId)singleSpine.externalSpeaking=null;
+  if (singleSpine.latest?.requestId !== value.requestId) {
+    singleSpine.externalSpeaking = window.projectSnowVoice?.following?.(value.requestId) ? false : null;
+  }
   singleSpine.latest = value; singleSpine.stage?.present(value);
 }
 function renderStage() {
@@ -5365,6 +5470,14 @@ function renderStage() {
   const artNode = $("stage-character-art");
   const livePresentation = presentationFor();
   const motionPresentation = livePresentation?.messageId === assistantMessage?.id ? livePresentation : null;
+  if (motionPresentation?.waitingForSound) {
+    $("stage-narration").textContent = "";
+    const node = $("stage-speech");
+    node.classList.remove("is-revealing", "snow-paged");
+    node.setAttribute("aria-busy", "true");
+    node.textContent = "正在准备声音…";
+    return;
+  }
   syncSingleSpine(character, assistantMessage, expressionState, motionPresentation);
   const motionRequestSequence = state.stageMotionRequestSequence;
   let artReady = Promise.resolve(false);
@@ -5430,8 +5543,8 @@ function renderStageSpeech(assistantMessage) {
   speechNode.classList.remove("is-typing");
   speechNode.setAttribute("aria-busy", "false");
   const visibleAssistantBlocks = assistantMessage ? visibleBlocksFor(assistantMessage) : [];
-  const action = inPersonSurfaceText(visibleAssistantBlocks, "action");
   const waitsForVoice = assistantMessage?.status === "pending" && window.projectSnowVoice?.expects?.(assistantMessage.characterId);
+  const action = waitsForVoice ? "" : inPersonSurfaceText(visibleAssistantBlocks, "action");
   const completeSpeech = waitsForVoice ? "" : inPersonSurfaceText(visibleAssistantBlocks, "speech");
   const conversationStarted = (currentThread()?.messages || []).some(message => message.communicationChannel === "in_person"
     && message.source !== "presence_arrival" && message.conversationSegmentId === currentThread()?.conversationSegmentId);
@@ -6769,7 +6882,13 @@ async function arriveSceneAction(userText = "", encounter = null) {
   const previousChannel = thread?.channel || "text";
   let joined = false;
   state.arrivalPending = true;
-  if (previousChannel !== "in_person" && chatVisible()) raiseCurtain(characterId);
+  if (previousChannel !== "in_person" && chatVisible()) {
+    raiseCurtain(characterId);
+    // Entering the already selected thread does not run selectCharacter again.
+    if (!wardrobe?.current(characterId)) {
+      void warmCharacterStage(characterById(characterId), "neutral", "", state.stageWarmController?.signal);
+    }
+  }
   setRequestStatus(characterId, "正在过去……");
   updateComposerAvailability();
   try {
@@ -6910,13 +7029,13 @@ async function renderInfo() {
   const character = currentCharacter();
   if (groupsRuntime?.visible) return groupsRuntime.renderInfo($("info-panel"));
   try {
-    const { showProfile } = await import("/ui/profile.js");
+    const { showProfile } = await loadOptionalModule("/ui/profile.js");
     if (!$("info-panel").hidden && character === currentCharacter()) await showProfile(host, $("info-panel"), character);
   } catch { $("info-panel").replaceChildren(h("p.calm", {}, "资料卡没有加载出来，请稍后再试。")); }
 }
 // 下面这些页面第一次用到时才加载。
 async function openLazily(path, action) {
-  try { return await action(await import(path)); }
+  try { return await action(await loadOptionalModule(path)); }
   catch (error) {
     if (error?.name === "AbortError") return undefined;
     toast("没有加载出来，请检查网络后再试。");
@@ -7199,8 +7318,9 @@ window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",
   refreshAnimatedStickers();
 });
 document.addEventListener("visibilitychange", () => {
+  syncContactPhotos();
   syncMotionState();
-  if (document.hidden) { void saveDraftNow(); cancelBackgroundSummaries(); surfaceMotion.cancel(); transientMotion.cancel(); cancelStageMotion(); cancelStageArtTransition(); finishReceivedPresentation(); }
+  if (document.hidden) { void saveDraftNow(); cancelBackgroundSummaries(); surfaceMotion.cancel(); transientMotion.cancel(); cancelStageMotion(); cancelStageArtTransition(); }
   refreshAnimatedStickers();
   if (!document.hidden) sampleVisibleReplyPaints();
 });
@@ -7340,6 +7460,8 @@ async function reloadHistory({ fromCloud = false } = {}) {
 async function replaceHistory(fromCloud) {
   if (fromCloud) await saveDraftNow();
   const openAction = fromCloud && state.actionComposerOpen ? state.composerDraftKey : "";
+  const sameVoice = fromCloud && state.voiceAsk && state.voiceAsk === state.selected
+    ? { id: state.voiceAsk, session: state.account?.session_id, draft: state.composerDraftKey } : null;
   const before = state.selected || state.characters[0]?.character_id;
   state.selectionSequence += 1;
   state.selectionController?.abort();
@@ -7359,9 +7481,14 @@ async function replaceHistory(fromCloud) {
   await selectCharacter(wantedCharacter || before);
   restoreDraft();
   if (openAction && openAction === state.composerDraftKey) { state.actionComposerOpen = true; updateComposerAvailability(); }
+  if (sameVoice && sameVoice.id === state.selected && sameVoice.session === state.account?.session_id
+      && sameVoice.draft === state.composerDraftKey && voiceAskOffered()) {
+    state.voiceAsk = sameVoice.id;
+    updateComposerAvailability();
+  }
   renderAll();
   featureEmit("history-changed", { fromCloud });
-  try { await groupsRuntime?.refresh(); }
+  try { await groupsRuntime?.refresh({ fromCloud }); }
   catch { failGroupSupport(); }
 }
 function broadcastHistoryChange() {
@@ -7629,7 +7756,9 @@ $("apply-build-update").onclick = async () => {
   window.location.reload();
 };
 window.addEventListener("focus", () => { void checkBuildUpdate(); });
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", event => {
+  // A frozen document resumes its original channels, UI and Web Lock.
+  if (event.persisted) return;
   groupsRuntime?.close();
   state.writerRelease?.();
   state.writerChannel?.close();
@@ -7671,6 +7800,12 @@ async function boot() {
   showRoute();
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
   const config = await takeBootRequest("config", "/config");
+  // Download code in parallel with identity checks. Only open account-scoped
+  // storage and run its migrations after ownership has been established.
+  if (config.group_chat?.enabled || config.group_chat?.gathering_enabled) {
+    for (const task of [import("/ui/groups.js"), import("/modules/group-store.mjs"), import("/modules/group-backup.mjs")])
+      void task.catch(() => {});
+  }
   let initialAccount = null;
   // Disabling sign-in cannot make the original (possibly claimed) archive public.
   try {
@@ -7679,8 +7814,21 @@ async function boot() {
     initialAccount = account;
     accountSpace = await module.openSpace(account);
     if (accountSpace.temporary) useMemoryStorage();
-    notifyAccount = module.watchSession(() => {
-      if (state.config && !state.changingAccount) void loadAccount();
+    notifyAccount = module.watchSession(async restoring => {
+      if (leavingSpace || state.changingAccount) return false;
+      if (config.accounts?.enabled && !await loadAccount({ verifyOnly: true })) return false;
+      // Browsers without Web Locks use a lease which may expire while frozen.
+      if (restoring && state.writerOwned && !navigator.locks?.request && !await tryWriterLease()) {
+        // Another tab now owns this archive. Do not flush stale drafts into it.
+        state.writerOwned = false;
+        writerOwnershipGeneration++;
+        window.clearInterval(state.writerRenewTimer);
+        state.writerRenewTimer = 0;
+        await changeGroupWriter(false);
+        $("tab-session-banner").hidden = false;
+        updateComposerAvailability();
+      }
+      return !leavingSpace;
     }, () => leaveAccountSpace());
   } catch {
     // A failed identity read must not expose the last visitor's database.
@@ -7696,16 +7844,21 @@ async function boot() {
     delete config.local_wardrobe;
     if (config.group_chat) delete config.group_chat.local_preview;
   }
+  const clothing = loadClothing(config);
   await ensureGroupSupport(config.group_chat);
   await migrateBrowserState();
   await pruneExpiredMessages();
-  await loadConfig(config);
+  await loadConfig(config, clothing);
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
   bindAvatarImages($("me-avatar"));
   if (isPreview(config) && config.group_chat?.local_preview && !configured()) {
     Object.assign(state, { provider: "openai", model: "snow-local-demo", credential: LOCAL_DEMO_SESSION, credentialExpiresAt: Date.now() + 86400000 });
   }
   if (initialAccount) setAccount(initialAccount);
+  // Start the welcome and journal code before presence resolution. These
+  // imports do not open dialogs or read another user's records.
+  if (!configured() && localPreferences.getItem(WELCOME_KEY) !== "seen") void loadOptionalModule("/ui/connect.js").catch(() => {});
+  if (hasActivities()) void import("/modules/activity-journal.js").catch(() => {});
   await loadCharacters();
   try { await groupsRuntime?.refresh(); }
   catch { disposeGroupSupport(); groupSupportNotice = "群记录暂时读不出来，单聊可以继续。请刷新后再试。"; }
@@ -7724,7 +7877,7 @@ async function boot() {
   if (initialAccount?.signed_in) {
     const mode = accountSpace?.resumeSync(initialAccount);
     if (mode && (initialAccount.records?.enabled || mode === "enable")) {
-      void import("/ui/cloud.js").then(m => m.offerRecords(host, { registering: mode === "enable" }))
+      void loadOptionalModule("/ui/cloud.js").then(m => m.offerRecords(host, { registering: mode === "enable" }))
         .catch(() => toast("自动同步未完成，请在账号与记录里重试。"));
     }
   }
@@ -7738,13 +7891,12 @@ async function boot() {
     } catch { toast("活动手账暂时读不出来，聊天仍可使用。"); }
   }
   void fetchWaitingAnswer();
-  if (!configured() && localPreferences.getItem(WELCOME_KEY) !== "seen") void openLazily("/ui/connect.js", module => module.openWelcome(host));
   settleFirstScreen();
   deferUntilFirstScreenSettled(() => {
     if ((config.offline_preview || config.local_connected) && location.hash.startsWith("#home/preview/")) {
       void openLazily("/ui/preview.js", module => module.openPreview(host, null, { gallery: true }));
     }
-    void ensureFeatures().then(() => import("/ui/news.js")).then(module => module.startNews(host)).catch(() => {});
+    void ensureFeatures().then(() => loadOptionalModule("/ui/news.js")).then(module => module.startNews(host)).catch(() => {});
   });
   void checkBuildUpdate();
   window.setInterval(() => { void checkBuildUpdate(); }, 300000);

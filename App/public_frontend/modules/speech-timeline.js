@@ -2,6 +2,8 @@
 // Length here is a UTF-16 offset into the same string the pager measured.
 export function speechTimeline(stop, schedule = globalThis) {
   let audio = null, start = 0, duration = 0, button = null, closed = false, slow, timeout;
+  let announce;
+  const ready = new Promise(resolve => { announce = resolve; });
   let sourceText = "", offsets = [], weights = [], total = 0;
   function clear() {
     schedule.clearTimeout(slow);
@@ -11,6 +13,7 @@ export function speechTimeline(stop, schedule = globalThis) {
   }
   function finish() {
     closed = true;
+    announce(false);
     clear();
   }
   function skip() {
@@ -27,7 +30,9 @@ export function speechTimeline(stop, schedule = globalThis) {
     button.onclick = event => { event.stopPropagation(); skip(); };
     document.querySelector(".stage-quick-menu")?.prepend(button);
   }, 4000);
-  timeout = schedule.setTimeout(skip, 15000);
+  // While a provider is slow the reader may switch to text. A late success
+  // stays in the cache and can never start over the next speaker.
+  timeout = schedule.setTimeout(skip, 25000);
   function measure(text) {
     sourceText = text; total = 0; offsets = []; weights = [];
     const chunks = globalThis.Intl?.Segmenter ? new Intl.Segmenter("zh", {granularity:"grapheme"}).segment(text) : Array.from(text);
@@ -40,7 +45,8 @@ export function speechTimeline(stop, schedule = globalThis) {
     }
   }
   return {
-    start(context, at, seconds) { if (!closed) { clear(); audio = context; start = at; duration = seconds; } },
+    ready,
+    start(context, at, seconds) { if (!closed) { clear(); audio = context; start = at; duration = seconds; announce(true); } },
     finish, skip,
     get done() { return closed; },
     get waiting() { return !audio && !closed; },

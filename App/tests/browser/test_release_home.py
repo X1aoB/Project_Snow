@@ -6,6 +6,84 @@ import pytest
 from tests.browser.site import FENNI
 
 
+@pytest.mark.parametrize("phone", [False, True])
+def test_home_does_not_compete_with_the_hidden_contact_list(visitor, phone):
+    me = visitor(phone=phone)
+    page = me.page
+    me.scene_settled()
+    photos = set()
+
+    def contacts(route):
+        response = route.fetch()
+        payload = response.json()
+        for i, char in enumerate(payload["characters"]):
+            src = f"/synthetic-face/{i}.svg"
+            char["avatar"] = {"src": src, "thumbnail_src": src, "face_src": src}
+        route.fulfill(response=response, json=payload)
+
+    def photo(route):
+        photos.add(route.request.url)
+        route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>')
+
+    page.route("**/public/v1/characters", contacts)
+    page.route("**/synthetic-face/*", photo)
+    page.reload()
+    me.scene_settled()
+    page.locator(".map-key").wait_for()
+    images = page.locator("#character-list img[data-contact-src]")
+    assert images.count() >= 20 and not page.locator("#character-list img[src]").count()
+    assert len(photos) <= 3
+    me.run("host.go('list')")
+    me.until("return !!document.querySelector('#character-list .portrait.has-image img[src]')")
+    assert 0 < len(photos) < images.count()
+
+
+def test_first_visit_can_open_map_while_the_scene_read_is_pending(visitor, site):
+    me = visitor()
+    me.scene_settled()
+    page, held = me.page, []
+    page.add_init_script("""document.addEventListener('readystatechange',()=>{
+      if(document.readyState==='interactive')localStorage.removeItem('project-snow-public:welcome:2');
+    });""")
+    page.route("**/public/v2/scene/action", lambda route: held.append(route))
+    try:
+        with page.expect_request("**/public/v2/scene/action"):
+            page.reload()
+        page.get_by_role("button", name="先随便看看", exact=True).click(timeout=4500)
+        page.locator(".birthday-note").wait_for(timeout=4500)
+        page.locator(".map-key").click()
+        page.locator("dialog.map-sheet[open]").wait_for(timeout=4500)
+        assert len(held) == 1 and not site.spent
+        page.keyboard.press("Escape")
+    finally:
+        page.unroute("**/public/v2/scene/action")
+        for route in held:
+            route.continue_()
+    me.scene_settled()
+
+
+def test_a_missed_idle_import_can_load_on_first_click(visitor):
+    me = visitor()
+    me.scene_settled()
+    page, tries = me.page, []
+    page.add_init_script("Object.defineProperty(navigator,'connection',{value:{effectiveType:'4g'}})")
+
+    def script(route):
+        tries.append(route.request.url)
+        if len(tries) == 1:
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/ui/feedback.js*", script)
+    with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith("/ui/feedback.js")):
+        page.reload()
+    me.scene_settled()
+    page.locator(".terminal-links").get_by_text("写反馈", exact=True).click()
+    page.locator("#feedback-form").wait_for()
+    assert len(tries) == 2 and "?retry=" in tries[-1]
+
+
 def public_activities(me):
     def config(route):
         response = route.fetch()

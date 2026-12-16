@@ -1,4 +1,4 @@
-"""小吉终端 2.0.0 完整版，只在这台电脑上运行：登录、云端记录、声音额度、管理后台都打开。
+"""小吉终端 2.0.0 完整版，只在这台电脑上运行：可体验登录、云端记录和角色声音。
 
     python scripts/serve_local_200.py
     python scripts/serve_local_200.py --offline
@@ -8,10 +8,10 @@
 
 --connected 沿用 localhost 的前瞻账号和记录，允许用户自行连接模型和百炼，并通过本机发件箱发送验证码。
 仅 @example.test 在此模式下直接显示本机验证码。未配置发件箱时其他地址不能收取验证码。
-其他演示模式直接显示验证码。充值是假付款。
+其他演示模式直接显示验证码。
 本机预览可另外指定已准备的本机声线库。
 抽声音和合成会真的发到阿里云百炼，用你在页面上填的 Key，费用记在你的百炼账户。声线库里的授权是占位文件，只有这种本机开发版认。
---bailian-workspace 改用北京业务空间的域名；--voice demo 改用提示音演示，不发出任何请求；--voice credit 改回声音额度的演示。
+--bailian-workspace 改用北京业务空间的域名；--voice demo 改用提示音演示，不发出任何请求。
 账号和记录存在 App/runtime/local-2.0.0，关掉再开还在；删掉这个文件夹就从头开始。
 第一次运行会建一个管理员账号，登录信息写在同一个文件夹的「管理员账号.txt」。
 """
@@ -82,9 +82,7 @@ def environment(state: Path, art: Path | None, voice: str = "draw", library: Pat
     keys = local_keys(state)
     (state / "records").mkdir(exist_ok=True)
     if voice == "off":
-        speech = {"PUBLIC_VOICE_BILLING_V1": "false", "PUBLIC_VOICE_DRAW_V1": "false", "PUBLIC_VOICE_V1": "false"}
-    elif voice == "credit":
-        speech = {"PUBLIC_VOICE_BILLING_V1": "true"}
+        speech = {"PUBLIC_VOICE_DRAW_V1": "false", "PUBLIC_VOICE_V1": "false"}
     else:
         speech = {"PUBLIC_VOICE_DRAW_V1": "true", "PUBLIC_VOICE_LIBRARY_ROOT": str(library or demo_voice_library(state)),
                   **({"PUBLIC_VOICE_DRAW_BASE": f"https://{workspace}.cn-beijing.maas.aliyuncs.com"} if workspace else {})}
@@ -114,7 +112,7 @@ def seat_the_admin(app, state: Path) -> None:
             raise
         return
     accounts.appoint(ADMIN_EMAIL)
-    note.write_text(f"本机预览的管理员账号，只在这台电脑上有效。\n\n邮箱：{ADMIN_EMAIL}\n密码：{password}\n\n用「邮箱密码」登录。登录后，设置里会出现「账目」，只有这个账号看得到。\n", encoding="utf-8")
+    note.write_text(f"本机预览的管理员账号，只在这台电脑上有效。\n\n邮箱：{ADMIN_EMAIL}\n密码：{password}\n\n用「邮箱密码」登录。\n", encoding="utf-8")
 
 
 # Authored for this preview, so that the first page has something to show without a model. Nobody in the game said these.
@@ -183,7 +181,7 @@ def let_the_demo_write(app) -> None:
         if status == "conflict":
             return refuse("request_id_conflict", 409)
         if status != "claimed":
-            return refuse(status, 429 if status == "letter_visit_limit" else 409)
+            return refuse(status, 429 if status in {"letter_visit_limit", "letter_cooldown"} else 409)
         result = {"request_id": str(letter.request_id), "character_id": letter.character_id, "source": "letter", "status": "completed",
                   "message_id": cache_id, "content_blocks": [{"type": "message", "text": LETTERS[names[letter.character_id]]}],
                   "usage": {"provider_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, "model_called": False,
@@ -197,27 +195,6 @@ def let_the_demo_write(app) -> None:
     if set(names.values()) != set(LETTERS):
         raise RuntimeError("the preview needs one line for everybody")
     app.user_middleware.append(Middleware(BaseHTTPMiddleware, dispatch=answer))
-
-
-class Chirps:
-    """Stands in for the speech supplier: one soft tone per character, higher or lower for each person. No words, no cost."""
-
-    def synthesize(self, line, voice):
-        from backend.snow_app.voice_pay.pricing import billable_characters
-        from backend.snow_app.voice_pay.providers import SynthesisResult
-        from backend.snow_app.voice_v1.providers import ai_wave
-
-        rate, base_pitch, samples = 24000, 250 + int(voice.character_id[:4], 16) % 190, array("h")
-        for char in line.text[:240]:
-            if not char.isalnum():
-                samples.extend([0] * int(rate * (.2 if char in "。！？…\n" else .1)))
-                continue
-            pitch, length = base_pitch * (1 + (ord(char) % 9 - 4) * .035), int(rate * .085)
-            samples.extend(int(5200 * math.sin(math.pi * i / length) ** .6 * (math.sin(2 * math.pi * pitch * i / rate)
-                               + .35 * math.sin(4 * math.pi * pitch * i / rate))) for i in range(length))
-            samples.extend([0] * int(rate * .02))
-        time.sleep(.6)
-        return SynthesisResult(ai_wave(samples.tobytes(), rate), billable_characters(line.text))
 
 
 def chirp(text: str, base_pitch: float, rate: int = 24000) -> bytes:
@@ -351,14 +328,6 @@ def let_the_demo_draw(app) -> None:
     app.state.voice_sockets = vendor.socket
 
 
-def let_the_demo_speak(app) -> None:
-    from backend.snow_app.voice_v1.security import Voice
-
-    app.state.speech.open([Voice(key=f"demo-{row['character_id']}", character_id=row["character_id"], provider="local",
-                                 model="qwen-audio-3.1-tts-plus", kind="private_clone", source_sha256="0" * 64, provider_voice="chirps")
-                           for row in app.state.chat_service.characters()], Chirps(), private_loopback=True, demo=True)
-
-
 def offline_network(event, args):
     """Allow asyncio's local socket pair on Windows, but no remote sockets or DNS."""
     if event == "socket.connect" and isinstance(args[1], tuple) and args[1][0] in ("127.0.0.1", "::1"):
@@ -403,9 +372,9 @@ def main() -> None:
     parser.add_argument("--spine", type=Path, default=APP / "runtime/spine-stage/2026.12.08.01/public")
     parser.add_argument("--scene-art", type=Path)
     parser.add_argument("--frontend", type=Path, help="a built copy of the pages instead of the working files")
-    parser.add_argument("--voice", choices=("draw", "demo", "credit"), default="draw",
+    parser.add_argument("--voice", choices=("draw", "demo"), default="draw",
                         help="draw: the September recordings and the real Bailian with the key you type; demo: tones, no request leaves "
-                             "this computer; credit: the older voice credit")
+                             "this computer")
     parser.add_argument("--voice-library", type=Path, help="a library built by scripts/build_voice_library.py")
     parser.add_argument("--bailian-workspace", default="", help="a Beijing workspace id, for its own domain instead of dashscope.aliyuncs.com")
     args = parser.parse_args()
@@ -431,8 +400,6 @@ def main() -> None:
     marker = args.state / ".connected"
     if marker.exists() and not args.connected:
         parser.error("a connected account store cannot be reopened with browser-visible email codes")
-    if args.connected and args.voice == "credit":
-        parser.error("the connected preview does not offer payments")
     if args.bailian_workspace and not re.fullmatch(r"[a-z0-9-]{1,63}", args.bailian_workspace):
         parser.error("a workspace id has lowercase letters, digits and dashes only")
     if args.voice == "draw" and args.voice_library is None:
@@ -462,9 +429,7 @@ def main() -> None:
         mail = app.state.preview_mail = PreviewMail(app.state.account_gate.accounts)
         app.state.local_code_delivery = mail.delivery
     let_the_demo_write(app)
-    if args.voice == "credit":
-        let_the_demo_speak(app)
-    elif args.voice == "demo":
+    if args.voice == "demo":
         let_the_demo_draw(app)
     if not args.feedback_review and not args.isolated_review:
         seat_the_admin(app, args.state)

@@ -1,8 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyApprovedPose,restoreRegions,retriggerApproved,triggerApproved} from '../../public_frontend/modules/character-stage/approved-actor.mjs';
+import {applyApprovedPose,prepareHeldBlush,restoreRegions,retriggerApproved,triggerApproved} from '../../public_frontend/modules/character-stage/approved-actor.mjs';
 import {createApprovedSource,loadApprovedController} from '../../public_frontend/modules/character-stage/approved-source.mjs';
 import {sha256} from '../../public_frontend/modules/character-stage/resources.mjs';
+
+test('015 holds the fitted blush under hair through loop boundaries, repeated lines and speech',()=>{
+  const {pose,spine}=fixture(),s=pose.skeleton,face=s.slots[0],hair=s.slots[1],slot=s.slots[2];
+  const vertices=new Float32Array(1200),art={vertices};
+  vertices[1]=130;vertices[601]=-83;
+  slot.data.name='xj_i9_cheek_015';
+  slot.setAttachment=a=>{slot.attachment=a;};
+  s.findSlot=name=>name==='face'?face:slot;
+  s.getAttachment=()=>art;
+  assert.equal(prepareHeldBlush(s,{gameId:'016'},{state:'embarrassed'}),null);
+  assert.equal(prepareHeldBlush(s,{gameId:'015'},{state:'happy'}),null);
+  pose.blush=prepareHeldBlush(s,{gameId:'015'},{state:'embarrassed'});
+  assert.deepEqual([vertices[0],vertices[1],vertices[600],vertices[601]],[27,114,27,-71]);
+  for(const t of [0,.4,4.1,4.2,8.2,10]){
+    s.drawOrder=[face,hair,slot];slot.attachment=null;
+    if(t===4.2)retriggerApproved(pose,{expressionState:'embarrassed',live:true},t);
+    applyApprovedPose(pose,spine,t,t>=4);
+    assert.equal(slot.attachment,art);
+    assert.equal(slot.color.a,t===0?0:.036);
+    assert.deepEqual(s.drawOrder,[face,slot,hair]);
+  }
+  assert.equal(vertices[0],27);
+});
 
 test('1024 mesh UVs preserve half-pixel source offsets, rotated region and accessory pages',()=>{
   const primary={name:' trim ',page:{name:'main.png'}},extra={name:'art',page:{name:'art.png'}};

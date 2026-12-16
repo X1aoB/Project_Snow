@@ -89,6 +89,28 @@ class SnowReadingReminderLogicTests(TestCase):
             {"blockIndex": 3, "textStart": 8, "textEnd": 12, "blockStart": 1},
             {"blockIndex": 4, "textStart": 13, "textEnd": 17, "blockStart": 0}]})
 
+    def test_protected_playback_allows_reading_ahead_and_looking_back_without_stopping_sound(self):
+        result = self.page.evaluate("""async()=>{
+          const msg=speech('line','甲乙丙丁戊己'),h=featureHarness({messages:[msg]}),r=h.reading();await r.ready;
+          let stopped=0,finished=0;
+          const track={offset:()=>1,done:false,waiting:false,skip(){stopped++;this.done=true;}};
+          h.pager.paginate=()=>[{start:0,end:2},{start:2,end:4},{start:4,end:6}];
+          r.setPager(h.pager);r.setAuto(false);
+          r.present({message:msg,key:'line',track,onComplete(){finished++}});
+          const pages=[h.node.textContent];
+          h.advance();pages.push(h.node.textContent);
+          h.advance();pages.push(h.node.textContent);
+          r.back();pages.push(h.node.textContent);
+          h.advance();h.advance();r.reflow();await h.tick(300);
+          pages.push(h.node.textContent);
+          const during=[r.active(),r.protectsSpeech(),finished,stopped];
+          track.done=true;await h.tick(120);await h.flush();
+          const after=[r.active(),r.protectsSpeech(),finished,stopped,await r.wait('line')];
+          r.dispose();return {pages,during,after};
+        }""")
+        self.assertEqual(result, {"pages": ["甲", "甲乙", "丙丁", "甲乙", "戊己"],
+                                 "during": [True, True, 0, 0], "after": [False, False, 1, 0, True]})
+
     def test_without_pager_keeps_legacy_and_lifecycle_cancels_owned_waits(self):
         result = self.page.evaluate("""async()=>{
           const msg=speech('one'),h=featureHarness({messages:[msg]}),r=h.reading();await r.ready;
@@ -306,7 +328,7 @@ class SnowReadingReminderLogicTests(TestCase):
             local:[...h.local.keys()],tab:[...h.tab.keys()],writes:h.controls.writes.map(row=>row[0])};
         }""")
         self.assertEqual(result, {"slow": 2800, "cap": 9000, "floor": 1500, "after": 1, "done": True,
-                                  "prefs": {"textSpeed": "fast", "autoDelay": "long", "fastForwardRead": False}, "auto": True,
+                                  "prefs": {"textSpeed": "fast", "autoDelay": "long", "fastForwardRead": False, "skipEnabled": False}, "auto": True,
                                   "local": ["project-snow-public:reading:v1"], "tab": ["project-snow-public:reading:auto"], "writes": ["state", "state"]})
 
     def test_new_reply_supersedes_pending_manual_pages_and_wait_supports_abort(self):
@@ -490,9 +512,9 @@ class SnowReadingReminderLogicTests(TestCase):
           return {backup:imported,before,after:other.preferences(),recreated:recreated.preferences(),auto:other.autoEnabled(),tab:[...target.tab.keys()],
             autoExported:JSON.stringify(backup).includes('"auto"'),secret:JSON.stringify(backup).includes('synthetic-secret'),original:records[0].readingPreferences};
         }""")
-        expected = {"textSpeed": "slow", "autoDelay": "long", "fastForwardRead": False}
+        expected = {"textSpeed": "slow", "autoDelay": "long", "fastForwardRead": False, "skipEnabled": False}
         self.assertEqual(result, {"backup": {"key": "ui_preferences", "unknown": {"keep": True}, "readingPreferences": expected},
-                                  "before": {"textSpeed": "fast", "autoDelay": "short", "fastForwardRead": True}, "after": expected, "recreated": expected,
+                                  "before": {"textSpeed": "fast", "autoDelay": "short", "fastForwardRead": True, "skipEnabled": False}, "after": expected, "recreated": expected,
                                   "auto": False, "tab": [], "autoExported": False, "secret": False,
                                   "original": {"auto": True, "credential": "synthetic-secret"}})
 
@@ -505,7 +527,7 @@ class SnowReadingReminderLogicTests(TestCase):
           await r.importPreferences({textSpeed:'instant',auto:false,credential:'synthetic-secret'});
           return {afterHistory,older,invalid,partial:r.preferences(),auto:r.autoEnabled(),stored:JSON.parse(h.local.get('project-snow-public:reading:v1'))};
         }""")
-        expected = {"textSpeed": "fast", "autoDelay": "long", "fastForwardRead": False}
+        expected = {"textSpeed": "fast", "autoDelay": "long", "fastForwardRead": False, "skipEnabled": False}
         partial = {**expected, "textSpeed": "instant"}
         self.assertEqual(result, {"afterHistory": expected, "older": expected, "invalid": expected, "partial": partial, "auto": True, "stored": partial})
 
@@ -516,7 +538,7 @@ class SnowReadingReminderLogicTests(TestCase):
           const backup=featureModule.portableFeatureState([{key:'stage_read_v1:synthetic-a',messages:[]}],h.adapter.localPreferences);
           return {imported,preferences:r.preferences(),auto:r.autoEnabled(),backup,tab:[...h.tab.keys()]};
         }""")
-        expected = {"textSpeed": "slow", "autoDelay": "short", "fastForwardRead": False}
+        expected = {"textSpeed": "slow", "autoDelay": "short", "fastForwardRead": False, "skipEnabled": False}
         self.assertEqual(result, {"imported": expected, "preferences": expected, "auto": False,
                                   "backup": [{"key": "ui_preferences", "readingPreferences": expected}], "tab": []})
 

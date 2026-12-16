@@ -8,7 +8,7 @@ from backend.snow_app.session_context import verify_session_memory
 
 
 def test_witness_receipts_link_speakers_owners_and_attendance():
-    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True, voice_billing_v1=False,
+    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True,
                                state_hmac_key=b"S" * 32, state_key_id="test", state_hmac_previous_key=None)
     a, b, absent = [c for c in MVP_CHARACTERS if c.selector_enabled][:3]
     data = dict(request_id=str(uuid4()), group_id=str(uuid4()), members=[c.character_id for c in (a,b,absent)],
@@ -51,7 +51,7 @@ def test_explicit_private_preference_is_checked_without_sharing_the_fact():
 def test_only_signed_shared_events_and_promises_travel_from_single_chat():
     from backend.snow_app.public_contracts import SessionMemory
     from backend.snow_app.session_context import sign_session_memory
-    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True, voice_billing_v1=False,
+    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True,
                                state_hmac_key=b"S" * 32, state_key_id="test", state_hmac_previous_key=None)
     a, b = [c.character_id for c in MVP_CHARACTERS[:2]]
     data = dict(group_id=str(uuid4()), members=[a,b], communication_channel="text", memories={})
@@ -85,7 +85,7 @@ def test_only_signed_shared_events_and_promises_travel_from_single_chat():
 
 
 def test_full_text_round_remembers_one_whole_meaningful_promise_from_the_last_speaker():
-    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True, voice_billing_v1=False,
+    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True,
                                state_hmac_key=b"S" * 32, state_key_id="test", state_hmac_previous_key=None)
     cards = [c for c in MVP_CHARACTERS if c.selector_enabled]
     data = dict(request_id=str(uuid4()), group_id=str(uuid4()), members=[c.character_id for c in cards],
@@ -103,7 +103,7 @@ def test_full_text_round_remembers_one_whole_meaningful_promise_from_the_last_sp
 
 
 def test_greetings_questions_plans_and_major_topics_leave_no_transcript():
-    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True, voice_billing_v1=False,state_hmac_key=b"S"*32,
+    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True,state_hmac_key=b"S"*32,
                         state_key_id="test",state_hmac_previous_key=None)
     members = [c.character_id for c in MVP_CHARACTERS[:2]]
     d = dict(request_id=str(uuid4()),group_id=str(uuid4()),members=members,communication_channel="text")
@@ -120,7 +120,7 @@ def test_greetings_questions_plans_and_major_topics_leave_no_transcript():
 
 
 def test_gathering_shared_action_requires_both_present_actions_once_per_person():
-    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True, voice_billing_v1=False,state_hmac_key=b"S"*32,
+    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True,state_hmac_key=b"S"*32,
                         state_key_id="test",state_hmac_previous_key=None)
     a,b,absent = [c.character_id for c in MVP_CHARACTERS[:3]]
     d = dict(request_id=str(uuid4()),group_id=str(uuid4()),members=[a,b,absent],participants=[a,b],
@@ -142,7 +142,7 @@ def test_gathering_shared_action_requires_both_present_actions_once_per_person()
 
 def test_final_prefix_prefers_each_owners_own_promise_over_early_discussion():
     from backend.snow_app.group_delivery import public_result
-    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True, voice_billing_v1=False,state_hmac_key=b"S"*32,
+    s = SimpleNamespace(group_features=("shared_memory",),session_memory_v2=True,state_hmac_key=b"S"*32,
                         state_key_id="test",state_hmac_previous_key=None)
     a,b = [c.character_id for c in MVP_CHARACTERS[:2]]
     d = dict(request_id=str(uuid4()),group_id=str(uuid4()),members=[a,b],communication_channel="text",

@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from uuid import uuid4
 
 import pytest
@@ -15,18 +14,13 @@ from sqlalchemy.exc import DBAPIError
 from backend.snow_app.accounts.mailer import CodeMailer
 from backend.snow_app.accounts.store import AccountError, AccountStore
 from backend.snow_app.public_store import PublicStore
-from backend.snow_app.voice_pay.ledger import AccountOwner
-from backend.snow_app.voice_pay.pricing import MICRO, LedgerError
-from tests.test_account_routes import *  # noqa: F403  every case in these five modules runs here too
+from tests.test_account_routes import *  # noqa: F403  every case in these modules runs here too
 from tests.test_account_routes import Site, settings_for
 from tests.test_accounts_store import *  # noqa: F403
 from tests.test_chat_sync_store import *  # noqa: F403
 from tests.test_chat_sync_store import THREAD, Device, consistent, record, sign_up
 from tests.test_group_postgres import legacy_package, signature  # noqa: F401
 from tests.test_postgres_integration import database, migrate  # noqa: F401
-from tests.test_voice_credit import *  # noqa: F403
-from tests.test_voice_credit import LINE, member, pay, speak
-from tests.test_voice_speech import *  # noqa: F403
 
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="TEST_POSTGRES_URL required")
 ROLE = "project_snow_api"
@@ -165,52 +159,9 @@ def test_the_same_block_uploaded_in_parallel_is_stored_once(sync, account):
     assert sum(not result["duplicate"] for result in results) == 1
 
 
-def test_money_moves_once_however_many_ask(accounts, ledger, finance, engine):
-    owner = AccountOwner(sign_up(accounts).account_id, "s" * 64)
-
-    def attempt(call, *args, **kwargs):
-        try:
-            return call(*args, **kwargs)
-        except LedgerError as exc:
-            return str(exc)
-
-    def together(*calls):
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            return [future.result() for future in [pool.submit(attempt, *call) for call in calls]]
-
-    together(*[(ledger.open_account_wallet, owner)] * 8)
-    order = ledger.order(owner, 5 * MICRO, str(uuid4()))["order_id"]
-    # Eight notices of one payment, half of them carrying another event id.
-    together(*[(ledger.credit_verified, "fake", order, f"{index % 2}" * 64, 5 * MICRO) for index in range(8)])
-    assert ledger.balance(owner)["available_micro"] == 5 * MICRO
-
-    # Lines are still being spoken while the rest is asked back.
-    results = together(*[(speak, ledger, owner), (finance.request_refund, owner)] * 8)
-    spoken = sum(isinstance(result, str) and len(result) == 36 for result in results)
-    assert {result for result in results if isinstance(result, str) and len(result) != 36} <= {
-        "nothing_to_refund", "insufficient_balance"}
-    asked = finance.open_refunds()
-    left = ledger.balance(owner)
-    assert left["charged_micro"] == spoken * LINE and left["held_micro"] == 0
-    assert left["available_micro"] + left["charged_micro"] + sum(row["amount_micro"] for row in asked) == 5 * MICRO
-
-    request_id = asked[0]["request_id"]
-    decisions = together(*[(partial(finance.decide, request_id, operator="合成操作员", **choice),) for choice in (
-        {"approve": True, "channel_reference": "synthetic"}, {"approve": False})] * 4)
-    assert len({result["status"] for result in decisions if isinstance(result, dict)}) == 1
-    assert decisions.count("refund_already_decided") == 4
-    finance.check()
-
-
-def test_the_database_refuses_to_rewrite_receipts_and_hides_accounts_from_the_mail_worker(
-        accounts, ledger, finance, clock, engine, owner_engine):
-    owner = member(accounts, ledger)
-    pay(ledger, owner, 5)
-    asked, = finance.request_refund(owner)
-    finance.decide(asked["request_id"], approve=True, operator="合成操作员", channel_reference="synthetic")
-    finance.record_transfer(transfer_id=str(uuid4()), kind="payout", fen=1, day="2026-12-07", reference="synthetic", note="", operator="合成操作员")
-    clock.pass_time(days=1)
-    finance.close_finished_days()
+def test_legacy_tables_stay_append_only_and_mail_worker_cannot_read_archives(accounts, engine, owner_engine):
+    # Compatibility of the immutable migrations, without loading retired application code.
+    owner = sign_up(accounts)
     for table, column in (("vp_history", "delta_micro"), ("vp_payment_event", "gross_micro"), ("vp_refund", "amount_micro"),
                           ("vp_day_close", "closed"), ("vp_transfer", "amount_micro")):
         for statement in (f"UPDATE {table} SET {column}={column}", f"DELETE FROM {table}", f"TRUNCATE {table} CASCADE"):

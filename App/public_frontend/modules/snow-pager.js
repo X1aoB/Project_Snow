@@ -49,7 +49,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
   surface?.setAttribute("data-snow-pager", "1");
   if (!dialogue.hasAttribute("tabindex")) dialogue.tabIndex = 0;
   const hint = Object.assign(document.createElement("span"), { id: "snow-pager-hint", className: "sr-only",
-    textContent: "台词较长时会分页。有下一页时，点对白框或按 Enter、空格、右方向键继续；按左方向键或「上一页」回看上一页。" });
+    textContent: "点对白框展开本页，再点继续。可用上一页、下一页或方向键翻页，不会打断台词。" });
   dialogue.setAttribute("aria-describedby", hint.id);
   // 页码前面是「上一页」：没有上一页时只隐藏不移除，右下角留位的宽度不随翻页变化。
   const meter = Object.assign(document.createElement("span"), { className: "snow-page-meter is-single" });
@@ -59,7 +59,11 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
   prev.addEventListener("click", event => { event.stopPropagation(); back(); });
   const count = Object.assign(document.createElement("span"), { className: "snow-page-count" });
   count.setAttribute("aria-hidden", "true");
-  meter.append(prev, count);
+  const next = Object.assign(document.createElement("button"), { type: "button", className: "snow-page-next", title: "下一页", disabled: true });
+  next.setAttribute("aria-label", "下一页");
+  next.append(icon("chevron-left"));
+  next.addEventListener("click", event => { event.stopPropagation(); advance(true); });
+  meter.append(prev, count, next);
   const progress = document.createElement("span");
   progress.className = "snow-auto-progress";
   progress.hidden = true;
@@ -246,6 +250,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     meter.classList.toggle("is-single", !multi);
     count.textContent = multi ? `${state.index + 1} / ${state.pages.length}${readBefore ? " · 已读" : ""}` : "";
     prev.disabled = state.index === 0;
+    next.disabled = state.index === state.pages.length - 1;
     setReady(!revealing);
     autoButton.setAttribute("aria-pressed", String(state.auto));
     const showProgress = state.auto && !revealing && state.index < state.pages.length - 1;
@@ -264,7 +269,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     last = null;
     speech.classList.remove("snow-paged");
     dialogue.classList.remove("snow-page-rest");
-    meter.classList.add("is-single"); count.textContent = ""; prev.disabled = true;
+    meter.classList.add("is-single"); count.textContent = ""; prev.disabled = next.disabled = true;
     page.classList.remove("is-lead");
     progress.hidden = true;
     if (pageKey) { pageKey = ""; onPage(null); }
@@ -275,11 +280,12 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
   menuObserver.observe(dialogue, { childList: true });
 
   // ---------- 翻页输入 ----------
-  function advance() { for (const listener of advanceListeners) listener(); }
+  function advance(nextPage = false) { for (const listener of advanceListeners) listener(nextPage); }
   function back() { for (const listener of backListeners) listener(); }
   function onClick(event) {
     if (event.target.closest("button, a, input, textarea, select, details, summary, label, .snow-pop")) return;
-    if (String(getSelection?.() || "").trim()) return;
+    const selection = getSelection?.();
+    if (selection && !selection.isCollapsed && dialogue.contains(selection.anchorNode) && String(selection).trim()) return;
     advance();
   }
   function onKey(event) {
@@ -287,7 +293,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     if (["ArrowLeft", "PageUp"].includes(event.key)) { event.preventDefault(); back(); return; }
     if (!["Enter", " ", "ArrowRight", "PageDown"].includes(event.key)) return;
     event.preventDefault();
-    advance();
+    advance(event.key === "ArrowRight" || event.key === "PageDown");
   }
   dialogue.addEventListener("click", onClick);
   dialogue.addEventListener("keydown", onKey);

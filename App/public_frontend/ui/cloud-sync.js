@@ -147,7 +147,9 @@ export class CloudSync {
     return wanted.length > 0;
   }
 
-  async push() {
+  // The exit buffer is local-only until pagehide. Reuse the exact same
+  // identifiers as a normal push and never mark an unacknowledged row sent.
+  async push({ stage = null, limit = MAX_BYTES } = {}) {
     const { book } = this;
     let sent = 0;
     this.oversized = 0;
@@ -161,7 +163,9 @@ export class CloudSync {
         const block = batch;
         batch = [];
         size = 2;
-        await this.remote.push({ block_id: await blockId(stream, epoch, canonical(block)), stream_id: stream, epoch, records: block });
+        const payload = { block_id: await blockId(stream, epoch, canonical(block)), stream_id: stream, epoch, records: block };
+        if (stage) { stage(payload); return; }
+        await this.remote.push(payload);
         await book.note(stream, block.map(record => [record.id, { v: record.v, h: mark(record.data), s: 1 }]));
         sent += block.length;
       };
@@ -170,8 +174,8 @@ export class CloudSync {
         if (value === undefined) continue; // Pruned here since; the server keeps or never had it.
         const record = { id, v: mark(value) === entry.h ? entry.v : Math.max(this.now(), entry.v + 1), data: value };
         const length = utf8.encode(canonical(record)).length;
-        if (length + 2 > MAX_BYTES) { this.oversized += 1; continue; }
-        if (batch.length >= MAX_RECORDS || size + length + 1 > MAX_BYTES) await send();
+        if (length + 2 > limit) { this.oversized += 1; continue; }
+        if (batch.length >= MAX_RECORDS || size + length + 1 > limit) await send();
         size += length + (batch.length ? 1 : 0);
         batch.push(record);
       }

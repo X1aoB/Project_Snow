@@ -1,4 +1,5 @@
 import { createProactiveClient } from "/modules/snow-proactive-client.js";
+import { invitationTime } from "/modules/proactive-clock.mjs";
 
 // Browser lifecycle only: when the reader pauses, when reminders are checked, when a due one may be sent.
 export async function installFeatureRuntime(logic, adapter) {
@@ -8,7 +9,7 @@ export async function installFeatureRuntime(logic, adapter) {
   const on = (type, listener) => cleanups.push(adapter.on(type, listener));
   const safely = action => { void Promise.resolve().then(action).catch(() => {}); };
   const visible = () => !document.hidden;
-  const proactive = createProactiveClient({ ...adapter, visible, activeReminders: () => logic.reminders.active() });
+  const proactive = createProactiveClient({ ...adapter, visible, quiet: () => invitationTime(adapter.preferences()).quiet, activeReminders: () => logic.reminders.active() });
   logic.proactive = proactive;
   let typing = false, typingTimer, environmentKey = "";
   function environment() {

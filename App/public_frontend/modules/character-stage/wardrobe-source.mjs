@@ -55,7 +55,7 @@ export async function readWardrobe(config, storage, signal) {
   if (!match) throw Error("wardrobe_not_local");
   const root = new URL(base, location.origin).href;
   const catalog = await json(root, manifest, signal);
-  const all = new Map(), selected = new Map(), keys = new Set();
+  const all = new Map(), selected = new Map(), keys = new Set(), previews = new Map();
   if (catalog.schema !== "snow.local-wardrobe/1" || catalog.version !== match[1] ||
       Object.keys(catalog.characters).length !== 22) throw Error("wardrobe_catalog");
   for (const [cid, outfits] of Object.entries(catalog.characters)) {
@@ -70,6 +70,14 @@ export async function readWardrobe(config, storage, signal) {
       checked(look.still, "webp");
       checked(look.thumbnail, "webp");
     }
+    // Older catalogs have no neutral thumbnails. Never substitute an outfit
+    // for the original look or accept a URL outside this verified catalog.
+    const images = catalog.previews?.[cid];
+    if (images) {
+      const sizes = new Map();
+      for (const name of ["face", "portrait", "thumbnail"]) sizes.set(name, root + checked(images[name], "webp").path);
+      previews.set(cid, sizes);
+    }
     all.set(cid, outfits);
     const preferred = storage.getItem(KEY + cid);
     const item = outfits.find(v => v.id === preferred);
@@ -78,6 +86,7 @@ export async function readWardrobe(config, storage, signal) {
   let revision = 0;
   return {
     list: cid => all.get(cid) || [],
+    neutralImage: (cid, size) => previews.get(cid)?.get(size) || "",
     current: cid => selected.get(cid) || null,
     get revision() { return revision; },
     image: (item, thumb = false) => root + (thumb ? item.thumbnail : item.still).path,

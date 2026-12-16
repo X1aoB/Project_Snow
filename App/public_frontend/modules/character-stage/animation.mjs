@@ -114,9 +114,10 @@ export class ActorAnimation {
       setAnimationWithPhase(this.state, 1, face, !live || !entry.hold);
       if (live && entry.face && entry.hold) this.state.addAnimation(1, entry.hold, true, 0).mixDuration = 0.25;
     } else if (this.state.getCurrent(1)) this.state.setEmptyAnimation(1, 0.25);
-    this.mouthTo(this.speaking, true);
+    this.mouthTo(this.speaking && !this.prepared.mouthDisabled, true);
   }
   mouthTo(speaking, force = false) {
+    speaking = Boolean(speaking && this.entry?.talk && !this.prepared.mouthDisabled);
     if (!force && this.speaking === speaking) return;
     this.speaking = speaking;
     if (speaking && this.entry?.talk) setAnimationWithPhase(this.state, 2, this.entry.talk, true).mixDuration = 0;

@@ -1,10 +1,10 @@
 // 云端记录：把这台设备的聊天、手账、群和偏好变成一条条记录，交给 cloud-sync.js 合并。
-import { h, sheet, toast, loadStyles } from "/ui/dom.js";
-import { CloudSync } from "/ui/cloud-sync.js";
+import { h, sheet, toast, loadStyles, loadOptionalModule } from "/ui/dom.js";
 import { portableCopy } from "/modules/runtime.js";
 import { mergeDialogueReceipts } from "/dialogue-context.js";
 
-const DATABASE = "project-snow-public-cloud", QUIET = 6000, EVERY = 90000;
+const { CloudSync } = await loadOptionalModule("/ui/cloud-sync.js");
+const DATABASE = "project-snow-public-cloud", EXIT_LIMIT = 56 * 1024;
 const list = value => Array.isArray(value) ? value : [];
 const pick = (value, names) => Object.fromEntries(names.filter(name => value?.[name] !== undefined).map(name => [name, value[name]]));
 const without = (value, names) => Object.fromEntries(Object.entries(value).filter(([name]) => !names.includes(name)));
@@ -227,7 +227,7 @@ const outstanding = new Map();
 const account = host => host.state.account?.signed_in ? host.state.account : null;
 const ready = host => !leaving && Boolean(account(host)?.records?.enabled && !account(host).account.purge_after_ms && host.state.writerOwned && host.state.storageAvailable);
 /** Signing out: nothing goes up or comes down until the page knows nobody is signed in, or the server would answer 401. */
-export async function holdForSignOut() { leaving = true; clearTimeout(timer); await running?.catch?.(() => {}); await clearQueue; }
+export async function holdForSignOut() { leaving = true; clearTimeout(timer); resetBuffer(); await preparing; await running?.catch?.(() => {}); await clearQueue; }
 export function releaseAfterSignOut() { leaving = false; }
 const openBook = async host => {
   opening ||= CloudBook.open(indexedDB, host?.storageName?.(DATABASE)).catch(error => { opening = null; throw error; });
@@ -274,6 +274,15 @@ export function syncNow(host) {
   const session = account(host)?.session_id, barrier = clearQueue, version = clearVersion;
   running ||= (async () => {
     if (!ready(host) || host.busy()) return false;
+    // A manual sync can be the first successful load after an interrupted boot.
+    // Install close-time persistence only once the sync can actually start.
+    if (!started) {
+      openedSession = session;
+      startCloud(host);
+    }
+    clearTimeout(timer);
+    resetBuffer();
+    await preparing;
     await barrier;
     await openBook(host);
     if (!ready(host) || account(host)?.session_id !== session) return false;
@@ -325,7 +334,6 @@ export function syncNow(host) {
     }
     if (revision !== seen) {
       report(host, { working: false, pending: true });
-      soon(host);
       return false;
     }
     book.meta.at = Date.now();
@@ -338,11 +346,11 @@ export function syncNow(host) {
     const problem = { quota_exceeded: "云端空间满了。请先导出备份，再清理记录。", sync_full: "云端暂时存不下了，这台设备上的记录不受影响。",
       block_damaged: "有一部分云端记录无法读取。请保留本机记录，导出备份并联系管理员。",
       group_storage_failed: "群聊记录暂时读不出来，恢复后再同步。请保留本机数据。",
-      record_session_changed: "登录状态已改变，请刷新页面确认账号。", device_clock_ahead: "这台设备的时间不准，校准后会继续。" }[error.message] || (error.message === "history_busy" ? "" : "没有连上，稍后会自动再试。");
+      record_session_changed: "登录状态已改变，请刷新页面确认账号。", device_clock_ahead: "这台设备的时间不准，校准后会继续。" }[error.message] || (error.message === "history_busy" ? "" : "没有连上。可点「现在同步」或下次打开时再试。");
     report(host, { working: false, pending: true, problem });
     if (["sign_in_required", "session_expired", "sync_off", "record_session_changed"].includes(error.message)) void host.loadAccount();
     return false;
-  }).finally(() => { running = null; });
+  }).finally(() => { running = null; if (host.state.cloud?.pending) prepareExit(host); });
   return running;
 }
 export async function syncBeforeSignOut(host) {
@@ -355,21 +363,100 @@ export async function syncBeforeSignOut(host) {
   changed = null;
   return syncNow(host);
 }
-const soon = (host, wait = QUIET) => { if (!ready(host)) return; clearTimeout(timer); timer = setTimeout(() => { if (host.busy() || host.editingComposer?.()) soon(host); else void syncNow(host); }, wait); };
+// Only the first window open (or a newly joined account) can pull automatically.
+// While chatting, prepare a bounded local snapshot. No network, no destructive
+// clears and no acknowledgements until an explicit sync or a real page exit.
+let openedSession = "", bufferTimer = 0, preparing = null, exitBuffer = null;
+const resetBuffer = () => { clearTimeout(bufferTimer); exitBuffer = null; };
+function onOpen(host) {
+  const session = account(host)?.session_id;
+  if (!session || session === openedSession || !ready(host)) return;
+  openedSession = session;
+  clearTimeout(timer);
+  const until = Date.now() + 5000;
+  const open = () => {
+    if (!ready(host) || account(host)?.session_id !== session) return;
+    if (!document.hidden && Date.now() <= until) {
+      if (!host.busy() && !host.editingComposer?.()) { void syncNow(host); return; }
+      // A slow first scene may still own the writer. Give only this initial
+      // load a chance to finish. Losing visibility cancels the attempt.
+      if (!host.editingComposer?.()) { timer = setTimeout(open, 300); return; }
+    }
+    report(host, { pending: true });
+  };
+  timer = setTimeout(open, 350);
+}
+
+function prepareExit(host) {
+  resetBuffer();
+  if (!ready(host) || host.state.cloud?.paused) return;
+  const session = account(host).session_id, owner = ownerOf(host), version = clearVersion, seen = revision;
+  const valid = () => ready(host) && !host.state.cloud?.paused && readable(host) && owner && ownerOf(host) === owner &&
+    book?.meta.owner === owner && account(host)?.session_id === session && version === clearVersion && revision === seen;
+  bufferTimer = setTimeout(() => {
+    if (preparing || running) {
+      // Do not start a second writer or reschedule the network operation.
+      void (preparing || running).finally(() => { if (seen === revision && host.state.cloud?.pending) prepareExit(host); });
+      return;
+    }
+    preparing = (async () => {
+      await clearQueue;
+      await openBook(host);
+      if (!valid() || outstanding.has(owner)) return;
+      const work = [], encoder = new TextEncoder();
+      let bytes = 0;
+      const stage = (path, data) => {
+        const body = JSON.stringify(data), size = encoder.encode(body).length;
+        if (work.length >= 10 || bytes + size > EXIT_LIMIT) return;
+        bytes += size;
+        work.push({ path, body });
+      };
+      // Clear with the captured epoch only. Never upload the cleared stream
+      // until the next regular pull has confirmed which epoch is current.
+      const clears = new Set(book.meta.clears);
+      for (const stream of clears) stage("clear", { stream_id: stream, expected_epoch: book.meta.epochs[stream] || 0, cursor: book.meta.cursor });
+      const local = localRecords(host, changed, () => { throw Error("exit_buffer_read_only"); });
+      const sync = new CloudSync({ book, local });
+      await sync.observe(!book.meta.cursor);
+      if (!valid()) return;
+      await sync.push({ limit: EXIT_LIMIT - 512, stage: block => { if (!clears.has(block.stream_id)) stage("push", block); } });
+      if (valid()) exitBuffer = { session, valid, work };
+    })().catch(() => { /* Durable local records will be scanned on the next open. */ }).finally(() => { preparing = null; });
+  }, 160);
+}
+function flushExit(host, event) {
+  const pending = exitBuffer;
+  if (event.persisted || running || !pending?.valid() || host.state.changingAccount) return;
+  resetBuffer();
+  for (const { path, body } of pending.work) {
+    try {
+      void fetch(`/public/v2/records/${path}`, { method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "Content-Type": "application/json", "X-Snow-Record-Session": pending.session }, body }).catch(() => {});
+    } catch { /* Delivery is best effort. Never advance the cursor here. */ }
+  }
+}
 
 export function startCloud(host) {
-  if (started) return;
+  if (started) { onOpen(host); return; }
   started = true;
   const dirty = () => {
     revision++;
     if (ready(host) && !host.state.cloud?.pending) report(host, { pending: true });
-    soon(host);
+    prepareExit(host);
   };
   host.on("message-saved", message => { changed?.add(message.characterId); dirty(); });
   host.on("history-changed", event => { changed = null; if (!event?.fromCloud) dirty(); });
-  for (const type of ["group-changed", "preferences-changed"]) host.on(type, dirty);
-  host.on("account-changed", () => { changed = null; soon(host, 500); });
+  // An applied cloud snapshot redraws the conversation. Only skip that refresh:
+  // a local edit made while a pull is running still belongs to the next push.
+  host.on("group-changed", event => { if (!event?.fromCloud) dirty(); });
+  host.on("preferences-changed", dirty);
+  host.on("account-changed", () => {
+    if (openedSession !== account(host)?.session_id || !account(host)?.records?.enabled) {
+      changed = null; openedSession = ""; resetBuffer(); onOpen(host);
+    }
+  });
   host.on("history-cleared", ({ streams = [], all = false, local = false, scope }) => {
+    resetBuffer();
     const owner = ownerOf(host);
     if (scope && (scope.session !== account(host)?.session_id || scope.owner !== owner)) return;
     if (local || !ready(host) || !owner || host.state.cloud?.paused || book && book.meta.owner !== owner) return;
@@ -377,18 +464,16 @@ export function startCloud(host) {
     dirty();
     const previous = outstanding.get(owner);
     outstanding.set(owner, { all: all || previous?.all, streams: new Set([...(previous?.streams || []), ...streams]) });
-    const active = running;
+    const active = running || preparing;
     clearQueue = clearQueue.then(async () => { await active; await persistClears(host, owner); })
       .catch(() => report(host, { pending: true, problem: "云端清理尚未完成，请检查本机存储空间后重试。" }));
-    soon(host, 800);
   });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) soon(host, 1200); });
-  addEventListener("online", () => soon(host, 500));
-  setInterval(() => soon(host, 0), EVERY);
-  soon(host, 500);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); });
+  // Capture before pagehide releases the local writer lock.
+  addEventListener("pagehide", event => flushExit(host, event), { capture: true });
+  onOpen(host);
 }
 
-// ---------- 问一次，开和关 ----------
 async function contents(host) {
   const [messages, state, app] = await Promise.all([host.storeAll("messages"), host.groups()?.client.store.state(), host.storeAll("app_state")]);
   const preferences = app.find(item => item.key === "ui_preferences");
@@ -403,7 +488,7 @@ export async function offerRecords(host, { registering = false } = {}) {
   if (!me?.records || !host.state.storageAvailable) return;
   await openBook(host);
   if (account(host)?.session_id !== me.session_id) return;
-  if (me.records.enabled && ownerOf(host) && book.meta.owner === ownerOf(host)) return soon(host, 300);
+  if (me.records.enabled && ownerOf(host) && book.meta.owner === ownerOf(host)) return startCloud(host);
   // Missing records are not the same as an empty device. A failed boot can hide
   // every group, then restore them on the next visit without another login.
   if (!readable(host)) return waitForStorage(host);
@@ -444,6 +529,8 @@ async function begin(host) {
   await openBook(host);
   if (!ownerOf(host) || session !== account(host)?.session_id) return false;
   if (!readable(host)) return waitForStorage(host);
+  resetBuffer();
+  await preparing;
   await book.reset(ownerOf(host));
   changed = null;
   report(host, { paused: false, pending: true, problem: "", at: 0 });
@@ -467,4 +554,4 @@ export async function turnOff(host) {
   } finally { releaseAfterSignOut(); }
   toast("云端的副本删掉了，这台设备上的还在");
 }
-export const forgetCloud = async host => { await clearQueue; await openBook(host); outstanding.delete(book.meta.owner); await book.reset(); };
+export const forgetCloud = async host => { resetBuffer(); await preparing; await clearQueue; await openBook(host); outstanding.delete(book.meta.owner); await book.reset(); };

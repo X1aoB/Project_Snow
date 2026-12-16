@@ -1,5 +1,5 @@
 // Browsing a view never moves anybody, changes the clock or starts a conversation.
-import { h, icon, menu, sheet, loadStyles, segmented } from "/ui/dom.js";
+import { h, icon, menu, sheet, loadStyles, loadOptionalModule, segmented } from "/ui/dom.js";
 import { artFor } from "/ui/scene.js";
 
 const NAMES = {
@@ -49,7 +49,7 @@ function scenery(host, keys, start, places, person, initialPeriod) {
 }
 
 export async function openMap(host, start = "", at = "") {
-  const [, , { floorPlan }] = await Promise.all([loadStyles("/ui/forms.css"), loadStyles("/ui/floor-plan.css"), import("/ui/floor-plan.js")]);
+  const [, , { floorPlan }] = await Promise.all([loadStyles("/ui/forms.css"), loadStyles("/ui/floor-plan.css"), loadOptionalModule("/ui/floor-plan.js")]);
   const art = host.state.config?.scene_art;
   const keys = Object.keys(NAMES).filter(key => art?.places?.[key]?.periods?.some(name => Object.hasOwn(host.periodNames, name)));
   const places = new Map();

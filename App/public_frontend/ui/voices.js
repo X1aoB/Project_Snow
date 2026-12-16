@@ -1,10 +1,11 @@
 // 她的声音：用你自己的阿里云百炼账号，从她的录音里抽一个声音，挑一个留下。
 // 抽和删不花钱；试听和她读台词由阿里云从你的百炼账户扣费，本站不收钱。只有拿到授权的角色会出现在这里。
-import { h, icon, sheet, toast, loadStyles, ask } from "/ui/dom.js";
+import { h, icon, sheet, toast, loadStyles, ask, loadOptionalModule } from "/ui/dom.js";
 import { box, group, row, toggle, face } from "/ui/parts.js";
 import { KEEP, initialTerm } from "/ui/line.js";
-import { voiceReceipt } from "/ui/voice-usage.js";
 import { humanToken } from "/ui/turnstile.js";
+
+const { voiceReceipt } = await loadOptionalModule("/ui/voice-usage.js");
 
 const LINE = "project-snow-public:voice-line", HAND = 12;
 const CONSOLE = "https://bailian.console.aliyun.com/cn-beijing/?tab=model#/api-key";
@@ -15,7 +16,7 @@ export const PROBLEMS = {
   voice_vendor_balance: "你的百炼账户余额不足，充值后再试。", voice_vendor_busy: "百炼那边忙，稍等再试。", voice_vendor_full: "你的百炼账号里的自定义声音满 1000 个了，先删掉一些。",
   voice_vendor_refused: "百炼没有接受这次请求。", voice_vendor_unreachable: "没有连上百炼，请稍后再试。", voice_vendor_failed: "百炼那边出了问题，请稍后再试。",
   voice_vendor_timeout: "百炼太久没有回应。如果已经合成，可能已经扣费；再试会重新合成。", voice_vendor_incomplete: "声音没有收全，请再试一次。",
-  voice_unavailable: "她的声音现在用不了。", voice_not_yours: "这个声音不是在这里抽的，不能用。", line_not_hers: "这句读不了，它是换账号之前留下的。",
+  voice_unavailable: "她的声音现在用不了。", voice_not_yours: "这个声音不是在这里抽的，不能用。", line_not_hers: "这句的语音凭据无法核对，已保留文字。",
   rate_limit_exceeded: "点得太快了，歇一会儿再来。", network: "网络断了，请再试一次。", voice_key_missing: "先填一个百炼 Key。", voice_not_kept: "先在资料卡里给她抽一个声音。",
 };
 export const say = code => PROBLEMS[code] || "没有成功，请再试一次。";
@@ -390,7 +391,7 @@ async function billedAudio(host, key, path, body, automatic, wanted) {
   if (path.startsWith("/private/")) {
     const shelf = privateVoice(host);
     if (!shelf || shelf.revision !== body.revision || automatic && !autoAllowed(host)) throw Error("cancelled");
-    if (!automatic && !await ask({ title: "使用百炼合成这段声音？", note: "将把这段台词和已选音色交给百炼合成，费用由你的百炼账号承担。", action: "确认合成" })) throw Error("cancelled");
+    if (path.endsWith("/preview") && !automatic && !await ask({ title: "合成试听声音？", note: "试听台词将交给百炼合成，费用由你的百炼账号承担。", action: "确认合成" })) throw Error("cancelled");
     if (shelf !== privateVoice(host) || wanted && !wanted()) throw Error("cancelled");
   }
   const receipt = voiceReceipt(host, body.character_id, path.endsWith("/preview") ? "preview" : "speech");

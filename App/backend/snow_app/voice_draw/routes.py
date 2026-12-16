@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import Field, StrictBool, StrictInt
 
 from ..public_contracts import StrictModel
-from ..voice_marks import is_hers
+from ..voice_marks import verified_speech
 from .library import Character, Library, LibraryError
 from .vendor import Bailian, VendorError, belongs, open_socket, prefix_of
 
@@ -205,8 +205,7 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         """Only words the server marked as hers, for this visitor, are read out."""
         found = character(payload.character_id)
         voice = hers(found, payload.voice_id)
-        if not is_hers(settings, request.state.subject_hash, payload.character_id, payload.request_id,
-                       payload.utterance_index, payload.text, payload.proof):
+        if not await verified_speech(settings, async_store, request.state.subject_hash, payload):
             raise _problem("line_not_hers", 403)
         await limit(request, "voice_speak_hour", 600)
         key = await key_of(request, payload.credential, (payload.character_id, voice))

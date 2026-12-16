@@ -29,7 +29,7 @@ export async function sendEligibleGroupRound(runtime, host, ready) {
   if (!group || !ready()) return;
   // Reserve before sending. A lost response or a closing tab can never spend another slot.
   const reserveRound = async id => {
-    if (day !== host.day() || binding !== await sessionBinding(host.context()) || !await groupSpeechAllowed(host)) throw Error('proactive_messages_disabled');
+    if (day !== host.day() || binding !== await sessionBinding(host.context()) || !await groupSpeechAllowed(host) || host.quiet?.()) throw Error('proactive_messages_disabled');
     await host.save(LEDGER, { day, rounds: [...rounds, { groupId: group.groupId, requestId: id }] });
   };
   await runtime.client.send(group.groupId, { requestId: crypto.randomUUID(), blocks: [], trigger: 'proactive', reserveRound, topic: host.feature('topic') ? group.topic || '' : '' });

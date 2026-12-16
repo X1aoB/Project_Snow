@@ -1,5 +1,6 @@
 """Only generated waveforms, a fake Bailian and a local application database."""
 import json
+import re
 import pytest
 
 from tests.browser.site import FENNI, MIYA, LIFU, VOICE_KEY
@@ -17,7 +18,7 @@ def running_site(tmp_path_factory):
     # Two fully synthetic clips available, third one still not offered.
     fixture["characters"][2]["rights"]["user_account_clone"] = True
     manifest.write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf8")
-    with PreviewSite(folder, voice_billing_v1=False, voice_draw_v1=True, voice_library_root=library,
+    with PreviewSite(folder, voice_draw_v1=True, voice_library_root=library,
                      enabled_providers=("deepseek","openai","dashscope")).running() as site:
         yield site
 
@@ -46,6 +47,38 @@ def choose(me):
     click(panel, "抽一个")
     click(panel, "就是她了")
     panel.get_by_text("现在的声音", exact=True).wait_for()
+
+
+@pytest.mark.parametrize("script", ["voice.js", "voices.js", "voice-usage.js", "speech-timeline.js"])
+def test_reconnect_reloads_only_the_failed_voice_module_and_shares_the_choice(visitor, site, script):
+    me = visitor(phone=True)
+    page = preview(me)
+    me.until("return !!window.projectSnowVoice")
+    attempts = []
+
+    def interrupt(route):
+        attempts.append(1)
+        if len(attempts) == 1:
+            route.abort("internetdisconnected")
+        else:
+            route.continue_()
+
+    page.route(re.compile(r"/(?:ui|modules)/" + re.escape(script) + r"(?:\?retry=\d+)?$"), interrupt)
+    with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/" + script)):
+        page.reload()
+    me.scene_settled()
+    # The server has not received a voice request. Reconnection only repairs
+    # the player and the shared selector, including after repeated events.
+    me.context.set_offline(True)
+    me.until("return !navigator.onLine")
+    me.context.set_offline(False)
+    me.until("return !!window.projectSnowVoice")
+    assert len(attempts) == 2 and not site.count("voice") and not site.count("chat")
+    me.run("window.testPlayer=window.projectSnowVoice; for(let i=0;i<3;i++)dispatchEvent(new Event('online'))")
+    choose(me)
+    me.until("return window.projectSnowVoice.offered(value)", FENNI)
+    assert me.run("return window.testPlayer===window.projectSnowVoice")
+    assert len(attempts) == 2 and not site.count("voice")
 
 
 @pytest.mark.parametrize("binding", ["", "f" * 64])
@@ -146,7 +179,7 @@ def test_transcript_busy_repeat_retry_and_no_upload(visitor,site):
       if(args[0]==='messages'&&!window.readCount++){throw Error('temporary');}
       return get(...args);};""")
     note.click()
-    assert note.is_disabled() and "识别中（本机模拟）" in note.inner_text()
+    assert note.is_disabled() and note.inner_text() == "识别中…"
     note.evaluate("el=>el.click()")
     shot(me,"transcript-pending")
     p.get_by_text("读取失败，重试",exact=True).click()

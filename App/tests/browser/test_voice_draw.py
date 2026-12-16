@@ -13,7 +13,7 @@ assert OPEN == FENNI and NO_GAME_OWNER == MIYA
 @pytest.fixture(scope="module")
 def running_site(tmp_path_factory):
     folder = tmp_path_factory.mktemp("voices")
-    with Site(folder, voice_billing_v1=False, voice_draw_v1=True, voice_library_root=build_library(folder / "library"),
+    with Site(folder, voice_draw_v1=True, voice_library_root=build_library(folder / "library"),
               enabled_providers=("deepseek", "openai", "dashscope")).running() as site:
         yield site
 

@@ -29,10 +29,6 @@ from backend.snow_app.accounts.runtime import create_local_schema
 from backend.snow_app.config import Settings
 from backend.snow_app.group_generation import GroupSources
 from backend.snow_app.public_main import create_app
-from backend.snow_app.voice_pay.pricing import billable_characters
-from backend.snow_app.voice_pay.providers import SynthesisResult
-from backend.snow_app.voice_v1.providers import ai_wave
-from backend.snow_app.voice_v1.security import Voice
 from scripts.prepare_ci_runtime import load_registry, write_character_views
 from scripts.serve_communicator_200 import production_policy
 from tests.group_fixtures import Sources
@@ -65,7 +61,7 @@ class Site:
         self.vendor = FakeBailian(VOICE_KEY)
         (folder / "objects").mkdir(exist_ok=True)
         flags = dict.fromkeys(("dialogue_domains_v2", "scene_actions_v2", "session_memory_v2", "ui_snow_adv", "proactive_messages_enabled", "byok_retention_enabled",
-                               "group_chat_v1", "gathering_v1", "accounts_v1", "cloud_records_v1", "voice_billing_v1"), True)
+                               "group_chat_v1", "gathering_v1", "accounts_v1", "cloud_records_v1"), True)
         settings = replace(_settings(), public_origin=self.origin, development_origins=(), turnstile_site_key="",
                            database_url=f"sqlite+pysqlite:///{(folder / 'site.sqlite3').as_posix()}", account_keys=OLD_KEY,
                            cloud_object_root=folder / "objects", **{**flags, "group_features": GROUP_FEATURES, "enabled_providers": ("deepseek", "openai"), **changes})
@@ -88,9 +84,6 @@ class Site:
             return client
         app.state.provider_http._for_current_loop = connected
         app.state.voice_sockets = self._speech  # her speech, over the fake task protocol
-        if settings.voice_billing_v1:
-            app.state.speech.open([Voice(key=f"test-{person}", character_id=person, provider="local", model="qwen-audio-3.1-tts-plus", kind="private_clone",
-                                         source_sha256="0" * 64, provider_voice="synthetic") for person in (LIFU, MIYA, FENNI)], self, private_loopback=True, demo=True)
 
     @staticmethod
     async def _in_front(request, call_next):
@@ -148,10 +141,6 @@ class Site:
             self.spent.append(("letter", ""))
             answer = "今天的风很舒服。你在忙吗？"
         return httpx.Response(200, json={"choices": [{"message": {"content": answer}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
-
-    def synthesize(self, line, voice):
-        self.spent.append(("speech", line.text))
-        return SynthesisResult(ai_wave(bytes(24000), 24000), billable_characters(line.text))
 
     def serve(self, folder):
         """Other pages from now on, for example those of an older release. Nothing else changes."""

@@ -75,22 +75,43 @@ export async function mountGathering(context) {
     endLine?.();
     const { character_id: id, content_blocks: blocks } = utterance, said = text(blocks, "speech"), done = text(blocks, "action"), key = `gathering:${record.requestId}:${utterance.utterance_index}`;
     const message = { id: `${record.requestId}:${utterance.utterance_index}`, characterId: id, requestId: record.requestId, contentBlocks: blocks, status: "sent" };
-    const lease = beginGroupPresentation(view, record, utterance, live, () => !closed);
-    let heard = null; // While the line is read out, the mouth follows the sound. That can also be later, until the next one speaks.
-    const sync = () => lease.setSpeaking(!document.hidden && (heard ?? speech.classList.contains("is-revealing")));
+    const valid = () => !closed && (replaying || currentRound === record.requestId);
+    let lease = null, heard = null;
+    const sync = () => lease?.setSpeaking(!document.hidden && (heard ?? speech.classList.contains("is-revealing")));
     const watch = new MutationObserver(sync);
+    endLine = () => { endLine = null; watch.disconnect(); lease?.stop(); window.projectSnowVoice?.hush(); };
+    quiet("");
+    narration.textContent = "";
+    const audio = said && window.projectSnowVoice?.line({
+      message: original || { ...message, role: "character", performance: utterance.performance,
+        utteranceIndex: utterance.utterance_index, voiceProof: utterance.voice_proof },
+      beforeStart: live && !original ? view.waitForFirstFrame : null,
+      live: live && !original, again: Boolean(original), notify: level => { heard = level; sync(); }
+    });
+    if (audio?.waiting) {
+      for (const button of faces.values()) button.classList.remove("speaking");
+      plate.textContent = nameOf(id);
+      speech.textContent = "正在准备声音…";
+      controls();
+    }
+    // Start the performance on AudioBufferSource.start, not on a network receipt.
+    // The promise also settles on refusal, cancellation and timeout.
+    const track = audio && await audio.ready ? audio : null;
+    if (!valid()) return;
+    if (!track) heard = null;
+    lease = beginGroupPresentation(view, record, utterance, live, valid);
     watch.observe(speech, { attributes: true, attributeFilter: ["class"] });
-    endLine = () => { endLine = null; window.projectSnowVoice?.hush(); watch.disconnect(); lease.stop(); };
     showSpeaker(id);
+    sync();
     const count = messages().filter(item => item.requestId === record.requestId && item.role === "character").length;
     meter.textContent = [round ? `第 ${round} 轮` : "", count > 1 ? `${utterance.utterance_index + 1} / ${count}` : ""].filter(Boolean).join(" · ");
     speech.classList.remove("is-typing");
     narration.textContent = done;
     const animate = live && !document.hidden && host.stageOptions().reducedMotion !== true && ui.currentMotionLevel() !== "off";
-    const track = window.projectSnowVoice?.line({ message: original || { ...message, role: "character", utteranceIndex: utterance.utterance_index, voiceProof: utterance.voice_proof }, live: live && !original, again: Boolean(original), notify: speaking => { heard = speaking; sync(); } });
     if (!said || !logic.reading.present({ message, lead: done, key, animate, track })) { quiet(said || done); if (!said) narration.textContent = ""; $("stage-announcer").textContent = said || done; }
-    else await logic.reading.wait(key, signal);
-    if (closed || !replaying && currentRound !== record.requestId) return;
+    else { controls(); await logic.reading.wait(key, signal); }
+    if (track && !track.done) await window.projectSnowVoice?.finished();
+    if (!valid()) return;
     controls();
     if (!closed && (queue.length || roundOpen || replaying)) await next([...(said || done)].length);
   }
@@ -98,9 +119,23 @@ export async function mountGathering(context) {
   async function play() {
     if (playing) return;
     playing = true;
-    try { while (queue.length && !closed) await perform(queue.shift()); }
-    catch { /* Leaving the scene ends the line in the middle. */ }
-    finally { playing = false; }
+    context.playbackChanged();
+    try {
+      while (queue.length && !closed) {
+        const item = queue.shift();
+        try { await perform(item); }
+        catch {
+          if (closed) break;
+          // An unavailable renderer or decoder only affects its own line.
+          endLine?.();
+          showSpeaker(item.utterance.character_id);
+          const words = text(item.utterance.content_blocks, "speech");
+          quiet(words);
+          narration.textContent = text(item.utterance.content_blocks, "action");
+          if (queue.length) await next(words.length);
+        }
+      }
+    } finally { playing = false; if (!closed) context.playbackChanged(); }
     if (!closed && roundOpen && !queue.length) thinking();
     controls();
   }
@@ -133,6 +168,7 @@ export async function mountGathering(context) {
   if (!signal.aborted) opening();
 
   return {
+    presenting: () => !closed && (playing || queue.length > 0),
     available: () => !closed && !replaying && !roundOpen && !playing && !queue.length,
     activitySpeaker(cid, key, index) {
       if (closed || replaying || playing || roundOpen) return;
