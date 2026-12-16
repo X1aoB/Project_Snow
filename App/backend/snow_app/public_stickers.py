@@ -10,6 +10,8 @@ import threading
 from typing import Any
 import unicodedata
 
+from .sticker_reactions import labelled
+
 
 _ASSET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{5,63}\Z")
 
@@ -54,6 +56,7 @@ class PublicStickerCatalog:
         self._lock = threading.RLock()
         self._cached_status: dict[str, Any] | None = None
         self._cached_manifest: dict[str, Any] | None = None
+        self._reactions: dict[str, dict] = {}
 
     @property
     def manifest_path(self) -> Path:
@@ -293,7 +296,14 @@ class PublicStickerCatalog:
             }
             self._cached_status = status
             self._cached_manifest = manifest if manifest else None
+            self._reactions = {} if errors else {row["asset_id"]: labelled(row) for row in entries}
             return dict(status)
+
+    def reactions(self):
+        """Read-only shortlist input. Skip pagination, public URLs and facets on every chat turn."""
+        if self.verify()["status"] != "ok":
+            return ()
+        return self._reactions.values()
 
     @staticmethod
     def _search_value(value: str) -> str:
@@ -321,7 +331,7 @@ class PublicStickerCatalog:
                 "facets": {"sections": {}, "emotion_tags": {}, "candidate_scopes": {}},
                 "status": status["status"],
             }
-        values = [item for item in self._cached_manifest.get("stickers") or [] if isinstance(item, dict)]
+        values = list(self._reactions.values())
         if candidate_scope not in {"", "generic", "character"}:
             raise ValueError("candidate_scope must be generic or character")
         if section:
@@ -370,6 +380,7 @@ class PublicStickerCatalog:
                         (
                             str(item.get("caption") or ""),
                             str(item.get("section") or ""),
+                            str(item.get("source_caption") or ""),
                             " ".join(_string_list(item.get("emotion_tags"))),
                             str(item.get("asset_id") or ""),
                         )
@@ -435,7 +446,7 @@ class PublicStickerCatalog:
         status = self.verify()
         if status["status"] != "ok" or not self._cached_manifest:
             return None
-        item = next((value for value in self._cached_manifest.get("stickers") or [] if value.get("asset_id") == asset_id), None)
+        item = self._reactions.get(asset_id)
         if not isinstance(item, dict):
             return None
         prefix = f"/media/{self.version}/"

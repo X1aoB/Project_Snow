@@ -36,6 +36,21 @@ export function invitationTime(preferences, now = Date.now()) {
   return { quiet, hour: Number(time.slice(0, 2)), time };
 }
 
+// Refresh "local" at dispatch, including after wake or a system zone change.
+// Retries for a receipt keep the old snapshot and never ask for new speech.
+export function speechHeaders(preferences, previous) {
+  const { enabled, start, end, timeZone } = quietHours(preferences);
+  let zone = timeZone;
+  if (zone === "local") {
+    try { zone = new Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return {}; }
+  }
+  if (!zone || !/^[a-zA-Z0-9_+/-]{1,80}$/.test(zone)) return {};
+  const ms = typeof previous === "string" ? Date.parse(previous) : previous;
+  return { "X-Snow-Time-Zone": zone,
+    ...(Number.isSafeInteger(ms) && ms >= 1e12 && ms <= Date.now() ? { "X-Snow-Last-At": String(ms) } : {}),
+    ...(enabled ? { "X-Snow-Quiet": start + "-" + end } : {}) };
+}
+
 export const delayMinutes = (min, max) => Math.round((min + Math.random() * (max - min)) * MINUTE);
 
 // Never flush a backlog after a night away. Keep the previously drawn time

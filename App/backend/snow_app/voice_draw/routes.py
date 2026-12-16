@@ -47,6 +47,10 @@ class PreviewRequest(VoiceRequest):
 
 
 class SpeakRequest(VoiceRequest):
+    automatic: StrictBool = False
+    manual_copy: StrictBool = False
+    delivery_id: str = Field(default="", pattern=_UUID)
+    reviewed_attempt: str = Field(default="", pattern=_UUID)
     request_id: str = Field(pattern=_UUID)
     utterance_index: StrictInt = Field(default=0, ge=0, le=21)
     text: str = Field(min_length=1, max_length=2000)
@@ -83,6 +87,19 @@ class DiscardRequest(Keyed):
 
 def _problem(code: str, status: int) -> HTTPException:
     return HTTPException(status, detail={"code": code})
+
+
+async def reserve_speech(request: Request, gate, payload: SpeakRequest, *, served: bool = False) -> None:
+    session = getattr(request.state, "account", None)
+    if not gate or not session:
+        return
+    if served:
+        if payload.delivery_id:
+            await gate.runtime.run(gate.accounts.finish_speech, session.account_id, payload)
+        return
+    previous = await gate.runtime.run(gate.accounts.reserve_speech, session.account_id, payload)
+    if previous:
+        raise HTTPException(409, detail={"code": "voice_receipt_unknown", "attempt": previous})
 
 
 def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_store, provider_http, open_credential) -> None:
@@ -209,7 +226,10 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
             raise _problem("line_not_hers", 403)
         await limit(request, "voice_speak_hour", 600)
         key = await key_of(request, payload.credential, (payload.character_id, voice))
-        return audio(await vendor.speak(key, voice, payload.text, found.tone(payload.style)), payload.text)
+        await reserve_speech(request, gate, payload)
+        data = await vendor.speak(key, voice, payload.text, found.tone(payload.style))
+        await reserve_speech(request, gate, payload, served=True)
+        return audio(data, payload.text)
 
     @app.post(PREFIX + "/mine")
     async def mine(request: Request, payload: Keyed) -> dict:

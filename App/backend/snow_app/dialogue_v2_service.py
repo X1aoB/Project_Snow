@@ -199,11 +199,19 @@ class DialogueV2Service:
             memories = {item.memory_id: item for item in context.memories}
             memories.update({item.memory_id: item for item in new_memories})
             context.memories = list(memories.values())[-12:]
-        context.revision += 1
         context.local_day_key = chat.local_day_key or world["schedule_date"]
-        context.issued_at = datetime.now(UTC).isoformat()
+        # A read-only presence check must not create a new cloud edit on
+        # every window open. Reuse only an already verified, byte-identical
+        # context. A changed day, binding, memory or scene still advances it.
+        prior = getattr(chat, "session_context_package", "")
+        unchanged = (prior and (action or {}).get("action") == "resolve" and not new_memories
+                     and sign_session_context(self.settings, context) == prior)
+        if not unchanged:
+            context.revision += 1
+            context.issued_at = datetime.now(UTC).isoformat()
+        token = prior if unchanged else ""
         # Bound transfer, not local history. The caller retains every receipt.
-        while True:
+        while not token:
             try:
                 token = sign_session_context(self.settings, context)
                 break

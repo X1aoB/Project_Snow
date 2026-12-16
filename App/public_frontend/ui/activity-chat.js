@@ -61,37 +61,45 @@ export async function enterRoom(ctx, destination) {
   return place;
 }
 
+// Never read the analyst's text or a user-written option in a character's voice.
+export function gameMessage(line) {
+  if (!line?.cid || !line.requestId || line.skipped) return null;
+  const utteranceIndex = line.utteranceIndex || 0;
+  return { id:line.requestId + ":" + utteranceIndex, characterId:line.cid, requestId:line.requestId,
+    utteranceIndex, voiceProof:line.voiceProof, performance:line.performance,
+    role:"character", status:"sent", contentBlocks:[{type:"speech",text:line.spoken || line.text}] };
+}
+
 function message(ctx, line) {
   const user = line.cid === "", leader = line.cid == null;
   const avatar = leader ? h("img", { src:"/shared/brand/xiaoji-icon-192.png", alt:"", width:36, height:36 }) :
     user ? icon("user") : person(ctx, line.cid);
-  return h("article.message." + (user ? "user" : "assistant"), { dataset:{ speaker:line.cid ?? "host" } },
+  return h("article.message." + (user ? "user" : "assistant"), { dataset:{ speaker:line.cid ?? "host", messageId:gameMessage(line)?.id || "" } },
     h("div.message-avatar", {}, avatar),
     h("div.message-body", {}, !user && h("span.who-said", {}, leader ? "小吉 · " + nameOf(ctx.round.kind) : ctx.name(line.cid)),
       h("div.message-content-stack", {}, h("div.content-message", {}, line.text))));
 }
 
-function continueHere(ctx, form) {
-  const { host, round:r } = ctx;
-  if (!activeRoom(host, r) || !r.question || r.room.members && !matches(r.room.members, r.people)) return;
-  const input = form.querySelector(".composer-row textarea");
-  if (!input || input.value || form.querySelector(".chip")) return;
-  // Explicit opt-in. Only the public question is copied; no participant answer
-  // or individual vote crosses the boundary. Never auto-submit this draft.
-  const clear = () => { note.remove(); cleanup.abort(); off.forEach(dispose => dispose()); };
-  const cleanup = new AbortController(), off = ["route-changed","room-changed","selected-changed","channel-changed","history-cleared",
-    "account-changed","activity-start"].map(event => host.on(event, clear));
-  const note = h("div.play-after", {}, h("span", {}, nameOf(r.kind) + "已结束"),
-    h("button.link", { type:"button", title:"只把题目填进输入框，不会自动发送", onclick:() => {
-      clear();
-      if (!activeRoom(host, r) || input.value) return;
-      input.value = "刚才" + nameOf(r.kind) + "那题「" + r.question + "」，你觉得呢？";
-      input.dispatchEvent(new Event("input",{bubbles:true}));
-      input.focus();
-    } }, "把题目带回草稿"),
-    h("button.ib", { type:"button", "aria-label":"收起活动提示", onclick:clear }, icon("x")));
-  input.addEventListener("input", clear, { once:true, signal:cleanup.signal });
-  form.prepend(note);
+// This bounded context never impersonates the player. In particular, no
+// answer to a truth question or individual ballot goes into ordinary chat.
+export function gameResult(r) {
+  if (r.phase !== "done" || !r.online || !r.room || !r.question) return "";
+  const everyone = r.room.type === "meeting" ? r.room.present : r.room.members;
+  if (everyone && !matches(everyone, r.people)) return "";
+  const answers = r.lines.filter(line => line.cid && !line.skipped);
+  const short = (value, limit) => [...value].length > limit ? [...value].slice(0, limit-1).join("") + "…" : value;
+  const subject = short(r.question, 36);
+  let outcome = "";
+  if (r.kind === "poll") {
+    if (!r.counts?.some(n => n > 0)) return "";
+    const high = Math.max(...r.counts), winners = r.options.filter((_,i) => r.counts[i] === high);
+    outcome = (winners.length > 1 ? "并列最多" : "最多票") + "的是" + short(winners.join("、"), 25) +
+      "，各项票数为" + r.counts.join("、");
+  } else if (!answers.length) return "";
+  else if (r.kind === "story") outcome = "故事写到了「" + short(answers.at(-1).text, 43) + "」";
+  else if (r.kind === "match") outcome = r.same + " 位和分析员选得一样，共 " + answers.length + " 位角色作答";
+  else outcome = answers.length + " 位已经分享过，不引用任何人的答案";
+  return short("刚结束" + nameOf(r.kind) + "「" + subject + "」，" + outcome, 100);
 }
 
 export function mountPlay(parent, place, render) {
@@ -101,13 +109,23 @@ export function mountPlay(parent, place, render) {
   const feed = group && h("section.play-chat-feed", { "aria-label":nameOf(r.kind), "aria-live":"polite", "aria-relevant":"additions" });
   const stage = group ? null : $("stage-dialogue");
   const copy = !group && h("div.stage-dialogue-copy.play-chat-stage", { "aria-label":nameOf(r.kind) });
-  let latest = [], cursor = 0, fast = null;
+  let latest = [], cursor = 0, fast = null, lease = null, activeLine = null;
+  const showActor = (line, index, live) => {
+    if (activeLine === line) return;
+    lease?.stop();
+    activeLine = line;
+    const item = gameMessage(line);
+    lease = place.stage ? place.stage.activitySpeaker(line.skipped ? null : line.cid, item?.requestId || r.id, index, line.performance, live)
+      : host.gameSpeaker(r.id, item, live);
+  };
   const showing = () => !signal.aborted && current === ctx && active(host, book) && activeRoom(host, r)?.form === form;
-  const close = () => {
+  const close = (options = {}) => {
     if (signal.aborted) return;
     controller.abort();
     off.splice(0).forEach(dispose => dispose());
     fast?.();
+    lease?.stop();
+    window.projectSnowVoice?.hush();
     if (feed) feed.remove();
     if (copy) copy.remove();
     panel.remove();
@@ -117,7 +135,7 @@ export function mountPlay(parent, place, render) {
     if (activeRoom(host, r)) {
       place.stage?.restoreActivity();
       place.restore?.();
-      if (!group && !place.meeting) host.renderStage();
+      if (!group && !place.meeting && !options?.presenting) host.renderStage();
     }
     host.updateComposerAvailability();
   };
@@ -133,7 +151,7 @@ export function mountPlay(parent, place, render) {
     // switches rooms as the native dialog closes. Never apply it to a new owner.
     if (!active(host, book) || !host.state.writerOwned) return;
     await saveRound(host, book, r, {remove:true});
-    ctx.finish(r.phase === "done");
+    ctx.finish();
   };
   const stopControls = stop => stop ? [h("button.btn.sm", { onclick:event => {
     stop();
@@ -147,6 +165,7 @@ export function mountPlay(parent, place, render) {
     async act(run) {
       if (ctx.busy || !showing()) return;
       ctx.busy = true;
+      if (r.online) window.projectSnowVoice?.prime();
       try { await run(); }
       catch (error) {
         if (!showing()) return;
@@ -158,11 +177,9 @@ export function mountPlay(parent, place, render) {
         toast(parent.problem?.[error.message] || "这一步没有完成，进度已保留。");
       } finally { ctx.busy = false; }
     },
-    finish(follow = true) {
+    finish(options) {
       data.delete(r.id);
-      const here = showing();
-      close();
-      if (here && follow) continueHere(ctx, form);
+      close(options);
     },
     input(label, button, send) {
       const input = h("textarea", { rows:1, placeholder:label, "aria-label":label, maxLength:130 });
@@ -178,9 +195,9 @@ export function mountPlay(parent, place, render) {
           event.preventDefault(); submit();
         }
       };
-      return h("div.composer-row", {}, input, h("button.csend", { type:"button", onclick:submit }, icon("send"), h("span", {}, button)));
+      return h("div.composer-row", {}, input, h("button.csend", { type:"button", "aria-label":button, onclick:submit }, icon("send"), h("span", {}, button)));
     },
-    paint({ lines=[], status="", controls=[], input=null, waiting=false, extra=null } = {}) {
+    paint({ lines=[], status="", controls=[], input=null, waiting=false, extra=null, liveLine=null } = {}) {
       if (!showing()) return;
       latest = [{ text:r.phase === "topic" ? "我来想个题目。" : r.question }, ...lines];
       cursor = latest.length - 1;
@@ -188,7 +205,7 @@ export function mountPlay(parent, place, render) {
       const cost = h("small", {}, r.online ? `已调用 ${r.calls || 0} 次` + (r.unknown ? " · 待核对" : "") : "本地模拟");
       const bar = h("div.play-chat-bar", {}, badge, cost,
         h("button.link", { type:"button", onclick:pause }, "暂停"),
-        !waiting && h("button.link", { type:"button", onclick:() => void ctx.act(end) }, r.phase === "done" ? "结束并继续聊" : "结束本局"));
+        !waiting && h("button.link", { type:"button", onclick:() => void ctx.act(end) }, "结束本局"));
       if (group) {
         const followed = place.timeline.scrollHeight - place.timeline.scrollTop - place.timeline.clientHeight < 80;
         if (!feed.isConnected) place.timeline.append(feed);
@@ -198,6 +215,7 @@ export function mountPlay(parent, place, render) {
         while (feed.children.length > start) feed.lastElementChild.remove();
         feed.append(...latest.slice(start).map(line => message(ctx, line)));
         host.bindAvatarImages(feed);
+        window.projectSnowVoice?.replayButtons(feed, latest.map(gameMessage).filter(Boolean));
         if (followed || !start) place.timeline.scrollTop = place.timeline.scrollHeight;
       } else {
         const prev = h("button.ib", { type:"button", "aria-label":"前一句", onclick:() => show(cursor - 1) }, icon("back"));
@@ -207,13 +225,19 @@ export function mountPlay(parent, place, render) {
           if (!showing() || !latest[index]) return;
           cursor = index;
           const line = latest[index], label = line.cid == null ? "小吉" : line.cid ? name(line.cid) : "我";
-          prev.disabled = !index;
-          next.disabled = index === latest.length - 1;
+          prev.disabled = waiting || !index;
+          next.disabled = waiting || index === latest.length - 1;
           position.textContent = (index + 1) + " / " + latest.length;
           copy.replaceChildren(h("div.stage-speaker-line", {}, h("strong.plate", {}, label),
             latest.length > 1 && h("div.play-chat-pager", {}, prev, position, next)),
             h("div.stage-speech", { role:"status", tabIndex:0 }, line.text));
-          place.stage?.activitySpeaker(line.cid, r.id, index);
+          showActor(line, index, liveLine === line);
+          const row = gameMessage(line);
+          if (row) {
+            const actions = h("span.play-audio", {dataset:{messageId:row.id}});
+            copy.querySelector(".stage-speaker-line").append(actions);
+            window.projectSnowVoice?.replayButtons(copy, [row]);
+          }
           $("stage-announcer").textContent = label + "，" + line.text;
         };
         show(cursor);
@@ -234,14 +258,44 @@ export function mountPlay(parent, place, render) {
     wait(status, stop) {
       ctx.paint({ status, lines:r.kind === "poll" || r.kind === "match" ? [] : r.lines, waiting:true, controls:stopControls(stop) });
     },
-    async typing(line, stop) {
+    async typing(line, stop, live = true) {
       if (!showing() || !line?.text || line.skipped) return;
-      const button = h("button.btn.sm", { onclick:() => fast?.() }, "直接看");
-      ctx.paint({ status:name(line.cid) + (group ? "正在输入…" : "想了想…"), lines:r.lines.slice(0,-1), controls:[...stopControls(stop), button], waiting:true });
-      await new Promise(resolve => {
-        const timer = setTimeout(() => fast?.(), typingDelay(line, r.id, r.step));
-        fast = () => { clearTimeout(timer); fast = null; resolve(); };
+      const speaker = name(line.cid), index = r.lines.indexOf(line);
+      const prior = r.lines.slice(0, index), controls = stopControls(stop);
+      let spoken = false;
+      const item = gameMessage(line);
+      const audio = live && item?.voiceProof && window.projectSnowVoice?.line({
+        message:item, live:true, beforeStart:place.stage?.waitForActivityFrame,
+        notify:value => {
+          spoken = Boolean(value);
+          if (showing() && activeLine === line) lease?.setSpeaking(spoken);
+        }
       });
+      if (audio?.waiting) {
+        ctx.paint({status:speaker + "正在说话中…", lines:prior, controls, waiting:true});
+        place.stage?.cueActivity(line.cid);
+      }
+      const track = audio && await audio.ready ? audio : null;
+      if (!showing()) return;
+      if (!track) {
+        const button = h("button.btn.sm", { onclick:() => fast?.() }, "直接看");
+        ctx.paint({ status:speaker + (group ? "正在输入…" : "想了想…"), lines:prior, controls:[...controls, button], waiting:true });
+        await new Promise(resolve => {
+          const timer = setTimeout(() => fast?.(), typingDelay(line, r.id, index));
+          fast = () => { clearTimeout(timer); fast = null; resolve(); };
+        });
+      }
+      if (!showing()) return;
+      ctx.paint({ lines:[...prior,line], controls, waiting:true, liveLine:line,
+        status:track ? speaker + "正在说话中…" : "" });
+      const bubble = feed && feed.lastElementChild;
+      if (track) {
+        bubble?.classList?.add("speaking");
+        lease?.setSpeaking(spoken);
+        if (!track.done) await window.projectSnowVoice.finished();
+        bubble?.classList?.remove("speaking");
+        if (activeLine === line) lease?.setSpeaking(false);
+      }
     }
   };
   parent.box.close();

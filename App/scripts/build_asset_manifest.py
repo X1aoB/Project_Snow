@@ -22,7 +22,7 @@ BY_NAME = ("statistics/", "downloads/")
 # Loaded by the stage checks of a running candidate, not by a page.
 TOOLS = ("modules/character-stage/task-fairness.mjs",)
 PICTURES = ("assets/avatars/longyan-neutral-96.webp", "assets/avatars/longyan-neutral-200.webp")
-SHARED = ("xiaoji-icon.png", "xiaoji-icon-192.png", "xiaoji-icon-32.png", "xiaoji-icon.ico")
+SHARED = ("xiaoji-icon.png", "xiaoji-icon-192.png", "xiaoji-icon-32.png", "xiaoji-icon-64.png", "xiaoji-icon.ico")
 LITERAL = re.compile(r"""(["'`])((?:/|\.{1,2}/)[A-Za-z0-9_./-]+\.(?:js|mjs|css|webp|png|ico))\1""")
 
 

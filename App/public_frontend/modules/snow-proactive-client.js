@@ -5,7 +5,7 @@
 const clone = value => structuredClone(value);
 const PREFIX = "proactive_request_v1:", LETTER_PREFIX = "letter_request_v1:", NOTICES = ["proactive-cost-2", "proactive-cost-3"];
 // The server said no before any model was asked, so there is nothing to look up later.
-const REFUSED = new Set(["letter_visit_limit", "letter_cooldown", "letter_already_sent", "letter_in_progress", "proactive_messages_disabled", "invalid_proactive_authorization", "credential_invalid", "rate_limit_exceeded",
+const REFUSED = new Set(["proactive_quiet", "letter_visit_limit", "letter_cooldown", "letter_already_sent", "letter_in_progress", "proactive_messages_disabled", "invalid_proactive_authorization", "credential_invalid", "rate_limit_exceeded",
   "generation_queue_full", "generation_queue_timeout", "service_draining", "invalid_request", "request_too_large", "provider_not_enabled"]);
 const AUTH_KEY = "project-snow-public:proactive-consent:v1", MAX_CONFIRMATION_MS = 7 * 24 * 60 * 60 * 1000;
 const DURATION_VALUES = new Set(["tab", "2h", "24h", "3d", "7d"]);
@@ -336,7 +336,7 @@ export function createProactiveClient(adapter) {
     let result;
     try {
       result = await adapter.request(record.letter ? "/letters" : "/rendezvous/message", { method: "POST", timeoutMs: 180000,
-        ...(recovery ? { headers: { "X-Snow-Recovery-Only": "1" } } : {}),
+        ...(recovery ? { headers: { "X-Snow-Recovery-Only": "1" } } : adapter.conversationHeaders ? { headers: adapter.conversationHeaders(record.envelope.character_id) } : {}),
         body: JSON.stringify({ ...record.envelope, credential: authorization?.credential || "", consent_token: authorization?.consent_token || "" }) });
     } catch (error) {
       const gone = recovery && error?.message === "request_result_unavailable";

@@ -93,7 +93,7 @@ async function chatPage(host, redraw) {
     group("日期", row("新的一天怎么聊", "单聊、群聊和小聚都适用，按香港时间 0 点换天。记忆、关系和约定一直保留。", segmented("新的一天怎么聊", [["start_today", "从今天开始"], ["continue_previous", "接着昨天聊"]], state.dayContinuityPreference, save(async next => { state.dayContinuityPreference = next; await host.saveConversationPreferences(); host.renderTimeline({ preserveScroll: true }); })))),
     group("主动发消息",
       proactive ? row("她们主动发消息", `空闲时，任意两小时内最多 3 位不同的角色来找你，至少相隔 30 分钟。${state.config?.accounts?.enabled ? "登录后各设备共用次数。" : ""}${offline ? "这里使用本机模拟。" : "每条调用一次线路。"}`, toggle("她们主动发消息", writingOn(host), save(next => setWriting(host, next)))) : null,
-      groups && state.config?.group_chat?.features?.proactive ? row("群里主动说话", "群里安静一阵后，可能有人先开口。每个群每天最多 1 轮，全部群合计 2 轮。", toggle("群里主动说话", speaking, save(next => setGroupWriting(host, next)))) : null,
+      groups && state.config?.group_chat?.features?.proactive ? row("群里主动说话", "空闲时她们会自己找话题聊。在群资料里单独设间隔。所有群每天合计最多 2 轮，至少相隔 30 分钟。每轮最多 3 人发言，最多调用 4 次聊天线路，可能产生费用。", toggle("群里主动说话", speaking, save(next => setGroupWriting(host, next)))) : null,
       proactive || state.config?.group_chat?.features?.proactive ? row("主动消息免打扰", quietSummary(host),
         h("button.btn.sm", { onclick: () => editQuietHours(host, redraw) }, "调整时段")) : null,
       row("约定提醒", "到点在页面和系统通知里提醒，不产生费用。", toggle("约定提醒", logic.reminders.preferences().enabled, save(next => logic.reminders.setPreferences({ enabled: next }))))),

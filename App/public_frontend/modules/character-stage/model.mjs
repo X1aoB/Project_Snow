@@ -28,7 +28,16 @@ export class StageModel {
     for (const id of this.participants) if (this.visible.length < this.limit && !this.visible.includes(id)) this.visible.push(id);
     if (!sameScene) this.expressions.clear();
     for (const id of this.expressions.keys()) if (!this.participants.includes(id)) this.expressions.delete(id);
-    this.seen.clear(); this.active = this.speaking = null;
+    this.seen.clear(); this.active = this.speaking = this.cue = null;
+    return true;
+  }
+  // Reserve the next seat and dim the previous speaker while sound is
+  // prepared. A cue is not an utterance and must not consume its animation.
+  cueSpeaker(v) {
+    if (this.mode !== "gathering" || !this.current(v) || !this.participants.includes(v.characterId)) return false;
+    this.cue = v.characterId;
+    this.active = this.speaking = null;
+    if (!this.visible.includes(v.characterId)) this.visible = [...this.visible, v.characterId].slice(-this.limit);
     return true;
   }
   present(v) {
@@ -38,7 +47,7 @@ export class StageModel {
       || !EXPRESSIONS.includes(v.expressionState) || !MOTIONS.includes(v.stageMotion)) return { applied: false, reason: 'invalid' };
     if (this.seen.has(key(v))) return { applied: false, reason: 'duplicate' };
     this.seen.add(key(v));
-    this.active = { ...v }; this.speaking = null;
+    this.active = { ...v }; this.speaking = this.cue = null;
     this.expressions.set(v.characterId, v.expressionState);
     if (!this.visible.includes(v.characterId)) this.visible = [...this.visible, v.characterId].slice(-this.limit);
     return { applied: true };
@@ -55,6 +64,7 @@ export class StageModel {
   snapshot() {
     return { scope: this.scope && { ...this.scope }, visibleLimit: this.limit, paused: this.paused,
       characters: this.visible.map(characterId => ({ characterId, expressionState: this.expressions.get(characterId) || 'neutral',
+        ...(this.cue === characterId ? { focused: true } : {}),
         speaking: !this.paused && this.speaking?.characterId === characterId,
         eventKey: this.active?.characterId === characterId ? JSON.stringify([this.scope.sceneKey, this.scope.epoch, key(this.active)]) : null,
         live: this.active?.characterId === characterId && this.active.live,

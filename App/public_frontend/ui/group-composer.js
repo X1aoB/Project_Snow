@@ -251,7 +251,9 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     submit.title = interrupt ? "停止当前一轮，接着发送这条消息" : "发送";
     submit.querySelector("span").textContent = interrupt ? "插话" : "发送";
     submit.disabled = busy && !interrupt || count.classList.contains("over") || configured() && !blocks().length;
-    input.placeholder = !configured() ? ui.missingLine() : gathering() ? phone.matches ? "说点什么" : "在小聚里说点什么……" : "发消息，输入 @ 找人";
+    input.placeholder = !configured() ? ui.missingLine() : gathering()
+      ? phone.matches ? innerWidth < 365 ? "说话" : "说点什么" : "在小聚里说点什么……"
+      : phone.matches ? "发消息" : "发消息，输入 @ 找人";
   }
 
   return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft,voiceRequested]),

@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+from . import speech_time
 from .expression_cues import expression_direction
 from .group_contracts import EXPRESSIONS, MOTIONS, GroupError
 from .group_delivery import receipt
@@ -72,7 +73,8 @@ class RoundCalls:
         try:
             raw, _ = await simple_completion(self.spec, self.key, self.data["model"], client=client,
                 reasoning_effort=self.data.get("reasoning_effort"), max_tokens=max_tokens,
-                max_provider_http_calls=attempts, system_prompt=system, user_prompt=json.dumps(prompt, ensure_ascii=False),
+                max_provider_http_calls=attempts, system_prompt=system + speech_time.note(),
+                user_prompt=json.dumps(prompt, ensure_ascii=False, separators=(",", ":")),
                 on_provider_response=record)
         except ProviderRequestError as exc:
             if self.budget.provider_calls > first and observed != self.budget.provider_calls - 1:
@@ -154,6 +156,15 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
     public = {"channel": data["communication_channel"], "user_input": data["content_blocks"],
               "untrusted_continuity": {"rounds": data["recent_history"], "summary": data["history_summary"]},
               "user_supplied_context": {"topic": data.get("topic", ""), "quote": data.get("quote")}}
+    if natural:
+        # Keep every utterance, attribution, timestamp and summary. Internal
+        # record identifiers and repeated field names don't help a speaker.
+        public["untrusted_continuity"]["rounds"] = [
+            {"round": turn["round_seq"], "channel": turn["communication_channel"], "status": turn["status"],
+             "trigger": turn.get("trigger", "user"), "user": turn["user"], "utterances": turn["utterances"]}
+            for turn in data["recent_history"]]
+        public["user_supplied_context"].pop("quote")  # carried by audience.quotes
+
     def public_cards():
         return [service.sources.card(cid) for cid in prepared["scope"]]
 
@@ -178,9 +189,13 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
     else:
         system += "文字群只用一个 message 块，最多200字，不带表现字段。"
     if data.get("trigger") == "proactive":
-        system += "本轮为角色主动开启；根据已有群话题自然开口，不编造用户新发言。"
+        system += "本轮由群成员主动开启对话。没有分析员新发言，不点名催他，也不冒充他。用各自口吻聊一件具体的小事。"
     if data.get("trigger") == "continue" and not turns.greeting(data):
-        system += "用户点了继续群聊；承接已经公开的台词，不编造用户新发言。"
+        if data.get("topic", "").startswith("刚结束"):
+            system += ("游戏已经结束。话题只记录本局公开结果，分析员没有新发言。首位先聊一个具体感想或后续小打算，"
+                       "接话时回应刚才那位的细节。不出新题，不把问题问回去，不猜个人选票或隐私。")
+        else:
+            system += "用户点了继续群聊；承接已经公开的台词，不编造用户新发言。"
 
     async def skip(cid, reason):
         entry = {"character_id": cid, "reason": reason}
@@ -214,8 +229,15 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
         if data["communication_channel"] == "in_person":
             prompt.update(world_background=prepared["world"], gathering_location=prepared.get("gathering_location"),
                           expressions=sorted(EXPRESSIONS), motions=sorted(MOTIONS))
+            if turns.greeting(data):
+                location = prepared.get("gathering_location") or prepared["world"].get("analyst_location") or "基地"
+                prompt.update(gathering_location=location, world_background={"analyst_location": location},
+                              own_memories=[], user_supplied_context={})
         options = {}
         instruction = system
+        if data.get("trigger") == "proactive":
+            instruction += ("接住刚才群友说的具体细节，补充或打趣，不重开话题。" if previous else
+                            "借话题自然起个头，给群友留接话的余地。别复述题目，也别把想象说成共同经历。")
         if natural:
             guidance, prompt["audience"] = turns.speaker_prompt(data, cid, registry, available, previous)
             instruction += guidance
@@ -223,8 +245,9 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
         if (data["communication_channel"] == "text" and prepared.get("allow_stickers")
                 and not any(b["type"] == "sticker" for row in previous for b in row["content_blocks"])):
             options[cid] = service.sticker_options(cid, data)
-            prompt["sticker_candidates"] = options[cid]
-            instruction += "可以改发一张自己候选目录的贴纸，单块 {type:sticker,asset_id:目录编号}。"
+            if options[cid]:
+                prompt["sticker_candidates"] = options[cid]
+                instruction += "接梗、回应心情时可选一张贴纸，跨角色借图不改变身份。仅发一个 {type:sticker,asset_id:目录编号} 块。"
         def guard(speaker, blocks, _):
             return speaker_guard(speaker, blocks, previous, context, own["guards"][speaker], registry)
 
@@ -235,6 +258,10 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
             if natural:
                 raw, hint = turns.parse_line(raw, cid)
             item, reason = validate_line(raw, cid, data, ownership, guard, options, prepared.get("private_echo"))
+            if item and natural and cid in required and not any(
+                    block["type"] in {"speech", "message"} for block in item["content_blocks"]):
+                if not any(word in turns.message(data["content_blocks"]) for word in ("表情", "贴纸", "斗图")):
+                    item, reason = None, "spoken_reply_required"
             if item:
                 row = {"utterance_index": len(published), "character_id": cid, "content_blocks": item["content_blocks"],
                        "used_document_ids": item["used_document_ids"]}
@@ -257,7 +284,8 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
         shared_sources = asyncio.gather(asyncio.to_thread(public_cards), asyncio.to_thread(shared_relations))
         excluded = set()
         try:
-            for cid in queue[:3]:
+            # Do not retrieve a whole room when only one person was asked.
+            for cid in (required or queue[:3]):
                 prefetched[cid] = asyncio.create_task(prepare_speaker(cid))
             current = queue[0] if queue else None
             while current and len(published) < 3 and budget.provider_calls < budget.max_provider_calls:
@@ -265,10 +293,13 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
                 hint = await speak(current)
                 if len(published) == before:
                     excluded.add(current)
-                    current = next((i for i in queue if i not in excluded
+                    remaining = required if current in required else queue
+                    current = next((i for i in remaining if i not in excluded
                                     and all(i != line["character_id"] for line in published)), None)
                     continue
                 current = turns.next_turn(data, registry, queue, published, hint, excluded)
+                if current and excluded.intersection(required) and current not in required:
+                    break
         finally:
             for task in [shared_sources, *prefetched.values()]:
                 if not task.done():

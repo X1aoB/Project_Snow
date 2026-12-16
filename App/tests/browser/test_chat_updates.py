@@ -41,6 +41,8 @@ def test_stickers_do_not_follow_the_last_private_chat(visitor, site, monkeypatch
                 for i, (cid, label) in enumerate([(LIFU, "小雪花"), (MIYA, "小兔子"), (FENNI, "小星星")])]
     monkeypatch.setattr(pack, "verify", lambda: {"status": "ok"})
     monkeypatch.setattr(pack, "_cached_manifest", {"stickers": stickers})
+    # This mock replaces verify(), which normally builds the checked lookup.
+    monkeypatch.setattr(pack, "_reactions", {item["asset_id"]: item for item in stickers})
     me = visitor(phone=True)
     page = preview(me)
     page.route("**/fixture.png", lambda route: route.fulfill(status=200, content_type="image/png", body=b""))
@@ -85,8 +87,12 @@ def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visi
     turns = me.run("""const {records}=await host.groups().client.store.state();
         return records.filter(r=>r.operation==='chat').map(r=>r.snapshot.envelope.chat)
             .sort((a,b)=>a.round_seq-b.round_seq).map(x=>x.mentions)""")
-    assert len(turns) == 2 and all(len(t) == len(players) and set(t) == set(players) for t in turns)
-    assert not set(turns[0][:3]).intersection(turns[1][:3])
+    # Wire mentions are promises to speak. Rotate the invited trio before
+    # dispatch, without sending names that will be silently skipped.
+    assert len(turns) == 2 and all(len(t) == len(set(t)) == 3 for t in turns)
+    assert not set(turns[0]).intersection(turns[1])
+    assert set(turns[0] + turns[1]) == set(players)
+    assert [row["who"] for row in rows if row["role"] == "character"] == turns[0] + turns[1]
     assert {row["who"] for row in rows if row["role"] == "character"} == set(players)
 
 

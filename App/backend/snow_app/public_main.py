@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+from . import speech_time
 from .async_store import AsyncPublicStore
 from .arrival_ticket import ArrivalTicketExpired, verify_arrival_ticket
 from .config import PublicSettings, Settings
@@ -920,7 +921,7 @@ def create_app(
         allow_origins=list(public_settings.allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "Accept", "X-Snow-Stream-Version", "X-Snow-Recovery-Only"],
+        allow_headers=["Content-Type", "Accept", "X-Snow-Stream-Version", "X-Snow-Recovery-Only", "X-Snow-Group-Interval", "X-Snow-Record-Session", *speech_time.HEADERS],
     )
 
     owner_entry = OwnerEntry()
@@ -1034,9 +1035,11 @@ def create_app(
             except RateLimitExceeded as exc:
                 return _rate_limit_response(request, exc)
         scope = owner_lines.set(bool(account_session and account_session.admin and not account_session.closing))
+        clock = speech_time.request_clock.set(speech_time.from_headers(request.headers))
         try:
             response = await call_next(request)
         finally:
+            speech_time.request_clock.reset(clock)
             owner_lines.reset(scope)
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"

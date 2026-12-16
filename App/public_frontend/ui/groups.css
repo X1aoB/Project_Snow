@@ -17,9 +17,9 @@
 @media(max-width: 600px) {
   .group-composer.in-scene .composer-row { gap:5px; }
   .group-composer.in-scene .composer-row .audience-button { padding-inline:7px; white-space:nowrap; }
-  .group-composer.in-scene .composer-row .csend span { display:none; }
-  .group-composer.in-scene .composer-row .csend .i { display:block; }
-  .group-composer.in-scene .composer-row .csend { padding-inline:0; min-width:38px; }
+  .group-composer.in-scene > .composer-row .csend span { display:none; }
+  .group-composer.in-scene > .composer-row .csend .i { display:block; }
+  .group-composer.in-scene > .composer-row .csend { padding-inline:0; min-width:38px; }
   .group-composer.in-scene .composer-row textarea { min-width:0; }
 }
 .group-voice[aria-pressed="true"] { color:var(--sky-ink); border-color:var(--sky-a); background:color-mix(in oklab,var(--sky-a) 15%,var(--surface)); }
@@ -74,6 +74,22 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
 @media (max-height: 560px) and (orientation:landscape) {
   .gathering-actors { top:54px; height:calc((100% - 104px) * .9); }
 }
+/* Reserve a full text line even on a small screen with the voice route enabled. */
+@media (max-width: 390px) {
+  .group-composer .composer-row { gap: 4px; }
+  .group-composer .composer-row textarea { padding-inline: 8px; }
+  .group-composer > .composer-row .csend { width: 40px; padding-inline: 0; }
+  .group-composer > .composer-row .csend .i { display: block; }
+  .group-composer > .composer-row .csend span { display: none; }
+}
+@media (max-width: 369px) {
+  .group-composer .composer-row .cbtn.group-voice { width: 40px; padding: 0; }
+  .group-composer .group-voice .i { display: block; }
+  .group-composer .group-voice span { display: none; }
+  .group-composer.in-scene .composer-row .cbtn.wide { padding-inline: 6px; }
+  .stage-speaker-line { gap: 5px; }
+  #stage-dialogue #stage-activities { padding-inline: 8px; }
+}
 .group-activities { display:flex; align-items:center; justify-content:flex-start; gap:8px; padding:5px 16px 8px; }
 .group-activities .btn { display:inline-flex; min-height:38px; padding-inline:14px; gap:6px; font-size:13px; }
 .meeting-memories .sheet-body { display:grid; gap:12px; align-content:start; }
@@ -86,3 +102,8 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
   .group-activities { padding:4px 10px 6px; gap:5px; }
   .group-activities .btn { flex:1; padding-inline:5px; white-space:nowrap; font-size:12px; min-height:40px; }
 }
+.group-interval {
+  min-height:40px; max-width:48%; padding:6px 8px; border-radius:12px;
+  font:inherit; color:var(--sky-ink); background:var(--sky-paper, Canvas); border:1px solid var(--sky-line);
+}
+.group-interval:disabled { opacity:.64; }

@@ -285,6 +285,31 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
             return start.isoformat(), start + timedelta(days=2)
         raise ValueError(f"unsupported rate period: {period}")
 
+    def reserve_group_round(self, subject: str, room: str, minutes: int, *, now: datetime):
+        """Reserve both day caps and real elapsed gaps in one transaction.
+
+        'rolling' is a distinct bucket from the site-day key. A fixed 12-hour
+        retention horizon lets a longer interval take effect after a change.
+        Even a simultaneous request across a calendar boundary can't pass it.
+        """
+        limits = [("group_proactive", "day", 2), ("gpr:" + room, "day", 2 if minutes else 1)]
+        instant = now.astimezone(UTC)
+        expires = instant + timedelta(hours=12)
+        with self.begin() as db:
+            self._consume_limits(db, subject, limits, now)
+            for scope, gap in (("group_proactive", 30), ("gpr:" + room, minutes or 60)):
+                changed = db.execute(text("""
+                    INSERT INTO public_rate_limit (subject_hash,scope,bucket_start,count,expires_at)
+                    VALUES (:subject,:scope,'rolling',1,:expires)
+                    ON CONFLICT (subject_hash,scope,bucket_start) DO UPDATE
+                    SET expires_at=:expires
+                    WHERE public_rate_limit.expires_at<=:cutoff
+                    RETURNING count
+                """), {"scope": scope, "subject": subject, "expires": expires,
+                        "cutoff": expires - timedelta(minutes=gap)}).first()
+                if not changed:
+                    raise RateLimitExceeded("group_proactive", 1)
+
     def consume_limits(
         self,
         subject_hash: str,

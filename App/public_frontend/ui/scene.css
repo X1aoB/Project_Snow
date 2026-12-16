@@ -41,6 +41,16 @@
 .stage-dialogue-copy { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; min-width: 0; }
 /* 行号写死：没有旁白时，台词也要占满剩下的高度 */
 .stage-narration { grid-row: 2; } .stage-speech { grid-row: 3; }
+.stage-speaker-line .plate {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 30px;
+  padding: 4px clamp(10px, 3vw, 16px);
+  font-size: calc(15px * var(--fs));
+  line-height: 1.38;
+  white-space: nowrap;
+}
+.stage-speaker-line .round-meter { min-width: 0; text-align: right; line-height: 1.4; }
 .stage-speaker-line { grid-row: 1; display: flex; align-items: center; gap: 10px; min-height: 30px; } .stage-narration { max-height: 48px; overflow: hidden; margin-top: 7px; color: var(--ink-2); font-size: calc(14.5px * var(--fs)); line-height: 24px; } .stage-narration:empty { display: none; }
 .speaking-now { display: inline-flex; align-items: center; gap: 2px; height: 16px; color: var(--char-ink); font-size: 12px; font-weight: 600; } .speaking-now i { width: 3px; height: 8px; border-radius: 2px; background: currentColor; animation: sound .7s ease-in-out infinite alternate; } .speaking-now i:nth-child(2) { height: 14px; animation-delay: -.35s; } .speaking-now i:nth-child(3) { margin-right: 5px; }
 .stage-speech { min-height: 0; margin-top: 7px; overflow-y: auto; font-size: calc(18px * var(--fs)); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; } .stage-speech p { margin: 0; } .stage-speech.is-typing { display: flex; align-items: center; } .stage-speech .typing-dots { background: none; border: 0; padding: 4px 0; }

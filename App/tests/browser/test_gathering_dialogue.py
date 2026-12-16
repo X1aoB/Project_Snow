@@ -118,8 +118,10 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
       }).observe(document.body,{attributes:true,attributeFilter:['class'],subtree:true});
     """, fault)
     invite(me)
-    p.locator("#stage-speech").get_by_text("正在准备声音…").wait_for(timeout=6000)
+    p.locator("#stage-speech").get_by_text("正在说话中…").wait_for(timeout=6000)
     assert me.run("return !trace.acted.length && !trace.started.length && !document.querySelector('.gathering-actors [data-active=true]')")
+    assert me.run("return document.querySelector('#stage-dialogue').dataset.snowCharacter===value", FENNI)
+    assert "结束" not in p.locator(".round-meter").inner_text()
     if fault != "no-audio":
         outcome = me.until("return (trace.started.length || trace.acted.length) && trace")
         assert outcome["started"], (outcome["responses"], outcome["decoded"])
@@ -137,6 +139,7 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
     assert result["interrupted"] == int(fault=="stalled-clock")
     assert not p.locator("dialog[open]").count()
     assert site.count("voice") == (1 if fault=="no-audio" else 2)
+    p.locator(".round-meter", has_text="本轮发言结束").wait_for(timeout=6000)
 
 
 def test_solo_stage_follows_the_playing_sound_and_skips_only_when_asked(visitor, site):
@@ -165,6 +168,7 @@ def test_solo_stage_follows_the_playing_sound_and_skips_only_when_asked(visitor,
       };
       AudioContext.prototype.createBufferSource=function(){
         const source=make.call(this),start=source.start,stop=source.stop;
+        window.testClock = this;
         source.start=function(...args){beats.sound.push(performance.now()); start.apply(this,args);};
         source.stop=function(...args){beats.stops.push(performance.now()); stop.apply(this,args);};
         return source;
@@ -177,9 +181,27 @@ def test_solo_stage_follows_the_playing_sound_and_skips_only_when_asked(visitor,
     skip = p.locator('[data-stage-quick="skip"]')
     assert not skip.is_visible()
     me.say("等一下再出门")
-    p.locator("#stage-speech").get_by_text("正在准备声音…").wait_for()
+    p.locator("#stage-speech").get_by_text("正在说话中…").wait_for()
     assert me.run("return !beats.poses.length && !beats.sound.length")
     me.until("return beats.sound.length && beats.mouth.some(row=>row[0])")
+    # Simulate a WebView which has already interrupted the audio device
+    # when it tells the page it is hidden, then restores from a frozen tab.
+    assert me.run("""await testClock.suspend();
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        document.dispatchEvent(new Event('freeze'));
+        const t=testClock.currentTime;
+        await wait(250);
+        const quiet=!beats.mouth.at(-1)[0] && testClock.currentTime === t;
+        window.resumeAt = performance.now();
+        delete document.hidden;
+        document.dispatchEvent(new Event('resume'));
+        window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        document.dispatchEvent(new Event('visibilitychange'));
+        return quiet;""")
+    me.until("return beats.mouth.some(([opened,t])=>opened && t>resumeAt)")
+    assert me.run("return beats.sound.length===1 && !beats.stops.length")
     p.locator("#stage-dialogue").dispatch_event("click")
     me.until("return beats.stops.length && !host.busy()")
     report = me.run("return beats")

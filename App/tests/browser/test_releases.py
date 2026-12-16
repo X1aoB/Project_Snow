@@ -92,7 +92,7 @@ def test_records_go_from_1_4_1_to_this_release_and_back(visitor, pages, released
 def test_the_built_pages_name_every_script_after_its_content(visitor, pages, tmp_path):
     for part in PARTS:
         shutil.copytree(APP / part, tmp_path / part)
-    fingerprint(tmp_path)
+    assets = fingerprint(tmp_path)["assets"]
     pages(tmp_path)
     # The reload right after opening can cut off the question where she is: asked afresh (410) or still in progress (409).
     me = visitor(expected=("410 /public/v2/scene/action", "409 /public/v2/scene/action"))
@@ -100,6 +100,12 @@ def test_the_built_pages_name_every_script_after_its_content(visitor, pages, tmp
     me.page.on("request", lambda request: loaded.append(re.sub(r"^https?://[^/]+|\?.*$", "", request.url)))
     me.page.reload()
     me.started()
+    # async bootstrap and main script must share one module graph even after
+    # fingerprinting. A second URL turns the warm-up into duplicate downloads.
+    for resource in ("/modules/first-screen.mjs", "/app.js", "/ui/groups.css"):
+        assert loaded.count(assets[resource]) == 1
+    for resource in ("/public/v1/config", "/public/v1/characters"):
+        assert loaded.count(resource) == 1
     me.run("await host.openCharacter(value)", LIFU)
     me.connect()
     me.say("打包以后也能说话")

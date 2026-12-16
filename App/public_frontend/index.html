@@ -26,7 +26,7 @@
     <link rel="apple-touch-icon" sizes="192x192" href="/shared/brand/xiaoji-icon-192.png" />
     <link rel="stylesheet" href="/sky.css" />
     <link rel="stylesheet" href="/statistics/notice.css" />
-    <link rel="modulepreload" href="/app.js" />
+    <link rel="modulepreload" href="/app.js" fetchpriority="high" />
     <link rel="modulepreload" href="/modules/runtime.js" />
     <link rel="modulepreload" href="/dialogue-context.js" />
     <link rel="modulepreload" href="/ui/dom.js" />
@@ -34,11 +34,13 @@
     <link rel="modulepreload" href="/ui/interaction.js" />
     <link rel="modulepreload" href="/ui/voice-access.js" />
     <link rel="modulepreload" href="/modules/reply-pace.mjs" />
+    <link rel="modulepreload" href="/modules/proactive-clock.mjs" />
     <link rel="modulepreload" href="/modules/character-stage/framing.mjs" />
     <link rel="modulepreload" href="/ui/account-space.js" />
     <link rel="modulepreload" href="/modules/character-stage/wardrobe-source.mjs" />
     <link rel="preload" href="/public/v1/config" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="/public/v1/characters" as="fetch" crossorigin="anonymous" />
+    <script type="module" async src="/modules/first-screen.mjs"></script>
   </head>
   <body>
     <svg hidden aria-hidden="true"><symbol id="i-outfit" viewBox="0 0 24 24"><path d="M9.5 5.5a2.5 2.5 0 1 1 3.7 2.2C12.4 8.15 12 8.5 12 9.5v1L2.8 16a1.55 1.55 0 0 0 .8 2.9h16.8a1.55 1.55 0 0 0 .8-2.9L12 10.5"/></symbol></svg>
@@ -47,7 +49,7 @@
     <div id="chat-app" class="app" data-view="home" data-channel="text">
       <aside id="contact-panel" class="pane list" aria-label="消息">
         <header class="list-head">
-          <button id="go-home" class="brand" type="button" title="回到首页" aria-label="小吉终端，回到首页"><img src="/shared/brand/xiaoji-icon-192.png" alt="" width="32" height="32" /><strong>小吉终端</strong><span class="brand-home"><svg class="i" aria-hidden="true"><use href="#i-home" /></svg>首页</span></button>
+          <button id="go-home" class="brand" type="button" title="回到首页" aria-label="小吉终端，回到首页"><img src="/shared/brand/xiaoji-icon-64.png" alt="" width="32" height="32" /><strong>小吉终端</strong><span class="brand-home"><svg class="i" aria-hidden="true"><use href="#i-home" /></svg>首页</span></button>
           <button id="create-group" class="ib" type="button" aria-label="新建群聊或发起小聚" title="新建群聊或发起小聚" aria-haspopup="menu" hidden><svg class="i" aria-hidden="true"><use href="#i-plus" /></svg></button>
           <button id="close-communicator" class="ib" type="button" aria-label="收起通讯器，回到她身边" title="收起通讯器" hidden><svg class="i" aria-hidden="true"><use href="#i-back" /></svg></button>
         </header>
@@ -117,7 +119,7 @@
         </section>
 
         <div id="arrival-curtain" class="arrival-curtain" role="status" aria-live="polite" hidden>
-          <div class="curtain-card"><span class="curtain-face"><img src="/shared/brand/xiaoji-icon-192.png" alt="" width="76" height="76" decoding="async" /></span><strong class="curtain-where"></strong><span class="curtain-road" aria-hidden="true"><i></i></span><small class="curtain-note"></small></div>
+          <div class="curtain-card"><span class="curtain-face"><img src="/shared/brand/xiaoji-icon-192.png" loading="lazy" alt="" width="76" height="76" decoding="async" /></span><strong class="curtain-where"></strong><span class="curtain-road" aria-hidden="true"><i></i></span><small class="curtain-note"></small></div>
         </div>
 
         <form id="composer" class="composer" autocomplete="off">

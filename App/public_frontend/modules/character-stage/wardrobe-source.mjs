@@ -48,15 +48,32 @@ export async function loadLook(root, item, characterId, tier, signal) {
   } finally { source.dispose(); }
 }
 
-export async function readWardrobe(config, storage, signal) {
+// The manifest is shared static data. Only the later readWardrobe call may
+// resolve the selected looks from the active account's storage.
+const catalogues = new WeakMap();
+export function warmWardrobe(config) {
+  if (config?.wardrobe && !catalogues.has(config)) {
+    const pending = catalogue(config);
+    catalogues.set(config, pending);
+    pending.catch(() => {}); // Consume this exact attempt once, including errors.
+  }
+}
+async function catalogue(config, signal) {
   const local = hasLocalWardrobe(config);
   const {base, manifest} = (local ? config.local_wardrobe : config?.wardrobe) || {};
   const match = typeof base === "string" && (local ? BASE : RELEASE).exec(base);
   if (!match) throw Error("wardrobe_not_local");
   const root = new URL(base, location.origin).href;
   const catalog = await json(root, manifest, signal);
+  return {root, catalog, version:match[1]};
+}
+
+export async function readWardrobe(config, storage, signal) {
+  const pending = !signal && catalogues.get(config);
+  catalogues.delete(config);
+  const {root, catalog, version} = await (pending || catalogue(config, signal));
   const all = new Map(), selected = new Map(), keys = new Set(), previews = new Map();
-  if (catalog.schema !== "snow.local-wardrobe/1" || catalog.version !== match[1] ||
+  if (catalog.schema !== "snow.local-wardrobe/1" || catalog.version !== version ||
       Object.keys(catalog.characters).length !== 22) throw Error("wardrobe_catalog");
   for (const [cid, outfits] of Object.entries(catalog.characters)) {
     if (!CID.test(cid) || !Array.isArray(outfits) || outfits.length < 1 || outfits.length > 32)

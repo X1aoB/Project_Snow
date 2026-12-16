@@ -22,6 +22,7 @@ from .voice_marks import speaking
 from .public_contracts import (LetterRequest, ProactiveConsentRequest, ProactiveMessageRequest,
                                ProactivePreferenceRequest, StatePayload)
 from .public_knowledge import CharacterIdentityCatalog
+from . import speech_time
 from .public_providers import ProviderRequestError, provider_spec, relay_provider_spec, simple_completion
 from .public_security import PublicSecurityError, verify_state
 from .proactive_store import LETTER_GAP, LETTER_LIMIT, VISIT
@@ -32,7 +33,6 @@ from .session_context import (_sign, _verify, verify_session_context,
 
 NOTICE_VERSION, LETTER_NOTICE_VERSION = "proactive-cost-2", "proactive-cost-3"
 SITE_TIME = ZoneInfo("Asia/Hong_Kong")
-PERIODS = ((23, "深夜"), (19, "夜晚"), (17, "黄昏"), (11, "午后"), (8, "上午"), (5, "清晨"), (0, "深夜"))
 _CONSENT_DOMAIN = b"project-snow-proactive-cost-consent-1\x00"
 _CHARACTER_IDENTITY = CharacterIdentityCatalog()
 # Durations the user may pick for how long one cost confirmation stays valid.
@@ -161,8 +161,9 @@ class ProactiveMessageService:
 
     @staticmethod
     def letter_brief(payload, presence):
-        hour = datetime.now(SITE_TIME).hour if payload.local_hour is None else payload.local_hour
-        period = next(name for start, name in PERIODS if hour >= start)
+        local = speech_time.local_now()
+        hour = local.hour if local else payload.local_hour
+        period = speech_time.period(datetime.now(SITE_TIME).hour if hour is None else hour)
         past = "\n".join(("他：" if turn.role == "user" else "你：") + turn.content[:200]
                          for turn in payload.recent_history if turn.content)
         return ("这是你主动找他聊天，不是回复他的某句话。",
@@ -192,11 +193,15 @@ class ProactiveMessageService:
         return json.dumps(address, ensure_ascii=False) + "\n" + profile
 
     async def generate(self, payload, brief, spec, api_key, *, on_publication):
-        what, how, event = brief
         character = next(item for item in MVP_CHARACTERS if item.character_id == payload.character_id)
         profile = await asyncio.to_thread(self._tone_reference, payload.character_id)
+        if isinstance(payload, LetterRequest) and speech_time.quiet_now():
+            return {"status": "failed", "content_blocks": [], "model_called": False,
+                    "usage": {"provider_calls": 0, "total_tokens": None}, "terminal_error": "proactive_quiet"}
+        what, how, event = brief() if callable(brief) else brief
+        now = speech_time.local_now() or datetime.now(SITE_TIME)
+        today = _CHARACTER_IDENTITY.today(payload.character_id, now)
         on_publication()
-        today = _CHARACTER_IDENTITY.today(payload.character_id, datetime.now(SITE_TIME))
         occasion = "，也是你的生日" if today["own_birthday_today"] else ""
         content, raw_usage = await simple_completion(spec, api_key, payload.model,
             system_prompt=(f"你是《尘白禁区》的{character.display_name}。对方的身份是分析员，此处仅作第三人称身份说明。"
@@ -208,7 +213,7 @@ class ProactiveMessageService:
                 f"{how}"
                 f"你的基本情况（{_CHARACTER_IDENTITY.facts_text(payload.character_id)}）和今天的日期"
                 f"（{today['date']}{today['weekday']}{occasion}）只用来避免说错，不必提起。"
-                "以下已审阅资料仅供语气参考：" + profile),
+                "以下已审阅资料仅供语气参考：" + profile + speech_time.note(now)),
             user_prompt=event,
             max_tokens=400, timeout=120, client=self.http, reasoning_effort=payload.reasoning_effort,
             max_provider_http_calls=1)
@@ -387,6 +392,8 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             except (PublicSecurityError, ValueError) as exc:
                 raise _error("invalid_proactive_authorization") from exc
             await require_enabled(subject, kind.channel)
+            if kind.background and speech_time.quiet_now():
+                raise _error("proactive_quiet", 409)
             status, _ = await kind.claim(cache_id, subject, digest, payload, prepared)
             if status == "existing":
                 existing = await lookup()
@@ -404,7 +411,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 publication_started = True
             try:
                 generated = await service.generate(payload.model_copy(update={"reasoning_effort": effort}),
-                    kind.brief(payload, prepared), spec, str(claims["api_key"]), on_publication=mark_publication)
+                    lambda: kind.brief(payload, prepared), spec, str(claims["api_key"]), on_publication=mark_publication)
             except SubscriptionError as exc:
                 generated = {"status": "unknown" if exc.submitted else "failed", "content_blocks": [],
                     "usage": {"provider_calls": 1 if exc.submitted else 0, "total_tokens": None},

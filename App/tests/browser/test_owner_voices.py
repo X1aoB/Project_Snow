@@ -32,8 +32,8 @@ def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, p
     cast.get_by_text("芬妮", exact=True).click()
     assert page.locator(".voice-work").get_by_role("button", name="使用中").count() == 1
     cast.get_by_text("里芙", exact=True).click()
-    auto = page.get_by_role("switch", name="本页允许自动合成")
-    expect(auto).to_have_attribute("aria-checked", "false")
+    auto = page.get_by_role("switch", name="自动合成语音")
+    expect(auto).to_have_attribute("aria-checked", "true")
     audition = page.get_by_role("button", name="试听另一声线")
     audition.click()
     page.get_by_role("button", name="确认合成").wait_for()
@@ -53,15 +53,20 @@ def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, p
     me.until("return host.state.account.private_voice.voices[value.id].kept === value.alias", {"id": LIFU, "alias": B})
     assert not vendor.calls
     assert not me.run("return JSON.stringify(host.state.account).includes(value)", SECRET_PREFIX)
-    auto.click()
-    page.get_by_role("button", name="同意并开启").click()
-    me.until("const { autoAllowed } = await import('/ui/voices.js'); return autoAllowed(host)")
+    with page.expect_response("**/public/v2/account/voice-auto") as change:
+        auto.click()
+    assert change.value.status == 200
+    me.until("return !window.projectSnowVoice.automatic()")
+    assert not page.locator("dialog[open]").count()
     assert not vendor.calls
     page.reload()
     me.until("return host.state.account?.private_voice?.voices[value.id].kept === value.alias", {"id": LIFU, "alias": B})
     me.until("return window.__projectSnowTest.firstScreenSettled() && !!window.projectSnowVoice && !host.busy()")
     expect(auto).to_be_enabled()
     expect(auto).to_have_attribute("aria-checked", "false")
+    with page.expect_response("**/public/v2/account/voice-auto"):
+        auto.click()
+    me.until("return window.projectSnowVoice.automatic()")
     assert not vendor.calls
     audition.click()
     with page.expect_response("**/public/v2/voices/private/preview") as sent:
@@ -120,7 +125,8 @@ def test_same_owner_can_hear_each_group_reply_after_sync_without_another_confirm
     group_id = me.run("return host.groups().selectedId")
     me.until("return !host.busy()")
     me.run(SYNC)
-    assert not vendor.calls  # No page-wide automatic speech consent.
+    me.until("return !document.querySelector('.voice-note.loading, .voice-note.recording')")
+    assert len(vendor.calls) == 2  # Each new reply is made once before it can be heard.
     other = visitor(phone=True)
     preview(other)
     fill_in(other, name)
@@ -131,14 +137,25 @@ def test_same_owner_can_hear_each_group_reply_after_sync_without_another_confirm
         notes = page.locator(".group-surface .voice-note")
         expect(notes).to_have_count(2)
         for line in range(2):
-            with page.expect_response("**/public/v2/voices/private/speak", timeout=5200) as reply:
-                notes.nth(line).click()
-            assert reply.value.status == 200
+            if not index:
+                notes.nth(line).click()  # Reuses the recording made here at receipt.
+            else:
+                with page.expect_response("**/public/v2/voices/private/speak", timeout=5200) as reply:
+                    notes.nth(line).click()
+                assert reply.value.status == 200
             assert not page.locator("dialog[open]").count()
             device.until("return !document.querySelector('.voice-note.loading,.voice-note.on')")
         assert len(vendor.calls) == (index + 1) * 2
         notes.nth(0).click()
         device.until("return !document.querySelector('.voice-note.loading,.voice-note.on')")
+        assert len(vendor.calls) == (index + 1) * 2
+        device.run("""window.replays=0; const start=AudioBufferSourceNode.prototype.start;
+            AudioBufferSourceNode.prototype.start=function(...args){++window.replays;return start.apply(this,args)};
+            host.openDrawer('transcript-panel')""")
+        expect(page.locator("#transcript-content .replay-speech")).to_have_count(2)
+        page.locator("#transcript-content .replay-speech").last.click()
+        device.until("return window.replays === 1")
+        device.run("host.closeDrawers()")
         assert len(vendor.calls) == (index + 1) * 2
 
     me.run("await host.openCharacter(value)", LIFU)
@@ -187,10 +204,10 @@ def test_new_owner_line_uses_the_final_displayed_punctuation(visitor, site, monk
         page.locator("#arrival-curtain").wait_for(state="hidden")
         me.until("return !host.busy()")
     me.run("host.go('page','voices')")
-    auto = page.get_by_role("switch", name="本页允许自动合成")
-    auto.click()
-    page.get_by_role("button", name="同意并开启").click()
-    me.until("const {autoAllowed}=await import('/ui/voices.js');return autoAllowed(host)")
+    auto = page.get_by_role("switch", name="自动合成语音")
+    expect(auto).to_have_attribute("aria-checked", "true")
+    assert not page.locator("dialog[open]").count()
+    baseline = len(vendor.calls)
     me.run("host.go('chat');window.projectSnowVoice.prime()")
     if not face:
         page.locator("#toggle-voice-ask").click()
@@ -236,6 +253,13 @@ def test_new_owner_line_uses_the_final_displayed_punctuation(visitor, site, monk
         me.until("return times.length===2")
         assert me.run("return times[1]-times[0]") > 2650
     me.until("return !host.busy()")
-    assert len(vendor.calls) == 1
-    assert vendor.calls[0][2] == me.run("""return (await host.messagesOf(value)).filter(m=>m.role==='assistant').at(-1)
+    if face:
+        me.run("host.openDrawer('transcript-panel')")
+        last = page.locator("#transcript-content .replay-speech").last
+        expect(last).to_be_enabled()
+        last.tap()
+        me.until("return times.length >= 3")
+        me.run("host.closeDrawers()")
+    assert len(vendor.calls) == baseline + 1
+    assert vendor.calls[-1][2] == me.run("""return (await host.messagesOf(value)).filter(m=>m.role==='assistant').at(-1)
         .contentBlocks.filter(b=>['speech','message'].includes(b.type)).map(b=>b.text).join('\\n')""", FENNI)

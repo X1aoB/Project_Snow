@@ -33,9 +33,9 @@ def direct_names(sentence, registry):
         return []
     choices = "|".join(re.escape(n) for n in sorted(names, key=lambda n: (-len(n), n)))
     join = r"(?:和|跟|与|还有|以及|、)"
-    call = re.compile(r"(?P<name>" + choices + r")(?=[啊呀呢，,。：:!！?？、\s]|你|请|来|先|说说|觉得|帮我|要不要|都来|" + join + r"|$)")
+    call = re.compile(r"(?P<name>" + choices + r")(?=[啊呀呢，,。：:!！?？、\s]|你|请|来|先|说说|讲讲|怎么看|回答|觉得|帮我|要不要|都来|" + join + r"|$)")
     found, consumed = [], -1
-    for start in re.finditer(r"(?:^|[\s。！？，、,!?＠@：:；;])(?:请问|请|那就|再请|还有|然后是)?", sentence):
+    for start in re.finditer(r"(?:^|[\s。！？，、,!?＠@：:；;])(?:请问|请|那就|再请|还有|然后是|想听听|想听|我想听听|我想听|点名|我点名|让|先听|那)?", sentence):
         at = start.end()
         if at < consumed:
             continue
@@ -119,13 +119,21 @@ def greeting(data):
             and data.get("topic") == "小聚开场，和刚到的大家打声招呼")
 
 
+def natural_targets(data, registry, scope):
+    """Named people and direct quotes, with the existing short @all rotation."""
+    targets = priority(data, registry, scope)
+    if re.search(r"[@＠]所有人", unquoted(message(data["content_blocks"]))):
+        return targets[:3]
+    return targets
+
+
 def speaker_prompt(data, cid, registry, available, previous):
     preferred = addresses().get(cid)
     together = data["communication_channel"] == "in_person"
     opening = ("大家就在同一个地方，能听到彼此说话。priority 是分析员转向或叫到的人，按顺序回应。"
                "像当面交谈，别说收到消息、上线、通知或赶过来，也不用再打招呼。"
                if together and not greeting(data) else "大家就在同一个地方，能听到彼此说话。" if together else
-               "在场的人都能看到同一条聊天。@ 只是优先请她接话，不代表整段都在对她说。")
+               "在场的人都能看到同一条聊天。被点名必须亲自接话，只答对你说的部分。")
     note = (opening +
             "clauses 里 to 为空的句子按语义判断对象，面向大家的话谁都可以接，"
             "引用是接着一条旧消息说话。没被问到的事不要代答，也别逐句照单全收。"
@@ -143,10 +151,13 @@ def speaker_prompt(data, cid, registry, available, previous):
     own.extend(message(line["content_blocks"]) for line in previous if line["speaker"] == cid)
     note += direction(registry[cid]["name"], message(data["content_blocks"]), own, scene=data["communication_channel"])
     if greeting(data):
-        note += "刚见面，主动招呼在场的人，接住前一位的招呼或先开口。不要重复报到、点名或等分析员先说。"
+        note += ("大家刚在 gathering_location 见面。第一位从这里能做的小事主动招呼，之后自然接上同伴刚刚的提议。"
+                 "不要带入主动来信、私聊或上次小聚的话题。别轮流报到、念地名或等分析员提问。")
     if preferred:
         note += f"直接称呼用户时用「{preferred}」，无需每条都加，和同伴交谈不套用这个称呼。"
-    addressed = priority(data, registry, available)
+    addressed = natural_targets(data, registry, available)
+    if cid in addressed:
+        note += "分析员叫到了你。用自己的话直接回应，不能只写动作或把发言让给别人。"
     body = message(data["content_blocks"])
     clauses = address_parts(body, registry, available)
     if together:
@@ -162,6 +173,12 @@ def speaker_prompt(data, cid, registry, available, previous):
 
 def parse_line(raw, cid):
     """Remove the optional suggestion before the normal author and evidence guard."""
+    # Only unwrap an entire, single fenced object. Never salvage a fragment
+    # or reattribute another speaker. All normal guards run on the result.
+    if isinstance(raw, str) and raw.lstrip().startswith("```"):
+        wrapped = re.fullmatch(r"\s*```(?:json)?\s*(\{.*\})\s*```\s*", raw, re.I | re.S)
+        if wrapped and raw.count("```") == 2:
+            raw = wrapped[1]
     try:
         value = json.loads(raw)
     except (TypeError, ValueError):

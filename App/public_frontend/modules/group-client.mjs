@@ -6,14 +6,14 @@ function safeError(value,fallback='invalid_response') {
   return Object.assign(Error(code),{retryAfterSeconds:Math.min(86400,Math.max(0,Number(value?.retry_after_seconds)||0)),
     usage:value?.usage && (Array.isArray(value.usage.calls) || value.usage.kind === "group_summary") ? value.usage : null});
 }
-export async function groupRequest(snapshot,{credential='',recovery=false,fetcher=fetch,signal,onEvent=()=>{},timeoutMs=120000}={}) {
+export async function groupRequest(snapshot,{credential='',recovery=false,clockHeaders={}, fetcher=fetch,signal,onEvent=()=>{},timeoutMs=120000}={}) {
   const controller=new AbortController(),abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});
   if(signal?.aborted)controller.abort();let timer;
   const restartTimer=()=>{clearTimeout(timer);timer=setTimeout(abort,timeoutMs);};restartTimer();
   try {
     const body=wire(snapshot,credential,recovery);if(bytes(body)>requestByteLimit(snapshot.envelope.protocol))throw Error('request_too_large');
     const response=await fetcher(snapshot.endpoint,{method:'POST',credentials:'same-origin',signal:controller.signal,
-      headers:{'Content-Type':'application/json',...(recovery?{'X-Snow-Recovery-Only':'1'}:{})},body:JSON.stringify(body)});
+      headers:{'Content-Type':'application/json',...(recovery?{'X-Snow-Recovery-Only':'1'}:clockHeaders)},body:JSON.stringify(body)});
     if(!response.ok){let payload;try{payload=await response.json();}catch{}throw safeError(payload?.detail,'request_failed');}
     if(snapshot.envelope.summary){
       const result=await response.json(),d=snapshot.envelope.summary;
@@ -121,19 +121,24 @@ export class GroupClient {
     if(!this.host.isWriter()||this.active)throw Error('subject_generation_busy');
     return await this.host.withNetwork(async()=>{
       const state=await this.store.state(groupId),group=state.groups.find(g=>g.groupId===groupId);if(!group)throw Error('group_missing');
+      if(input.revision!=null && input.revision!==group.membershipRevision)throw Error('membership_changed');
       const context=this.host.context(group);if(!context.credential)throw Error('credential_invalid');
       const guardMeeting = () => {
-        if (context.natural && group.createdFromGathering && (!input.gathering || !this.host.liveGathering?.(groupId,input.gathering.id))) throw Error('gathering_closed');
+        if (context.natural && (group.createdFromGathering || input.revision!=null && input.gathering) &&
+            (!input.gathering || !this.host.liveGathering?.(groupId,input.gathering.id,input.gathering.participants))) throw Error('gathering_closed');
       };
       guardMeeting();
       context.v2 = context.v2 === true || this.host.capability()?.versions?.includes(2) === true;
-      if(context.v2 && this.host.memoryContext) context.memories = await this.host.memoryContext(group,input);
-      const rounds=completeRounds(state.messages,state.records);
-      const history=context.natural&&!input.gathering?rounds.filter(turn=>turn.communication_channel==='text'):rounds;
-      const snapshot=await freezeDaySnapshot(chatSnapshot(group,history,context,input));
+      if(context.v2 && !input.opening && input.trigger!=="proactive" && !(input.trigger==="continue" && input.topic?.startsWith("刚结束")) && this.host.memoryContext) context.memories = await this.host.memoryContext(group,input);
+      const meeting=context.natural&&input.gathering;
+      const records=meeting?state.records.filter(r=>r.snapshot?.envelope?.chat?.gathering_id===meeting.id):state.records;
+      const rounds=input.opening?[]:completeRounds(state.messages,records);
+      const history=context.natural&&!meeting?rounds.filter(turn=>turn.communication_channel==='text'):rounds;
+      const localGroup=meeting?{...group,summary:""}:group;
+      const snapshot=await freezeDaySnapshot(chatSnapshot(localGroup,history,context,input));
       guardMeeting();
       if(input.reserveRound) await input.reserveRound(snapshot.envelope.chat.request_id);
-      const record=await this.store.begin(snapshot, { voiceMembers: input.voiceMembers });
+      const record=await this.store.begin(snapshot, { voiceMembers: input.voiceMembers, revision:input.revision });
       try { guardMeeting(); }
       catch (error) {
         // The user left while IndexedDB was writing. No generation was submitted.
@@ -142,7 +147,7 @@ export class GroupClient {
         return null;
       }
       const result=await this.execute(record,false,context.credential);
-      if(result&&result.disposition!=='stopped'&&!(context.natural&&group.createdFromGathering))this.scheduleSummary(groupId);return result;
+      if(result&&result.disposition!=='stopped'&&input.trigger!=='proactive'&&!(context.natural&&group.createdFromGathering))this.scheduleSummary(groupId);return result;
     });
     } finally {this.armSummary();}
   }
@@ -189,6 +194,7 @@ export class GroupClient {
       do {
         const assembler=record.operation==='chat'?new GroupAssembler(record):null;
         result=await groupRequest(record.snapshot,{credential,recovery,fetcher:this.fetcher,signal:controller.signal,timeoutMs:this.requestTimeoutMs,
+          clockHeaders:!recovery&&record.operation==='chat'?this.host.clockHeaders?.(record.snapshot.envelope.chat):{},
           onEvent:async(event,value)=>{
             const utterances=assembler.accept(event,value);
             if(event==='progress'){this.emit('progress',{record,phase:value.phase});return;}

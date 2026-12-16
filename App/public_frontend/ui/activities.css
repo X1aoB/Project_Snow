@@ -123,12 +123,12 @@ dialog.sheet.activity-sheet { width:min(580px,calc(100vw - 28px)); margin-inline
 .timeline:has(.play-chat-feed) > .greet { display:none !important; }
 #talk:has(.play-chat-feed) .timeline > :not(.play-chat-feed) button { pointer-events:none; }
 .play-chat-controls { display:grid; gap:6px; min-width:0; max-height:min(42dvh,360px); overflow:auto; overscroll-behavior:contain; }
-.play-chat-bar,.play-after,.play-chat-choices,.play-chat-pager { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.play-chat-bar,.play-chat-choices,.play-chat-pager { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
 .play-chat-bar { gap:6px; font-size:14px; }
-.play-chat-bar strong,.play-after > span { color:var(--sky-ink); }
-.play-chat-bar small,.play-after > span { margin-right:auto; }
-.play-after,.play-chat-note { font-size:13px; line-height:1.56; overflow-wrap:anywhere; }
-.play-chat-bar .link,.play-after .link { min-height:36px; padding-inline:5px; font-size:13px; }
+.play-chat-bar strong { color:var(--sky-ink); }
+.play-chat-bar small { margin-right:auto; }
+.play-chat-note { font-size:13px; line-height:1.56; overflow-wrap:anywhere; }
+.play-chat-bar .link { min-height:36px; padding-inline:5px; font-size:13px; }
 .play-chat-choices { gap:6px; }
 .play-chat-choices .btn { min-height:38px; white-space:normal; height:auto; max-width:100%; padding:7px 12px; overflow-wrap:anywhere; }
 .play-chat-feed { display:flex; flex-direction:column; gap:14px; padding-block:9px 6px; }
@@ -154,3 +154,15 @@ dialog.sheet.activity-sheet { width:min(580px,calc(100vw - 28px)); margin-inline
 
 .encounter-strip .btn { min-height:38px; }
 @media(max-width:480px) { .encounter-strip { gap:5px; font-size:13px; } .encounter-strip .btn { padding:5px 9px; } }
+
+.play-audio:empty { display:none; }
+.play-audio .replay-speech { min-height:36px; padding:5px 8px; font-size:13px; }
+.play-chat-stage .stage-speaker-line { flex-wrap:wrap; gap:5px; }
+.play-chat-feed .replay-speech { align-self:flex-start; }
+.play-chat-feed .speaking .message-avatar { box-shadow:0 0 0 3px var(--sky-accent); border-radius:50%; }
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion-level=off]) .play-chat-feed .speaking .message-avatar {
+    animation:game-speaker-pulse .78s ease-in-out infinite alternate;
+  }
+  @keyframes game-speaker-pulse { from { transform:scale(1) } to { transform:scale(1.06) } }
+}

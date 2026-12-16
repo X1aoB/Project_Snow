@@ -244,7 +244,7 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
         // In a narrow three-person view, stagger the rows so an expressive
         // hand never crosses a neighbour's face. Keep the speaking cue.
         const stagger = gathering && framing === "gathering" && !reviewClock && order.length === 3 && height > width;
-        const speaker = snapshot.characters?.find(c => c.eventKey)?.characterId;
+        const speaker = snapshot.characters?.find(c => c.eventKey || c.focused)?.characterId;
         const layer = actor => stagger && order[1] === actor.characterId ? -1 : Number(actor.characterId === speaker);
         for (const actor of [...actors.values()].sort((a, b) => layer(a) - layer(b))) {
             const { skeleton, state, bounds } = actor;

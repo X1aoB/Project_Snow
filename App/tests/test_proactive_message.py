@@ -129,6 +129,26 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.detail["code"], code)
         return error.exception.status_code
 
+    async def test_queued_invitation_uses_fresh_local_hour_and_respects_quiet(self):
+        from backend.snow_app import speech_time
+
+        token = speech_time.request_clock.set(speech_time.from_headers(
+            {"X-Snow-Time-Zone": "America/New_York", "X-Snow-Quiet": "23:00-08:00"}))
+        try:
+            with patch.object(speech_time, "utc_now", return_value=datetime.fromisoformat("2026-12-16T12:59:59Z")):
+                self.assertEqual(await self.refuse_letter("proactive_quiet", local_hour=18), 409)
+                self.provider.assert_not_called()
+            self.provider.return_value = ("早上好！", {"total_tokens": 8})
+            with patch.object(speech_time, "utc_now", return_value=datetime.fromisoformat("2026-12-16T13:00:00Z")):
+                _, letter = await self.letter(local_hour=18)
+                self.assertEqual((await letter)["status"], "completed")
+            call = self.provider.call_args.kwargs
+            self.assertIn("现在是上午", call["user_prompt"])
+            self.assertIn("2026-12-16 星期三 08:00 UTC-0500", call["system_prompt"])
+            self.assertNotIn("黄昏", call["user_prompt"])
+        finally:
+            speech_time.request_clock.reset(token)
+
     async def test_a_letter_is_one_call_about_this_moment_and_replays_exactly(self):
         self.provider.return_value = ("观景区的雪刚停，你要不要过来看看？", {"total_tokens": 30})
         payload, sending = await self.letter(recent_history=[{"role": "user", "content": "昨天那本书看完了吗？"},

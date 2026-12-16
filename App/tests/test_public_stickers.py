@@ -311,7 +311,7 @@ class PublicStickerCatalogTests(TestCase):
             diagnostics=ordinary,
         )
         self.assertEqual(ordinary["sticker_probability_tier"], "ordinary")
-        self.assertEqual(ordinary["sticker_probability"], 0.08)
+        self.assertEqual(ordinary["sticker_probability"], 0.40)
         playful = {}
         service.sticker_candidates(
             request_id="playful-request",
@@ -320,7 +320,7 @@ class PublicStickerCatalogTests(TestCase):
             diagnostics=playful,
         )
         self.assertEqual(playful["sticker_probability_tier"], "emotional")
-        self.assertEqual(playful["sticker_probability"], 0.25)
+        self.assertEqual(playful["sticker_probability"], 0.70)
         cooldown = {}
         history = [
             {"role": "assistant", "content_blocks": [{"type": "sticker", "asset_id": "own0001"}]},
@@ -348,6 +348,5 @@ class PublicStickerCatalogTests(TestCase):
             diagnostics=recent,
         )
         self.assertTrue(candidates)
-        self.assertNotIn("other001", {item["asset_id"] for item in candidates})
-        self.assertNotIn("generic1", {item["asset_id"] for item in candidates})
-        self.assertNotEqual(candidates[0]["asset_id"], "own0001")
+        self.assertEqual({"other001", "generic1", "own0002"}, {item["asset_id"] for item in candidates})
+        self.assertNotIn("own0001", {item["asset_id"] for item in candidates})

@@ -92,7 +92,7 @@ def test_real_pairing_and_two_published_turns_only(visitor, site):
     assert second["published"] == ["合成样例，晴天。", "第一位的回答。"]
     assert "这份草稿" not in str(first) + str(second)
     panel.get_by_text("已调用 2 次", exact=True).wait_for()
-    panel.get_by_role("button", name="结束并继续聊", exact=True).click()
+    panel.get_by_role("button", name="结束本局", exact=True).click()
     assert p.locator(".group-composer textarea[aria-label]").first.input_value() == "这份草稿不能交给活动"
     assert not site.spent
 
