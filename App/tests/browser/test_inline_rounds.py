@@ -74,6 +74,7 @@ def test_group_round_changes_neither_group_nor_private_history(visitor, site, ph
     assert ordinary.input_value() == "老群的未发草稿"
     start_group(me, FENNI, MIYA)
     second = me.run("return host.groups().selectedId")
+    assert second and second != first
     assert not room.count() and not ordinary.input_value()
     me.run("return host.openGroup(value)", first)
     p.locator(".start-games").click()

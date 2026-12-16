@@ -40,9 +40,11 @@ export async function openEditor(context, item = null, seed = []) {
     save.disabled = true;
     void attempt(async () => {
       const ids = [...chosen], saved = group ? await client.store.edit(group.groupId, ids, title.value) : await client.store.create(newGroup(ids, nameOf, title.value));
+      // Publish the saved roster before dismissing the editor. The new room
+      // can then own the very first visible frame and keystroke.
+      await client.refresh();
       dialog.close();
       if (!group) await context.open(saved.groupId);
-      await client.refresh();
     }).finally(changed);
   } }, h("label.field", {}, title), people(context, host.characters().map(character => character.character_id), chosen, { changed }), note);
   save.setAttribute("form", form.id);

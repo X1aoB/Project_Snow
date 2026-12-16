@@ -29,6 +29,7 @@ def lose_answer(page, path, times=1):
 
 def test_a_conversation_survives_a_reload_and_the_key_is_never_stored(visitor):
     me = visitor()
+    me.scene_settled()  # The rapid navigation test below covers an interrupted initial scene read.
     me.run("await host.openCharacter(value)", LIFU)
     me.connect()
     me.say("今天下雪了")

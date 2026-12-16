@@ -139,7 +139,7 @@ async function aboutPage(host) {
   if (feed) { markUpdateRead(feed, host.localPreferences); host.state.update = null; }
   if (statistics) statistics.hidden = !statistics.childElementCount;
   return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
-    group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
+    group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.filter(line => drawOffered(host) || !line.startsWith("角色声音 · ")).map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
     group("说明和协议", h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting"].map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
     offline ? group("本机前瞻", door("写反馈", "仅存本机", () => void host.openFeedback())) :
       group("告诉我们", door("写反馈", "", () => void host.openFeedback())),
