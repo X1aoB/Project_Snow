@@ -15,8 +15,16 @@ const publicRecord = record => record ? { key: record.key, requestId: record.env
   characterId: record.envelope.character_id, rendezvousId: record.envelope.rendezvous_id,
   status: record.status, createdAt: record.createdAt, usage: clone(record.usage || null), modelCalled: record.modelCalled ?? null } : null;
 function safeUsage(value) {
-  return Object.fromEntries(["provider_calls", "prompt_tokens", "completion_tokens", "total_tokens"].map(key =>
+  const fields = Object.fromEntries(["provider_calls", "prompt_tokens", "completion_tokens", "total_tokens"].map(key =>
     [key, Number.isSafeInteger(value?.[key]) && value[key] >= 0 ? value[key] : null]));
+  const hit = value?.prompt_cache_hit_tokens, miss = value?.prompt_cache_miss_tokens;
+  if (fields.provider_calls !== 0 && [hit, miss].every(n => Number.isSafeInteger(n) && n >= 0)
+      && hit + miss > 0 && hit + miss === (value.input_tokens ?? fields.prompt_tokens)) {
+    fields.prompt_tokens = hit + miss;
+    fields.prompt_cache_hit_tokens = hit;
+    fields.prompt_cache_miss_tokens = miss;
+  }
+  return fields;
 }
 function receiptFor(record) {
   return { key: `proactive_usage_v1:${record.envelope.request_id}`, requestId: record.envelope.request_id,

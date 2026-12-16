@@ -31,6 +31,25 @@ function favoriteLines(values) {
   }
   return [...entries.values()].sort((a, b) => stamp(b.createdAt) - stamp(a.createdAt) || a.id.localeCompare(b.id)).slice(0, 200);
 }
+// A partial replay is not a fresh reading. A cache pair must come from one
+// complete receipt for the same input and number of reported calls.
+function cacheCounts(row, target = row) {
+  const hit = row?.prompt_cache_hit_tokens, miss = row?.prompt_cache_miss_tokens;
+  if (row?.accounting_status === "unknown" || target?.provider_calls === 0 ||
+      ![hit, miss, hit + miss].every(n => Number.isSafeInteger(n) && n >= 0) || !(hit + miss) ||
+      hit + miss !== (row.input_tokens ?? row.prompt_tokens) ||
+      hit + miss !== (target.input_tokens ?? target.prompt_tokens) ||
+      (row.provider_calls ?? null) !== (target.provider_calls ?? null)) return {};
+  return { prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss };
+}
+export function receiptFields(usage, previous) {
+  const fields = {};
+  for (const field of ["provider_calls", "input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens"]) {
+    const values = [usage?.[field], previous?.[field]].filter(n => Number.isSafeInteger(n) && n >= 0);
+    fields[field] = values.length ? Math.max(...values) : null;
+  }
+  return Object.assign(fields, cacheCounts(previous, fields), cacheCounts(usage, fields));
+}
 function mergeUsageReceipt(previous, incoming) {
   const result = { ...object(previous), ...copy(object(incoming)) };
   for (const [key, aliases, valid] of [
@@ -40,6 +59,9 @@ function mergeUsageReceipt(previous, incoming) {
     const observed = [...aliases.map(alias => incoming?.[alias]), ...aliases.map(alias => previous?.[alias])].filter(valid);
     if (observed.length) result[key] = Math.max(...observed);
   }
+  delete result.prompt_cache_hit_tokens;
+  delete result.prompt_cache_miss_tokens;
+  Object.assign(result, cacheCounts(previous, result), cacheCounts(incoming, result));
   if (!string(result.model) && string(previous?.model)) result.model = previous.model;
   return result;
 }
@@ -61,11 +83,7 @@ export function normalizeProactiveUsage(values) {
     const item = object(raw), requestId = string(item.requestId || item.request_id), characterId = messageCharacter(item);
     const createdAt = stamp(item.createdAt ?? item.created_at);
     if (!requestId || requestId.length > 256 || !characterId || characterId.length > 256 || !createdAt || !Number.isFinite(new Date(createdAt).getTime())) continue;
-    const previous = entries.get(requestId), merged = mergeUsageReceipt(previous?.usage, item.usage), usage = {};
-    for (const key of ["provider_calls", "input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "total_tokens"]) {
-      const observed = [merged[key], previous?.usage?.[key]].filter(value => Number.isSafeInteger(value) && value >= 0);
-      usage[key] = observed.length ? Math.max(...observed) : null;
-    }
+    const previous = entries.get(requestId), usage = receiptFields(item.usage, previous?.usage);
     const modelCalled = item.modelCalled === true || previous?.modelCalled === true ? true : item.modelCalled === false ? false : null;
     entries.set(requestId, { requestId, characterId, createdAt: previous ? Math.min(previous.createdAt, createdAt) : createdAt,
       source: "proactive_reminder", model: string(item.model).slice(0, 256) || previous?.model || "", usage, modelCalled,
@@ -160,13 +178,17 @@ function usagePart(value, kind, fallbackModel = "") {
   const usage = object(value);
   const calls = count(usage.provider_calls ?? usage.model_calls ?? usage.call_count);
   const raw = count(usage.total_tokens ?? usage.totalTokens);
-  return { kind, calls, tokens: calls === 0 ? 0 : raw !== null && raw > 0 ? raw : null,
+  const { prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss } = cacheCounts(usage);
+  return { kind, calls, ...(hit != null && calls !== 0 ? { cache: { hit, miss } } : {}), tokens: calls === 0 ? 0 : raw !== null && raw > 0 ? raw : null,
     model: string(usage.model) || fallbackModel };
 }
 function sumParts(parts) {
   const paid = parts.filter(part => part.calls !== 0), hers = paid.filter(part => part.kind === "proactive");
   const knownCalls = paid.filter(part => part.calls !== null), knownTokens = paid.filter(part => part.tokens !== null);
-  return { calls: !paid.length ? 0 : !knownCalls.length ? null : knownCalls.reduce((sum, part) => sum + part.calls, 0),
+  const reports = paid.filter(part => part.cache);
+  const cache = reports.reduce((sum, {cache}) => ({ hit: sum.hit + cache.hit, miss: sum.miss + cache.miss }),
+    { hit: 0, miss: 0 });
+  return { ...(reports.length ? { cache } : {}), calls: !paid.length ? 0 : !knownCalls.length ? null : knownCalls.reduce((sum, part) => sum + part.calls, 0),
     tokens: !paid.length ? 0 : !knownTokens.length ? null : knownTokens.reduce((sum, part) => sum + part.tokens, 0),
     // What the characters started on their own.
     hers: hers.reduce((sum, part) => sum + (part.calls || 0), 0),

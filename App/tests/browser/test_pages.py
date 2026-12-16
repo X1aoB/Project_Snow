@@ -42,6 +42,35 @@ def test_every_page_and_sheet_fits_and_names_its_controls(visitor, phone):
     assert {name: found for name, found in problems.items() if found} == {}
 
 
+@pytest.mark.parametrize("phone", [False, True], ids=["computer", "phone"])
+def test_input_cache_details_follow_real_chat_and_survive_reload(visitor, site, monkeypatch, phone):
+    async def measured(*args, **kwargs):
+        result = await site._chat(*args, **kwargs)
+        result["usage"].update(prompt_tokens=100, completion_tokens=20, prompt_cache_hit_tokens=73,
+                               prompt_cache_miss_tokens=27)
+        return result
+
+    monkeypatch.setattr(site.app.state.chat_service, "chat", measured)
+    me = visitor(phone=phone)
+    me.scene_settled()
+    me.run("await host.openCharacter(value)", LIFU)
+    me.connect()
+    me.say("合成来信")
+    me.page.locator("#timeline").get_by_text("我听见了：合成来信").wait_for()
+    me.until("return !host.busy()")
+    me.page.reload()
+    me.started()
+    me.scene_settled()
+    me.run("host.go('page','usage')")
+    note = me.page.get_by_text("输入缓存命中率 73.0%")
+    note.wait_for()
+    assert "命中 73 · 未命中 27" in note.inner_text()
+    assert note.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    me.page.get_by_role("radio", name="今天", exact=True).click()
+    note.wait_for()
+    assert site.spent == [("chat", "合成来信")]
+
+
 def test_a_dialog_gives_the_focus_back(visitor):
     me = visitor()
     me.run("await host.openCharacter(value)", LIFU)

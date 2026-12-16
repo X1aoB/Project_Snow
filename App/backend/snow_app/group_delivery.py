@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 
 from .dialogue_core import GenerationBudget
+from .cache_usage import cache_counts, combined_cache
 from .public_usage import group_usage
 
 
@@ -74,6 +75,7 @@ def receipt(calls):
     for field in ("input_tokens","output_tokens","total_tokens"):
         values=[row[field] for row in calls]
         result[field]=sum(values) if values and all(type(value) is int and value>=0 for value in values) else None
+    result.update(combined_cache(calls))
     return result
 
 
@@ -123,6 +125,7 @@ class GroupProgress:
             if value is not None and (type(value) is not int or value<0):
                 raise ValueError("invalid group token count")
         updated={key:event.get(key) for key in row}
+        updated.update(cache_counts(event))
         if row==updated:
             return
         if row["accounting_status"]=="confirmed":

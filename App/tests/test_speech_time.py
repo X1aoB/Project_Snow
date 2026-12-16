@@ -70,7 +70,12 @@ def test_named_speakers_check_current_day_and_gap_separately_without_replaying()
             with patch.object(clock, "utc_now", side_effect=lambda: at + timedelta(seconds=2 * len(h.provider.calls))):
                 result = dict(events(await h.post(req)))["state"]
             assert result["disposition"] == "complete"
-            before, after = [payload["messages"][0]["content"] for payload in h.provider.calls]
+            import json
+
+            systems = [payload["messages"][0]["content"] for payload in h.provider.calls]
+            assert systems[0] == systems[1] and "23:59" not in systems[0]
+            before, after = [json.loads(payload["messages"][1]["content"])["local_speech_time"]
+                             for payload in h.provider.calls]
             assert "2026-12-31 星期四 23:59" in before and "约5秒" in before
             assert "2027-01-01 星期五 00:00" in after and "约7秒" in after
             assert dict(events(await h.post(req)))["state"]["idempotent_replay"]

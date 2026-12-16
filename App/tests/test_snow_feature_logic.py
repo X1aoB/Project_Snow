@@ -419,6 +419,27 @@ class SnowFeatureLogicTests(TestCase):
         self.assertEqual(result[2]["parts"], [{"kind":"arrival","calls":1,"tokens":5,"model":""}])
         self.assertEqual(result[3], result[0])
 
+    def test_cache_breakdown_counts_one_complete_receipt_per_turn_and_excludes_unknowns(self):
+        result = self.page.evaluate("""async()=>{
+          const usage = {provider_calls:1,input_tokens:10,total_tokens:12,prompt_cache_hit_tokens:7,prompt_cache_miss_tokens:3};
+          const h=harness({messages:[message('reply',{usage}),message('again',{requestId:'request-reply',usage}),
+            message('legacy'),message('missing',{usage:{...usage,prompt_cache_miss_tokens:4}})]});
+          h.adapter.groupUsageRecords=async()=>[
+            {groupId:'g',day:'2026-10-19',usage:{...usage,prompt_cache_hit_tokens:0,prompt_cache_miss_tokens:10}},
+            {groupId:'g',day:'2026-10-19',usage:{...usage,accounting_status:"unknown"}}];
+          const logic=h.install();await logic.ready;
+          const fields = featureModule.receiptFields;
+          const mixed=fields({...usage,prompt_cache_hit_tokens:undefined},{...usage,prompt_cache_miss_tokens:undefined});
+          const replay=fields({},usage);
+          const changed=fields({provider_calls:2,input_tokens:40},usage);
+          const [letter]=featureModule.normalizeProactiveUsage([{requestId:"first",characterId:"a",createdAt:5,usage}]);
+          const day=await logic.usage.byOwner("2026-10-19");
+          return [day.map(row=>row.cache),logic.usage.round("reply").cache,logic.usage.round("legacy").cache,
+            mixed.prompt_cache_hit_tokens,replay.prompt_cache_hit_tokens,changed.prompt_cache_hit_tokens,letter.usage.prompt_cache_hit_tokens];
+        }""")
+        self.assertEqual(result, [[{"hit": 7, "miss": 3}, {"hit": 0, "miss": 10}],
+                                  {"hit": 7, "miss": 3}, None, None, 7, None, 7])
+
     def test_local_panel_groups_by_hong_kong_day_and_owner(self):
         result = plain(self.page.evaluate("""async()=>{
           const h=harness({messages:[message('single'),message('repeat',{requestId:'request-single'}),
