@@ -486,11 +486,11 @@ export async function installGroups(host) {
     await client.store.markRead(item.group.groupId, last).catch(() => {});
     host.listChanged();
   }
-  function changed() {
+  function changed(sameRoom = false) {
     surface.hidden = !visible || Boolean(gathering);
     composer.form.hidden = !visible || Boolean(gathering?.replay);
     composer.form.classList.toggle("in-scene", Boolean(gathering));
-    host.viewChanged();
+    host.viewChanged({ sameRoom });
     ui.emit("room-changed", {});
   }
   let openSequence = 0;
@@ -510,6 +510,7 @@ export async function installGroups(host) {
       memories(id, messageId);
       return false;
     }
+    const sameRoom = visible && !gathering && selected === id;
     if (gathering) await endGathering({ quiet: true });
     if (seq !== openSequence) return false;
     resetPacing();
@@ -519,7 +520,7 @@ export async function installGroups(host) {
     origin = "";
     firstUnread = unreadMessages(item.group, item.messages.filter(inChat))[0]?.id || "";
     composer.open(item.group, "text", item.group.members, item.group.drafts?.text);
-    changed();
+    changed(sameRoom);
     render({ end: true });
     await readVisible();
     if (seq !== openSequence || selected !== id || !visible) return false;
@@ -619,6 +620,7 @@ export async function installGroups(host) {
     changed();
     const next = await mountGathering({ ...context, host, ui, gathering, messages: () => current()?.messages || [], chatOf, recordOf, end: () => void endGathering(), stop: stopRound, stopping: () => stopping,
       playbackChanged: () => render(), address: person => composer.mention(person), recover: id => attempt(() => client.recover(id)), again: sendAgain, retryBlock, adjust: async () => (await forms()).openInvitation(context, current()) });
+    if (!next) return;
     if (gathering !== session || !visible) { next.dispose(); return; }
     stage = next;
     render();

@@ -11,6 +11,8 @@ let epoch = 0;
 export async function mountGathering(context) {
   const { host, ui, gathering, nameOf, messages, recordOf } = context, controller = new AbortController(), { signal } = controller;
   const logic = await ui.logic(), dialogue = $("stage-dialogue"), speech = $("stage-speech"), narration = $("stage-narration"), plate = $("stage-speaker");
+  const ownsStage = () => ui.groups()?.gathering === gathering;
+  if (!ownsStage()) return null;
   const place = gathering.location || host.here() || "基地", queue = [];
   let playing = false, waiting = null, replaying = false, round = 0, currentRound = "", closed = false, endLine = null;
 
@@ -81,15 +83,15 @@ export async function mountGathering(context) {
     const { character_id: id, content_blocks: blocks } = utterance, said = text(blocks, "speech"), done = text(blocks, "action"), key = `gathering:${record.requestId}:${utterance.utterance_index}`;
     const message = { id: `${record.requestId}:${utterance.utterance_index}`, characterId: id, requestId: record.requestId, contentBlocks: blocks, status: "sent" };
     const valid = () => !closed && (replaying || currentRound === record.requestId);
-    let lease = null, heard = null;
+    let lease = null, heard = null, audio = null;
     const sync = () => lease?.setSpeaking(!document.hidden && (heard ?? speech.classList.contains("is-revealing")));
     const watch = new MutationObserver(sync);
-    endLine = () => { endLine = null; watch.disconnect(); lease?.stop(); window.projectSnowVoice?.hush(); };
+    endLine = () => { endLine = null; watch.disconnect(); lease?.stop(); audio?.skip?.(); };
     quiet("");
     narration.textContent = "";
     showSpeaker(id, false);
     meter.textContent = round ? `第 ${round} 轮` : "";
-    const audio = said && window.projectSnowVoice?.line({
+    audio = said && window.projectSnowVoice?.line({
       message: original || { ...message, role: "character", performance: utterance.performance,
         utteranceIndex: utterance.utterance_index, voiceProof: utterance.voice_proof },
       beforeStart: live && !original ? view.waitForFirstFrame : null,
@@ -158,6 +160,24 @@ export async function mountGathering(context) {
   dialogue.addEventListener("click", onAdvance, { signal });
   dialogue.addEventListener("keydown", onAdvance, { signal });
   const autoOff = ui.on("reading-auto", () => waiting?.arm());
+  // Settings can cover the meeting without disposing it. Drop only the old
+  // presentation, including later utterances from that round, not its records.
+  let interrupted = false;
+  const routeOff = ui.on("route-changed", ({ view }) => {
+    if (!ownsStage()) return;
+    if (view === "chat") {
+      if (interrupted) opening();
+      interrupted = false;
+      return;
+    }
+    interrupted = true;
+    queue.length = 0;
+    currentRound = "";
+    roundOpen = false;
+    waiting?.done();
+    endLine?.();
+    logic.reading.cancel();
+  });
   const resume = () => { if (stageVisible()) waiting?.arm(); };
   document.addEventListener("close", resume, {capture:true, signal});
   document.addEventListener("visibilitychange", resume, {signal});
@@ -168,14 +188,14 @@ export async function mountGathering(context) {
   function opening() {
     const before = messages().filter(item => item.contentBlocks.length && item.role === "character" && context.chatOf(recordOf(item))?.gathering_id === gathering.id).at(-1);
     if (before) window.projectSnowVoice?.line({ message: before });
-    if (before) { showSpeaker(before.characterId); narration.textContent = text(before.contentBlocks, "action"); return quiet(text(before.contentBlocks, "speech")); }
+    if (before) { showSpeaker(before.characterId, false); narration.textContent = text(before.contentBlocks, "action"); return quiet(text(before.contentBlocks, "speech")); }
     plate.textContent = "小聚";
     delete dialogue.dataset.snowCharacter;
     narration.textContent = "";
     quiet(`${gathering.participants.slice(0, 3).map(nameOf).join("、")}${gathering.participants.length > 3 ? "她们" : ""}都到了。说点什么吧。`);
   }
   await host.enterScene(place);
-  if (!signal.aborted) opening();
+  if (ownsStage()) opening();
 
   return {
     presenting: () => !closed && (playing || queue.length > 0),
@@ -257,13 +277,17 @@ export async function mountGathering(context) {
     },
     dispose() {
       closed = true;
+      queue.length = 0;
+      routeOff();
       autoOff();
       controller.abort();
-      logic.reading.cancel();
       endLine?.();
-      window.projectSnowVoice?.leave();
       view.dispose();
       for (const node of [actors, hud, meter, status]) node.remove();
+      // enterScene may have resolved after another room took over the shared stage.
+      if (!ownsStage()) return;
+      logic.reading.cancel();
+      window.projectSnowVoice?.leave();
       speech.classList.remove("is-typing", "is-revealing");
       delete dialogue.dataset.snowCharacter;
     } };

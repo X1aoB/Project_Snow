@@ -220,6 +220,42 @@ def test_a_quiet_stage_restores_focus_and_resets_on_leaving(visitor, site, width
     assert not site.spent
 
 
+@pytest.mark.parametrize("phone", [True, False])
+def test_opening_a_stage_with_pending_styles_keeps_the_composer_in_sync(visitor, phone):
+    me = visitor(phone=phone)
+    page = me.page
+    styles = []
+    page.route("**/ui/scene.css*", lambda route: styles.append(route))
+    me.run("await host.openCharacter(value)", MIYA)
+    me.connect()
+    page.locator("#go-in-person").click()
+    page.locator("#scene-opening").wait_for(state="attached")
+    # Deliver the initial ResizeObserver entries before the stage rules arrive.
+    # The visitor fixture also checks for browser errors during this transition.
+    me.run("await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    assert len(styles) == 1
+    hit_targets = """return ['message-input', 'send-message', 'stage-more'].map(id => {
+        const node = document.getElementById(id), rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
+    });"""
+    assert me.run(hit_targets) == [False, False, False]
+    styles[0].continue_()
+    page.locator("#scene-opening").wait_for(state="detached")
+    page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+    assert me.run(hit_targets) == [True, True, True]
+    synced = """return document.getElementById('in-person-surface').style.getPropertyValue('--composer-height')
+        === document.getElementById('composer').offsetHeight + 'px'"""
+    me.until(synced)
+    page.locator("#toggle-action").click()
+    page.locator("#analyst-action-field").wait_for()
+    me.until(synced)
+    page.locator("#stage-more").click()
+    page.get_by_text("离开米娅身边，用通讯器聊", exact=True).click()
+    me.until("return !host.busy() && host.currentThread().channel === 'text'")
+    assert me.run(hit_targets) == [True, True, False]
+
+
 def test_missing_stage_layout_keeps_controls_hidden_until_an_explicit_retry(visitor, site):
     me = visitor(phone=True)
     page = me.page
