@@ -5,7 +5,7 @@ import json
 import re
 from typing import Literal
 
-from fastapi import Request, Response
+from fastapi import Request
 from pydantic import Field, StrictBool, StrictInt
 from sqlalchemy import text
 
@@ -13,7 +13,7 @@ from ..accounts.routes import problem, signed_in
 from ..accounts.store import AccountError
 from ..public_contracts import StrictModel
 from ..voice_marks import verified_speech
-from .routes import SpeakRequest
+from .routes import SpeakRequest, voice_audio
 from .vendor import Bailian, VendorError, open_socket
 
 MODEL = "qwen-audio-3.1-tts-plus"
@@ -191,8 +191,7 @@ def install_private_voices(app, settings, gate, async_store, provider_http):
             raise problem(exc.code, exc.status) from None
         if action == "speak":
             await reserve_speech(request, gate, payload, served=True)
-        return Response(data, media_type="audio/wav", headers={"Cache-Control": "private, no-store",
-                                                                "X-Snow-Voice-Characters": str(len(words))})
+        return voice_audio(data, words, private=True)
 
     @app.post(PREFIX + "/preview")
     async def preview(request: Request, payload: Preview):

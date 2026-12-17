@@ -46,6 +46,21 @@ export function createApprovedSource(root = new URL('/spine-stage/', location.or
     const manifest=await json(file,signal,work);
     const neutral=manifest.states.gentle_smile;
     if(!neutral||Object.keys(manifest.states).length!==17)throw Error('stage_character_incomplete');
+    // The 2048px first frame always uses exactly these verified files. Start
+    // all visible actors' I/O here. Parsing, GPU uploads and context ownership
+    // stay inside the renderer with the original memory and cancellation gates.
+    if (tier===2048 && neutral.clips?.[neutral.base]) {
+      const files=[...Object.values(neutral.pages[tier]).map(p=>p.file), neutral.rig,
+        neutral.descriptor, neutral.clips[neutral.base], neutral.atlas, neutral.geometry,
+        neutral.neutralSpeech?.file].filter(Boolean);
+      const unique=new Map(files.map(file=>[file.sha256,file]));
+      // Validate the sealed controller before initiating its same-origin module
+      // request. Imports share the browser's module map with the actual actor.
+      await Promise.all([
+        loadApprovedController(neutral,path=>import(assetURL(root,path))),
+        ...[...unique.values()].map(file=>bytes(file,signal))
+      ]);
+    }
     return {approved:true,characterId,tier,manifest,root,cache,json,bytes,
       loadReaction:()=>loadReaction(characterId,lifetime.signal),
       jsonBytes:neutral.rig.bytes,estimatedEncoded:Object.values(neutral.pages[tier]).reduce((n,p)=>n+p.file.bytes,0)};

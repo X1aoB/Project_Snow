@@ -21,6 +21,13 @@ export function conversationPoses(mapping, gameId, lookId) {
     use("gentle_smile", "neutral", "teasing");
   if (gameId === "016") use("sad", "sad", "concerned");
   if (gameId === "011") use("confused", "skeptical", "confused");
+  // 小天师's doubt idle contains an incomplete mouth fade. Its own
+  // thinking speech track articulates on the same slots without changing the eyes.
+  if (lookId === "look-020" && mapping.thinking?.talk_source) {
+    for (const state of ["confused","skeptical"]) if (result[state]) {
+      result[state] = {...result[state], talk_source:mapping.thinking.talk_source};
+    }
+  }
   if (lookId === "look-002b") {
     use("focused", "neutral", "serious");
     use("disappointed", "sad", "concerned");

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import unicodedata
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -102,6 +103,20 @@ async def reserve_speech(request: Request, gate, payload: SpeakRequest, *, serve
         raise HTTPException(409, detail={"code": "voice_receipt_unknown", "attempt": previous})
 
 
+def voice_audio(data: bytes, words: str, *, private: bool = False) -> Response:
+    # Both shelves currently send plain text to qwen-audio-3.1-tts-plus.
+    # Bailian counts Han ideographs twice. The WAV is not a billing receipt.
+    han = sum(
+        c == "〇" or unicodedata.name(c, "").startswith(("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-"))
+        for c in words
+    )
+    return Response(data, media_type="audio/wav", headers={
+        "Cache-Control": "private, no-store" if private else "no-store",
+        "X-Snow-Voice-Characters": str(len(words)),
+        "X-Snow-Voice-Estimated-Characters": str(len(words) + han),
+    })
+
+
 def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_store, provider_http, open_credential) -> None:
     # Speech goes over a WebSocket. Looked up per call, so tests and the offline demo can stand in for Bailian.
     vendor = Bailian(provider_http, settings.voice_draw_base, library.model,
@@ -135,10 +150,6 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         if not belongs(voice, library.model, found.prefix):
             raise _problem("voice_not_yours", 403)
         return voice
-
-    def audio(data: bytes, words: str) -> Response:
-        return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store",
-                                                               "X-Snow-Voice-Characters": str(len(words))})
 
     if gate:
         from ..accounts.routes import signed_in
@@ -215,7 +226,7 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         await limit(request, "voice_preview_hour", 120)
         key = await key_of(request, payload.credential)
         words = found.lines[payload.line % len(found.lines)]
-        return audio(await vendor.speak(key, voice, words, found.tone("gentle")), words)
+        return voice_audio(await vendor.speak(key, voice, words, found.tone("gentle")), words)
 
     @app.post(PREFIX + "/speak")
     async def speak(request: Request, payload: SpeakRequest) -> Response:
@@ -229,7 +240,7 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         await reserve_speech(request, gate, payload)
         data = await vendor.speak(key, voice, payload.text, found.tone(payload.style))
         await reserve_speech(request, gate, payload, served=True)
-        return audio(data, payload.text)
+        return voice_audio(data, payload.text)
 
     @app.post(PREFIX + "/mine")
     async def mine(request: Request, payload: Keyed) -> dict:

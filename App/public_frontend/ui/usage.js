@@ -44,19 +44,24 @@ function chart(days) {
 function paintVoice(host, body, { total, rows }) {
   const card = (title, amount, note) => h("div", {}, h("small", {}, title), h("b", {}, amount.toLocaleString("zh-CN")), h("small", {}, note));
   const figure = item => h("td.r", {}, item.toLocaleString("zh-CN"));
+  const unknown = item => item.speech + item.preview - item.estimatedCount;
+  const estimate = item => !item.estimatedCount && unknown(item) > 0 ? "—"
+    : item.estimatedCharacters.toLocaleString("zh-CN") + (unknown(item) > 0 ? "*" : "");
   const person = item => {
     const character = host.characterById(item.characterId);
     return h("tr", {}, h("td", {}, h("span.w", {}, character && face(host, character), character?.display_name || "已下线的角色")),
-      figure(item.speech), figure(item.preview), figure(item.characters), figure(item.draw), figure(item.uncertain));
+      figure(item.speech), figure(item.preview), figure(item.characters), figure(item.draw), figure(item.uncertain), h("td.r", {}, estimate(item)));
   };
-  body.replaceChildren(h("div.hero", {},
+  body.replaceChildren(h("div.hero.four", {},
     card("合成次数", total.speech + total.preview, `台词 ${total.speech} · 试听 ${total.preview}`),
     card("合成字数", total.characters, total.missing ? `另有 ${total.missing} 次字数未知` : "台词和试听的原文字数"),
+    card("计费字符（估算）", estimate(total), unknown(total) > 0 ? `有 ${unknown(total)} 笔无法估算` : "按百炼语音合成规则折算"),
     card("抽取次数", total.draw, `另有 ${total.uncertain} 笔语音操作待核对`)),
     rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "角色"),
-      ["台词", "试听", "字数", "抽取", "待核对"].map(title => h("th.r", {}, title)))), h("tbody", {}, rows.map(person)))) :
+      ["台词", "试听", "原文字数", "抽取", "待核对", "计费字符（估算）"].map(title => h("th.r", {}, title)))), h("tbody", {}, rows.map(person)))) :
       h("p.none", {}, "这段时间没有语音记录。"),
-    h("p.note", {}, "从更新后开始记录。重播缓存不计次数，待核对的操作不计入成功次数。原文字数与厂商计费单位可能不同。"));
+    h("p.note", {}, "本机统计台词和试听的原文字数。估算百炼计费字符时，每个汉字计 2 个字符，其他字符各计 1 个，实际用量以百炼账单为准。重播缓存不计次数，待核对的操作不计入成功次数。",
+      unknown(total) > 0 ? " 缺少估算数据的记录只保留原文字数。* 表示部分记录可估算，— 表示没有可用的估算记录。" : ""));
   host.bindAvatarImages(body);
 }
 

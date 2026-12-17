@@ -151,8 +151,11 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
 
     async def test_a_letter_is_one_call_about_this_moment_and_replays_exactly(self):
         self.provider.return_value = ("观景区的雪刚停，你要不要过来看看？", {"total_tokens": 30})
-        payload, sending = await self.letter(recent_history=[{"role": "user", "content": "昨天那本书看完了吗？"},
-                                                             {"role": "assistant", "content": "还差最后一章。"}])
+        payload, sending = await self.letter(
+            local_hour=12,
+            recent_history=[{"role": "user", "content": "昨天那本书看完了吗？"},
+                            {"role": "assistant", "content": "还差最后一章。"}],
+        )
         first = await sending
         self.assertEqual((first["status"], first["source"], first["usage"]["kind"]), ("completed", "letter", "proactive"))
         self.assertEqual(first["content_blocks"], [{"type": "message", "text": "观景区的雪刚停，你要不要过来看看？"}])
@@ -160,7 +163,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         call = self.provider.call_args.kwargs
         for words in ("观景区", "正在休息", "他：昨天那本书看完了吗？", "你：还差最后一章。"):
             self.assertIn(words, call["user_prompt"])
-        self.assertRegex(call["user_prompt"], "现在是(清晨|上午|午后|黄昏|夜晚|深夜)")
+        self.assertIn("现在是中午", call["user_prompt"])
         self.assertIn("主动找他聊天", call["system_prompt"])
         self.assertNotIn("当天约定", call["system_prompt"])
         self.assertEqual(call["max_provider_http_calls"], 1)

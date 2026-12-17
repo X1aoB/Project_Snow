@@ -124,8 +124,11 @@ export function applyApprovedPose(pose,spine,time,speaking) {
   }
   animation.apply(skeleton,0,time,true,[],1,spine.MixBlend.replace,spine.MixDirection.mixIn);
   const visible=skeleton.slots.some(slot=>mouth.has(slot.data.name)
-    && slot.color.a>.01 && slot.attachment);
-  if(!visible)return;
+    && slot.color.a>.15 && slot.attachment);
+  if(!visible){
+    for(const slot of skeleton.slots)if(mouth.has(slot.data.name))slot.color.a=0;
+    return;
+  }
   for(const slot of skeleton.slots){
     if(!mouth.has(slot.data.name) && (descriptor.face_groups?.mouth?.includes(slot.data.name)
         || /^xj_.*mouth/i.test(slot.data.name)))slot.color.a=0;
@@ -150,11 +153,13 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
     const textureKeys=[];
     try {
       const entries=Object.entries(recipe.clips).filter(([name])=>!isNeutral||name===recipe.base);
-      const [rig,descriptor,clipList,atlasBytes,geometry,make]=await Promise.all([
+      const speechSource=isNeutral?recipe.neutralSpeech:recipe.speech;
+      const [rig,descriptor,clipList,atlasBytes,geometry,make,speech]=await Promise.all([
         asset.json(recipe.rig,abortSignal,task),asset.json(recipe.descriptor,abortSignal,task),
         Promise.all(entries.map(async([n,f])=>[n,await asset.json(f,abortSignal,task)])),
         asset.bytes(recipe.atlas,abortSignal),recipe.geometry?asset.json(recipe.geometry,abortSignal,task):null,
-        loadApprovedController(recipe,file=>import(assetURL(asset.root,file)))
+        loadApprovedController(recipe,file=>import(assetURL(asset.root,file))),
+        speechSource?asset.json(speechSource.file,abortSignal,task):null
       ]);
       if(!/^3\.8\./.test(rig.skeleton.spine))throw Error('stage_skeleton_version');
       const pages=recipe.pages[tier], aliases=new Map();
@@ -186,8 +191,13 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
       const reader=new spine.SkeletonJson(atlasAttachmentLoader(spine,atlas));
       const data=await task.run('skeleton_structure',()=>reader.readSkeletonData({...rig,animations:{}}));
       for(const [n,clip] of clipList)await task.steps('animation_parse',readApprovedAnimation(spine,reader,data,n,clip));
-      const speechSource=isNeutral?recipe.neutralSpeech:recipe.speech;
-      const nativeSpeech=speechSource?await asset.json(speechSource.file,abortSignal,task):clipList.find(([n])=>n===recipe.base)[1];
+      let nativeSpeech=speech||clipList.find(([n])=>n===recipe.base)[1];
+      // The approved teasing pose for 012 names a blink-only track with no
+      // speech keys. Use the same pose's own approved neutral lips, not a new rig.
+      if (!isNeutral && manifest.gameId==='012' && speechSource?.source==='zhayan' &&
+          recipe.neutralSpeech?.file && ['bones','slots','deform'].every(k=>!Object.keys(nativeSpeech[k]||{}).length)) {
+        nativeSpeech=await asset.json(recipe.neutralSpeech.file,abortSignal,task);
+      }
       const mouth=speechAnimation(rig,nativeSpeech,descriptor);
       // A costume may carry names from another rig. Only animate slots and
       // timelines actually present on this pose, never swap in a generic jaw.

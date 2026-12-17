@@ -228,9 +228,23 @@ class GroupSources:
         result = {"character_id": cid, "name": registry["name"], "identity": identity}
         if full:
             profile = self.public.mvp._dialogue_profiles().get(cid)
-            result["persona"] = self.public.mvp._cached_dialogue_profile_prompt_context(cid, profile)
-            # Existing reviewed per-character view, only for selected candidates.
-            result["character_view"] = deepcopy(view)
+            persona = self.public.mvp._cached_dialogue_profile_prompt_context(cid, profile)
+            if isinstance(persona, dict) and "narrative_evolution" in persona:
+                persona = {**persona, "narrative_evolution": prompt_layout.indexed_evolution(
+                    persona["narrative_evolution"])}
+            result["persona"] = persona
+            # Keep the lookup catalog server-side. The round supplies the actual
+            # speaker hits and the reviewed relations for the people in the room.
+            # A future index field must not silently become model input.
+            visible = {key: view[key] for key in (
+                "character_id", "character_name", "source_character_name", "aliases", "active_traits",
+                "summary", "identity", "data_policy", "dialogue_style_profile_status", "persona_review_status",
+            ) if key in view}
+            visible["provisional_relations"] = [
+                row for row in view.get("provisional_relations", [])
+                if isinstance(row, dict) and row.get("review_status") == "approved" and row.get("mvp_status") == "verified"
+            ]
+            result["character_view"] = deepcopy(visible)
         return result
 
     def evidence(self, cid, text, channel="text"):

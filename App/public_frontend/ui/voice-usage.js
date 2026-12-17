@@ -4,7 +4,7 @@
 import { dayKey } from "/ui/dom.js";
 
 const PREFIX = "voice_usage_v1:";
-const empty = () => ({ speech: 0, preview: 0, draw: 0, characters: 0, missing: 0, uncertain: 0 });
+const empty = () => ({ speech: 0, preview: 0, draw: 0, characters: 0, missing: 0, uncertain: 0, estimatedCharacters: 0, estimatedCount: 0 });
 const fields = Object.keys(empty());
 let saving = Promise.resolve();
 
@@ -18,16 +18,22 @@ export function voiceReceipt(host, characterId, kind) {
     finished = true;
     // Never delay playback or retry a charge because of a local write error.
     const length = Number(response?.headers?.get("X-Snow-Voice-Characters")) || Array.from(fallbackText || "").length;
+    const estimate = Number(response?.headers?.get("X-Snow-Voice-Estimated-Characters"));
     saving = saving.then(async () => {
       if (!current()) return;
       const previous = await host.storeGet("app_state", key);
       if (!current()) return;
-      const values = previous ? { ...previous } : { key, day, characterId, ...empty() };
+      const values = { ...empty(), ...previous, key, day, characterId };
       if (response) {
         values[kind]++;
         if (kind !== "draw") {
           if (Number.isSafeInteger(length) && length > 0) values.characters += length;
           else values.missing++;
+          // A pre-upgrade row has no Han count. Do not backfill it with today's ratio.
+          if (Number.isSafeInteger(estimate) && length > 0 && estimate >= length && estimate <= 2 * length) {
+            values.estimatedCharacters += estimate;
+            values.estimatedCount++;
+          }
         }
       } else values.uncertain++;
       await host.storePut("app_state", values);
