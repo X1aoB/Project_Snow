@@ -913,9 +913,22 @@ function covered() {
   return view === "home" || view === "page" || (view === "list" && PHONE.matches);
 }
 function chatVisible() { return !document.hidden && !covered(); }
+// A visit, unlike a character or a request ID, ends even on a quick Back/reopen.
+// Keep this local to presentation. In-flight receipts and saved messages survive.
+let chatVisit = 0;
+function leaveChatVoice() {
+  chatVisit++;
+  window.projectSnowVoice?.leave();
+}
+function ownsChatVoice(visit) {
+  return visit === chatVisit && !groupsRuntime?.visible && !covered();
+}
 function showRoute() {
   const { view, detail } = route(), shell = $("chat-app");
+  const leaving = view !== "chat" && (shell.dataset.view === "chat" ||
+    shell.dataset.view === "list" && !$("talk").inert && covered());
   shell.dataset.view = view;
+  if (leaving) leaveChatVoice();
   if (view !== "chat") releaseChatViewport();
   featureEmit("route-changed", { view });
   if (hasActivities() && gatheringOpen() && (view === "home" || view === "list")) groupsRuntime.leave();
@@ -948,7 +961,10 @@ function showRoute() {
 // 面对面和小聚共用一个舞台，占满整个窗口；被首页、设置盖住时舞台停下，回来再继续。
 function gatheringOpen() { return groupsRuntime?.visible && groupsRuntime.gathering || null; }
 const stageComposerObserver = new ResizeObserver(([entry]) => {
-  const height = entry.target.offsetHeight, panel = $("in-person-surface");
+  // Reading offsetHeight here can re-enter WebKit layout while scene.css is pending.
+  // Keep its integer border-box size for both single and group composers.
+  const height = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight);
+  const panel = $("in-person-surface");
   if (height) panel.style.setProperty("--composer-height", height + "px");
   else panel.style.removeProperty("--composer-height");
 });
@@ -3121,11 +3137,11 @@ async function installGroupSupport(config, requirePersistent = false) {
       } : {})
     }),
     context: groupContext, feature, day: groupDay, dayDecision: groupDayDecision, ui: () => host,
-    viewChanged: () => {
+    viewChanged: ({ sameRoom }) => {
       if (groupsRuntime?.visible) {
         roomIntent++;
         wantedCharacter = "";
-        window.projectSnowVoice?.hush();
+        if (!sameRoom) leaveChatVoice();
         state.selectionController?.abort();
       }
       if (groupsRuntime?.visible && covered()) go("chat");
@@ -3535,7 +3551,7 @@ async function presentAssistantTurn(characterId, requestId, message, { visibleCo
     ? blocks.map((_block, index) => index + 1)
     : [1, 2, 3, blocks.length];
   state.presentationByCharacter.set(characterId, queue);
-  if (inPerson && characterId === state.selected && !gatheringOpen() && $("chat-app").dataset.channel === "in_person"
+  if (inPerson && characterId === state.selected && ownsChatVoice(typingStateFor(characterId)?.visit) && $("chat-app").dataset.channel === "in_person"
       && message.status === "sent" && inPersonSurfaceText(blocks, "speech")) {
     queue.waitingForSound = true;
     const track = window.projectSnowVoice?.stage(message, true);
@@ -3688,17 +3704,16 @@ function setRequestStatus(characterId, message, requestId = "", recoveryAction =
   else state.requestRecoveryByCharacter.delete(key);
   if (characterId === state.selected) renderRequestStatus();
 }
-function setTypingState({ characterId, requestId, channel, phase = "typing" }) {
+function setTypingState({ characterId, requestId, channel, phase = "typing", visit = chatVisit }) {
   if (!characterId || !requestId) return;
-  if (characterId === state.selected) window.projectSnowVoice?.hush();
+  if (characterId === state.selected && ownsChatVoice(visit)) window.projectSnowVoice?.hush();
   const current = typingStateFor(characterId);
   if (current && current.requestId !== requestId) {
     cancelPresentationQueue(characterId, current.requestId);
   }
-  state.typingByCharacter.set(
-    characterId,
-    new TypingIndicatorState({ characterId, requestId, channel, phase }),
-  );
+  const typing = new TypingIndicatorState({ characterId, requestId, channel, phase });
+  typing.visit = visit;
+  state.typingByCharacter.set(characterId, typing);
   if ($("stop-waiting")) $("stop-waiting").disabled = false;
   if (characterId === state.selected) {
     renderRequestStatus();
@@ -4978,7 +4993,7 @@ async function selectCharacter(characterId, { fromCloud = false } = {}) {
   swap.classList.remove("swapping");
   void swap.offsetWidth;
   swap.classList.add("swapping");
-  if (!groupsRuntime?.visible) window.projectSnowVoice?.hush(characterId);
+  if (!groupsRuntime?.visible && characterId !== state.selected) leaveChatVoice();
   flushCommunicatorPresentation(state.selected, { render: false });
   closeImmersivePopovers({ restoreFocus: false });
   cancelSnowScenePresentation();
@@ -5782,7 +5797,8 @@ function renderStage() {
   const expressionState = expressionStateForMessage(assistantMessage);
   const artNode = $("stage-character-art");
   const livePresentation = presentationFor();
-  const motionPresentation = livePresentation?.messageId === assistantMessage?.id ? livePresentation : null;
+  const motionPresentation = livePresentation?.messageId === assistantMessage?.id && ownsChatVoice(typingStateFor()?.visit)
+    ? livePresentation : null;
   if (motionPresentation?.waitingForSound) {
     $("stage-narration").textContent = "";
     const node = $("stage-speech");
@@ -5869,7 +5885,7 @@ function renderStageSpeech(assistantMessage) {
       : `${plain(assistantMessage.characterId)}:${plain(assistantMessage.requestId)}:${plain(assistantMessage.id)}:placeholder`
     : `scene:${state.selected}:${state.scene?.visual_key || "generic"}`;
   const livePresentation = presentationFor();
-  const liveReply = assistantMessage && (livePresentation?.messageId === assistantMessage.id
+  const liveReply = assistantMessage && ownsChatVoice(pending?.visit) && (livePresentation?.messageId === assistantMessage.id
     || pending?.channel === "in_person" && pending.requestId === assistantMessage.requestId);
   // Confirmed replies take priority over decorative arrival/scene transitions…
   if (liveReply && (completeSpeech || action)
@@ -5979,9 +5995,17 @@ function updateComposerAvailability() {
   renderSelectedSticker();
   featureEmit("busy-changed", { busy });
 }
+// The v2 scene receipt writes the channel before setChannel refreshes the UI.
+// Only the first real change owns the old voice, never a repeated confirmation.
+function leaveVoiceChannel(thread, next, visit = chatVisit) {
+  if (!thread || thread !== currentThread() || thread.channel === next || !ownsChatVoice(visit)) return;
+  const pending = typingStateFor(thread.characterId);
+  if (pending?.channel === thread.channel) pending.visit = null;
+  window.projectSnowVoice?.leave();
+}
 async function setChannel(channel, persist = true, targetThread = null) {
   const thread = targetThread || currentThread();
-  if (thread && thread.channel !== channel) window.projectSnowVoice?.hush();
+  leaveVoiceChannel(thread, channel);
   if (thread?.channel === "text" && channel !== "text") flushCommunicatorPresentation(thread.characterId, { render: false });
   // Selection already saved the previous owner's composer.
   if (persist && thread && thread.characterId === state.selected) await saveDraftNow();
@@ -6291,7 +6315,7 @@ function compatibleRetrySnapshot(userMessage) {
 // The server remembers every request it accepted for at least ten minutes. If it does not know a younger one, that one never arrived.
 const STILL_KNOWN_MS = 9 * 60000;
 /** askOnly: fetch an answer that may be waiting, but send nothing that could cost a call. */
-async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly = false, preparedId = "" } = {}) {
+async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly = false, preparedId = "", visit = chatVisit } = {}) {
   const sendStartedAt = performance.now();
   let retrySnapshot = stateRecoveryAttempt ? null : compatibleRetrySnapshot(userMessage);
   let requestId = plain(retrySnapshot?.requestId) || preparedId || id();
@@ -6388,7 +6412,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
   userMessage.errorCode = "";
   userMessage.errorStage = "";
   if (state.selected === characterId) renderAll();
-  setTypingState({ characterId, requestId, channel: userMessage.communicationChannel, phase: "waiting" });
+  setTypingState({ characterId, requestId, channel: userMessage.communicationChannel, phase: "waiting", visit });
   setRequestStatus(characterId, "", requestId);
   const latencyV2 = featureEnabled("chat_latency_v2");
   const communicatorPaced = latencyV2 && userMessage.communicationChannel === "text";
@@ -6656,7 +6680,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       state.retrySnapshots.delete(userMessage.id);
       await clearPersistedWorldPackage();
       if (characterId === state.selected) renderScene();
-      return await runChat(thread, userMessage, { stateRecoveryAttempt: stateRecoveryAttempt + 1 });
+      return await runChat(thread, userMessage, { stateRecoveryAttempt: stateRecoveryAttempt + 1, visit });
     }
     if (!committedReply?.blocks.length && !dialogueV2 && !shouldReuseChatRequest(error)) {
       state.retrySnapshots.delete(userMessage.id);
@@ -6730,7 +6754,7 @@ async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = nu
     void openConnect();
     return false;
   }
-  const owner = state.composerDraftKey, original = [$("message-input").value, $("action-input").value];
+  const visit = chatVisit, owner = state.composerDraftKey, original = [$("message-input").value, $("action-input").value];
   const thread = await dbGetThread(state.selected);
   if (!(await ensureContinuityDecision(thread)) || owner !== state.composerDraftKey || thread.characterId !== state.selected || globalRequestBusy()) return false;
   const userMessage = normalizeMessage({ id: id(), characterId: thread.characterId, role: "user", contentBlocks: blocks, communicationChannel: thread.channel, createdAt: Date.now(), status: "pending", conversationSegmentId: thread.conversationSegmentId, movementLocationId });
@@ -6739,7 +6763,7 @@ async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = nu
   thread.messageCount = Number(thread.messageCount || 0) + 1;
   onAccepted?.();
   if (clearComposer && !composingFields.size && $("message-input").value === original[0] && $("action-input").value === original[1]) emptyComposer(thread);
-  await runChat(thread, userMessage, { preparedId });
+  await runChat(thread, userMessage, { preparedId, visit });
   return userMessage.status === "sent";
 }
 // 只改变下一条回复的形式。录音和权限不属于这个开关。
@@ -6933,6 +6957,7 @@ async function runAutoSummary(thread) {
 }
 
 async function performSceneAction(action, characterId = state.selected, signal = undefined, { rendezvousId = "", userText = "", scopeRecoveryAttempt = 0, encounterId = "" } = {}) {
+  const visit = chatVisit;
   if (worldOwnerCheck) await worldOwnerCheck;
   const thread = await dbGetThread(characterId);
   const epoch = state.historyEpoch;
@@ -6982,7 +7007,9 @@ async function performSceneAction(action, characterId = state.selected, signal =
       await storePut("app_state", reconciled);
       return performSceneAction(action, characterId, signal, { rendezvousId, userText, encounterId });
     }
-    thread.channel = result.communication_channel === "in_person" && result.scene_state?.co_located ? "in_person" : "text";
+    const next = result.communication_channel === "in_person" && result.scene_state?.co_located ? "in_person" : "text";
+    leaveVoiceChannel(thread, next, visit);
+    thread.channel = next;
     thread.continuityDecision = "";
     const cleared = { ...state.dialogueByCharacter.get(characterId), sceneActionSnapshot: null };
     if (result.scene_action?.status === "joined" && result.arrival_ticket && configured()
@@ -7055,7 +7082,7 @@ async function recoverPresenceArrival(characterId = state.selected) {
   // A durable undispatched snapshot proves that no HTTP attempt began.
   await sendPresenceArrival(characterId, { recoveryOnly: Boolean(snapshot.dispatched) });
 }
-async function sendPresenceArrival(characterId, { recoveryOnly = false } = {}) {
+async function sendPresenceArrival(characterId, { recoveryOnly = false, visit = chatVisit } = {}) {
   if (state.arrivalRequestByCharacter.has(characterId) || !state.writerOwned) return;
   const thread = await dbGetThread(characterId);
   await loadDialogueRecord(characterId);
@@ -7073,7 +7100,7 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false } = {}) {
   const owns = () => state.writerOwned && state.historyEpoch === epoch && thread.historyEpoch === epoch
     && thread.conversationSegmentId === envelope.segment_id && state.arrivalRequestByCharacter.get(characterId) === requestId;
   const visible = () => owns() && state.selected === characterId && thread.channel === "in_person";
-  setTypingState({ characterId, requestId, channel: "in_person", phase: "arrival" });
+  setTypingState({ characterId, requestId, channel: "in_person", phase: "arrival", visit });
   setRequestStatus(characterId, recovering ? "正在取她的回应……" : envelope.arrival_mode ? "她好像发现了什么……" : "她看到你了……", requestId);
   updateComposerAvailability();
   try {
@@ -7126,7 +7153,7 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false } = {}) {
         curtainNote(characterId, "她在想第一句说什么……");
         await Promise.race([Promise.all([
           warmCharacterStage(characterById(characterId), message.expressionState, message.performanceId).catch(() => false),
-          window.projectSnowVoice?.ready(message) || false]), delay(10000)]);
+          ownsChatVoice(visit) && window.projectSnowVoice?.ready(message) || false]), delay(10000)]);
         await lowerCurtain(characterId);
         await presentAssistantTurn(characterId, requestId, message);
       }
@@ -7187,7 +7214,7 @@ async function lowerCurtain(characterId = curtainOwner) {
   if (curtain.classList.contains("lifting")) { curtain.hidden = true; curtain.classList.remove("lifting"); }
 }
 async function arriveSceneAction(userText = "", encounter = null) {
-  const characterId = state.selected;
+  const characterId = state.selected, visit = chatVisit;
   const thread = currentThread();
   const previousChannel = thread?.channel || "text";
   const releasePortrait = prepareVisitPortrait(characterId);
@@ -7207,7 +7234,7 @@ async function arriveSceneAction(userText = "", encounter = null) {
     const previousArrival = state.dialogueByCharacter.get(characterId)?.arrivalSnapshot;
     if (encounter && previousArrival?.envelope?.arrival_id === encounter.id) {
       if (previousArrival.status === "unavailable") return false;
-      await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched) });
+      await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched), visit });
       return true;
     }
     if (encounter && previousArrival && previousArrival.status !== "unavailable") {
@@ -7216,7 +7243,7 @@ async function arriveSceneAction(userText = "", encounter = null) {
     }
     if (previousArrival && previousArrival.status !== "unavailable"
       && previousArrival.envelope?.segment_id === thread.conversationSegmentId) {
-      await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched) });
+      await sendPresenceArrival(characterId, { recoveryOnly: Boolean(previousArrival.dispatched), visit });
       const unresolved = state.dialogueByCharacter.get(characterId)?.arrivalSnapshot;
       if (unresolved && unresolved.status !== "unavailable") {
         showBanner("她上一次的回应还没取到，先点「看看她的回应」。");
@@ -7253,7 +7280,7 @@ async function arriveSceneAction(userText = "", encounter = null) {
         return false;
       }
       curtainNote(characterId, encounter ? "好像有什么事发生了……" : `${characterById(characterId)?.display_name || "她"}看到你了……`);
-      if (configured()) await sendPresenceArrival(characterId);
+      if (configured()) await sendPresenceArrival(characterId, { visit });
       else showBanner("到了。" + missingLine());
     }
     return true;

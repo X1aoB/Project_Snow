@@ -1,0 +1,329 @@
+"""Stop only the conversation that went away. Local database and synthetic sound only."""
+import pytest
+
+from tests.browser.site import FENNI, LIFU, MIYA
+from tests.browser.test_device_navigation import BACK, SHELL
+from tests.browser.test_gathering_dialogue import invite, two_voices
+from tests.browser.test_groups import say, settled, start_group
+from tests.browser.test_preview_feedback import preview
+from tests.browser.test_preview_voices import choose, running_site  # noqa: F401
+from tests.test_voice_draw import tone
+
+
+@pytest.fixture(params=[True, False], ids=["mobile", "desktop"])
+def room(visitor, request):
+    me = visitor(phone=request.param)
+    me.page.add_init_script(SHELL)
+    preview(me)
+    me.until("return window.deviceReady && !!window.projectSnowVoice")
+    return me
+
+
+def listen(me, *, go_home=True):
+    # Lengthen decoded fake WAVs, keeping the native playback graph and clock.
+    # Save the original onended to inject an already queued callback after stop.
+    if go_home:
+        me.run("host.go('home')")
+    me.run("""window.probe = { starts: [], mouths: [], hold: false };
+        const decode = AudioContext.prototype.decodeAudioData, start = AudioBufferSourceNode.prototype.start;
+        AudioContext.prototype.decodeAudioData = async function(...args) {
+          await decode.apply(this, args);
+          if (probe.hold) {
+            probe.hold = false;
+            await new Promise(resolve => probe.release = resolve);
+          }
+          const clip = this.createBuffer(1, this.sampleRate * 8, this.sampleRate);
+          const data = clip.getChannelData(0);
+          for (let i = 0; i < data.length; i++) data[i] = .025 * Math.sin(2 * Math.PI * 220 * i / this.sampleRate);
+          return clip;
+        };
+        AudioBufferSourceNode.prototype.start = function(...args) {
+          const record = {stopped:false, disconnected:false, ended:this.onended};
+          probe.starts.push(record);
+          for (const [name, flag] of [['stop','stopped'], ['disconnect','disconnected']]) {
+            const native = this[name];
+            this[name] = (...args) => { record[flag] = true; return native.apply(this, args); };
+          }
+          return start.apply(this, args);
+        };
+        const set = host.setMouth;
+        host.setMouth = (id, level) => { probe.mouths.push(level); set(id, level); };
+        const other = probe.other = new AudioContext(), tone = other.createOscillator(), gain = other.createGain();
+        gain.gain.value = 0;
+        tone.connect(gain).connect(other.destination);
+        tone.start(); await other.resume();
+        """)
+
+
+def note(me, group):
+    choose(me)
+    listen(me)
+    if group:
+        start_group(me, FENNI, LIFU)
+        me.page.locator(".group-composer").get_by_role("button", name="本轮用语音回复").click()
+        say(me, "@芬妮 看雪吗？")
+        settled(me, 1)
+        root = ".group-surface"
+    else:
+        me.run("await host.openCharacter(value)", FENNI)
+        me.page.locator("#toggle-voice-ask").click()
+        me.say("看雪吗？")
+        root = "#timeline"
+    bubble = me.page.locator(root + " .voice-note[data-hear]").last
+    bubble.wait_for()
+    me.until("return !host.busy()")
+    return bubble
+
+
+def face(me):
+    choose(me)
+    listen(me)
+    assert me.run("return host.visitCharacter(value)", FENNI)
+    me.page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+
+
+STOPPED = "return probe.starts[0].stopped && probe.starts[0].disconnected && probe.other.state === 'running'"
+
+
+@pytest.mark.parametrize("group", [False, True], ids=["single", "group"])
+def test_device_back_stops_note_but_not_a_drawer_or_the_next_play(room, site, group):
+    me = room
+    bubble = note(me, group)
+    bubble.click()
+    me.until("return probe.starts.length === 1")
+    if group:
+        me.run("await host.openGroup(host.groups().selectedId)")
+    else:
+        me.run("await host.openCharacter(value)", FENNI)
+    me.run("host.openDrawer('info-panel')")
+    assert me.run(BACK)
+    assert me.run("return location.hash === '#chat' && !probe.starts[0].stopped")
+    assert me.run(BACK)
+    assert me.run("return location.hash === '#list'")
+    assert me.run(STOPPED)
+    me.run("host.go('chat')")
+    bubble.click()
+    me.until("return probe.starts.length === 2")
+    assert me.run("""probe.starts[0].ended(); await wait(100);
+        return !probe.starts[1].stopped && probe.other.currentTime > 0;""")
+    me.run("await host.openCharacter(value)", LIFU)
+    assert me.run("return probe.starts[1].stopped && probe.starts.length === 2")
+    assert site.count("voice") == 1
+
+
+def test_late_decode_and_browser_back_do_not_restart_the_previous_note(room, site):
+    me = room
+    bubble = note(me, False)
+    me.run("probe.hold = true")
+    bubble.click()
+    me.until("return !!probe.release")
+    me.page.go_back()
+    me.until("return location.hash !== '#chat'")
+    me.run("await host.openCharacter(value); probe.release(); await wait(200)", FENNI)
+    assert me.run("return !probe.starts.length")
+    bubble.click()
+    me.until("return probe.starts.length === 1")
+    me.run("host.go('page','me')")
+    assert me.run(STOPPED)
+    assert site.count("voice") == 1
+
+
+def test_face_audio_and_mouth_end_together_on_route_change(room, site):
+    me = room
+    face(me)
+    me.say("试音")
+    me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
+    me.run("host.go('home')")
+    assert me.run(STOPPED)
+    assert me.run("return probe.mouths.at(-1) === false")
+    me.run("await host.openCharacter(value); await wait(200)", FENNI)
+    assert me.run("return probe.starts.length === 1 && probe.mouths.at(-1) === false")
+    assert site.count("voice") == 1
+
+
+def test_late_face_reply_is_saved_without_speaking_after_immediate_reentry(room, site):
+    me = room
+    face(me)
+    before = len(me.messages(FENNI))
+    site.hold.clear()
+    try:
+        me.say("稍后")
+        me.until("return host.state.chatRequestByCharacter.size === 1 && host.state.typingByCharacter.size === 1")
+        assert me.run(BACK)
+        me.run("await host.openCharacter(value)", FENNI)
+    finally:
+        site.hold.set()
+    me.until("return !host.busy() && !host.state.typingByCharacter.size && host.currentThread().messages.at(-1).status === 'sent'")
+    assert len(me.messages(FENNI)) == before + 2
+    assert me.run("return probe.starts.length === 0") and site.count("voice") == 0
+    me.say("现在")
+    me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
+    assert site.count("voice") == 1
+
+
+def test_gathering_drops_queued_speakers_on_page_switch(room, site):
+    me = room
+    two_voices(me)
+    me.run("await (await host.logic()).reading.setPreferences({autoDelay:'short'})")
+    listen(me)
+    invite(me)
+    settled(me, 3)
+    me.until("return probe.starts.length === 1")
+    me.run("host.go('page','me')")
+    assert me.run(STOPPED)
+    me.run("host.go('chat'); probe.starts[0].ended(); await wait(1800)")
+    assert me.run("return probe.starts.length === 1") and site.count("voice") == 1
+    assert len([r for r in settled(me, 3) if r["role"] == "character"]) == 3
+
+
+def test_old_meeting_mount_cannot_dispose_a_new_face_or_its_speech(room, site):
+    me = room
+    choose(me)
+    listen(me)
+    # Let a meeting lose its stage during a lazy import, then finish the import
+    # over a different, already speaking, conversation.
+    me.run("""const logic = host.logic;
+        host.logic = async (...args) => {
+          const result = await logic(...args);
+          if (host.groups()?.gathering && !probe.finishMount) {
+            await new Promise(resolve => probe.finishMount = resolve);
+            probe.resumed = true;
+          }
+          return result;
+        };""")
+    invite(me)
+    me.until("return !!probe.finishMount")
+    assert me.run("return host.visitCharacter(value)", FENNI)
+    me.page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+    me.say("测试")
+    me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
+    me.run("probe.finishMount(); await wait(300)")
+    assert me.run("""return probe.resumed && probe.starts.length === 1 &&
+        !probe.starts[0].stopped && probe.mouths.at(-1) && !host.groups().visible""")
+    assert site.count("voice") == 1
+
+
+def test_old_meeting_decode_does_not_overwrite_the_next_speaker(room, site):
+    me = room
+    two_voices(me)
+    listen(me)
+    me.run("probe.hold = true")
+    invite(me)
+    settled(me, 3)
+    me.until("return !!probe.release")
+    assert me.run(BACK)
+    me.page.locator(".meeting-memories[open]").get_by_role("button", name="看完了").click()
+    assert me.run("return host.visitCharacter(value)", LIFU)
+    me.page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+    me.say("新会话")
+    me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
+    me.run("probe.release(); await wait(300)")
+    assert me.run("return !probe.starts[0].stopped && probe.starts.length === 1 && probe.mouths.at(-1)")
+    assert site.count("voice") == 2
+
+
+def test_direct_group_switch_stops_manual_voice_and_preserves_the_recording(room, site):
+    me = room
+    bubble = note(me, True)
+    first = me.run("return host.groups().selectedId")
+    start_group(me, LIFU, MIYA)
+    second = me.run("return host.groups().selectedId")
+    assert first != second
+    me.run("await host.openGroup(value)", first)
+    bubble.click()
+    me.until("return probe.starts.length === 1")
+    assert me.run("""const opened = host.openGroup(value);
+        const immediate = probe.starts[0].stopped;
+        return await opened && immediate && host.groups().selectedId === value""", second)
+    assert me.run(STOPPED)
+    me.run("await host.openGroup(value)", first)
+    bubble.click()
+    me.until("return probe.starts.length === 2")
+    assert site.count("voice") == 1
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["awaiting-arrival", "speaking"])
+def test_unsolicited_arrival_with_two_speech_blocks_stays_with_the_visit(room, site, pending):
+    me = room
+    choose(me)
+    listen(me)
+    held, calls = [], []
+    page = me.page
+
+    def join(route):
+        response = route.fetch()
+        data = response.json()
+        if data.get("scene_action", {}).get("status") == "joined":
+            data["arrival_ticket"] = "fixture-only"
+        route.fulfill(response=response, json=data)
+
+    def greet(route):
+        data = route.request.post_data_json
+        answer = {"arrival_id": data["arrival_id"], "character_id": FENNI, "reaction": {
+            "content_blocks": [{"type": "speech", "text": "甲。"}, {"type": "action", "text": "挥手"},
+                               {"type": "speech", "text": "乙。"}],
+            "expression_state": "happy", "stage_motion": "none", "voice_proof": "fixture-only"}}
+        if pending:
+            held.append(lambda: route.fulfill(json=answer))
+        else:
+            route.fulfill(json=answer)
+
+    def speak(route):
+        data = route.request.post_data_json
+        calls.append(data["automatic"] and data["text"] == "甲。\n乙。")
+        route.fulfill(body=tone(.3, 240), content_type="audio/wav")
+
+    page.route("**/public/v2/scene/action", join)
+    page.route("**/public/v2/presence/arrival", greet)
+    page.route("**/public/v2/voices/speak", speak)
+    with page.expect_request("**/public/v2/presence/arrival"):
+        me.run("void host.visitCharacter(value)", FENNI)
+    if pending:
+        assert me.run(BACK)
+        me.run("await host.openCharacter(value)", FENNI)
+        held[0]()
+    else:
+        me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
+        assert me.run(BACK)
+        assert me.run(STOPPED)
+        me.run("await host.openCharacter(value)", FENNI)
+    me.until("return !host.busy() && !host.state.typingByCharacter.size")
+    assert me.run("""const rows = host.currentThread().messages.filter(row => row.source === 'presence_arrival');
+        return rows.length === 1 && rows[0].contentBlocks.filter(block => block.type === 'speech').length === 2""")
+    assert calls == ([] if pending else [True])
+    assert me.run("return probe.starts.length === value && !probe.mouths.at(-1)", 0 if pending else 1)
+    assert site.count("chat") == 0
+
+
+def test_proactive_letter_and_group_round_stay_text_without_any_user_turn(room, site):
+    me = room
+    choose(me)
+    listen(me)
+    me.page.unroute("**/public/v2/letters")
+    me.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true);
+        const {proactive} = await host.features();
+        await proactive.enable({acceptedCostNotice:true, duration:'tab'});
+        await proactive.letter(value);""", FENNI)
+    assert site.count("letter") == 1
+    assert me.run("""const messages = await host.messagesOf(value);
+        return messages.some(m => m.source === 'letter' && m.communicationChannel === 'text')""", FENNI)
+    me.run("await host.openCharacter(value)", FENNI)
+    assert me.run(BACK)
+    start_group(me, FENNI, LIFU)
+    me.run("""const {client, selectedId} = host.groups();
+        await client.store.updateLocal(selectedId, group => {
+          group.createdAt = group.lastMessageAt = new Date(Date.now() - 36000000).toISOString();
+          group.speechMinutes = 120;
+        });
+        await client.refresh();
+        host.go('home');
+        document.activeElement.blur();
+        await (await import('/ui/news.js')).groupInvitation(host);
+        await host.openGroup(selectedId);""")
+    settled(me, 2)
+    assert me.run("""const chat=host.groups().client.lastState.records[0].snapshot.envelope.chat;
+        return chat.trigger === 'proactive' && !chat.content_blocks.length && !probe.starts.length""")
+    assert site.count("group") == 2 and site.count("chat") == site.count("voice") == 0
