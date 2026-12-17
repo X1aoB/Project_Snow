@@ -7,7 +7,7 @@ import { consumeSteps, cloneJsonSteps } from './preparation.mjs';
 export function prepareAnimations(input, mapping, { gameId, allowDraft = false, localCostume = false } = {}) {
   return consumeSteps(prepareAnimationSteps(input, mapping, { gameId, allowDraft, localCostume }));
 }
-export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = false, localCostume = false } = {}) {
+export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = false, localCostume = false, lookId } = {}) {
   const json = yield* cloneJsonSteps(input), original = input.animations;
   if (!mapping?.neutral?.loop || !original[mapping.neutral.loop]) throw Error('stage_mapping_neutral');
   const descendants = pattern => {
@@ -19,6 +19,12 @@ export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = fa
   const talkRoots = input.bones.filter(b => /talk/i.test(b.name)).map(b => b.name);
   const closeRoots = input.bones.filter(b => /close/i.test(b.name)).map(b => b.name);
   const talkSlots = new Set(input.slots.filter(s => talkBones.has(s.bone)).map(s => s.name));
+  // Infinite Sight carries two extra pairs of mouth meshes on root.
+  // Move the speaking half of each pair onto the existing speech track.
+  const extraLips = localCostume && lookId === "look-002b" && gameId === "002";
+  if (extraLips) for (const slot of input.slots) {
+    if (slot.bone === "root" && /^(BS|YC)zui2$/.test(slot.name)) talkSlots.add(slot.name);
+  }
   const lipCycle = localCostume && allowDraft && gameId === "008" && Boolean(mapping.neutral.lip_cycle);
   const mouthDisabled = ['007', '015'].includes(gameId) || (!talkSlots.size && !lipCycle);
   // Some costume mouth meshes are weighted to *both* a lip and the head.
@@ -26,7 +32,8 @@ export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = fa
   const slotMask = localCostume && talkSlots.size ? {
     talk:input.slots.flatMap((s,i)=>talkSlots.has(s.name)?[i]:[]),
     sameLayer:lipCycle,
-    closed:input.slots.flatMap((s,i)=>closeBones.has(s.bone)?[i]:[]),
+    closed:input.slots.flatMap((s,i)=>closeBones.has(s.bone) ||
+      (extraLips && s.bone==="root" && /^(BS|YC)zui$/.test(s.name)) ? [i] : []),
   } : null;
   const bodyNames = new Map(), mouthNames = new Map();
   function add(name, value) {
@@ -84,7 +91,20 @@ export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = fa
       if (!clip?.slots || Object.keys(clip).some(k=>k!=="slots") || !Object.keys(clip.slots).length
         || Object.entries(clip.slots).some(([k,v])=>!lips.has(k) || Object.keys(v).some(type=>type!=="color")))
         throw Error("stage_lip_cycle_invalid");
-      talk = add("xj_runtime_talk_cycle_"+state, clip);
+      // The sorrowful idle on this suit detaches the meshes the color
+      // cycle needs. Restore only its own named setup attachments, on track 2.
+      let cycle = clip;
+      if (lookId === "look-008c-02") {
+        const slots = {...clip.slots};
+        for (const slot of input.slots) {
+          const track = slots[slot.name];
+          if (track && slot.attachment && track.color?.some(f => !f.color.endsWith("00"))) {
+            slots[slot.name] = {...track, attachment:[{time:0,name:slot.attachment}]};
+          }
+        }
+        cycle={slots};
+      }
+      talk = add("xj_runtime_talk_cycle_"+state, cycle);
     }
     entries[state] = { loop, enter, face, hold, talk, sourceLoop: entry.loop,
       mix: entry.mix || {}, fallback: entry !== requested, tier: entry.tier || 'draft' };
@@ -126,7 +146,13 @@ export class ActorAnimation {
   maskMouth(skeleton) {
     const mask = this.prepared.slotMask;
     if (!mask) return;
-    const hidden = this.speaking && this.entry?.talk && !mask.sameLayer ? mask.closed : mask.talk;
+    // Some loops go fully transparent for a frame. Leave the resting lips
+    // in place until there is a visible replacement on this skeleton.
+    const hasLips = this.speaking && this.entry?.talk && !mask.sameLayer && mask.talk.some(i => {
+      const slot = skeleton.slots[i];
+      return slot.attachment && slot.color.a > .15;
+    });
+    const hidden = hasLips ? mask.closed : mask.talk;
     for (const i of hidden) {
       const color = skeleton.slots[i].color;
       this.masked.push(color); this.alphas.push(color.a); color.a = 0;

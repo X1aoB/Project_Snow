@@ -16,6 +16,27 @@ from backend.snow_app.public_usage import response_usage
 from tests.test_group_called_speakers import IDS, Harness, ask, events, line
 
 
+def test_evidence_index_keeps_distinct_sources_order_and_repeated_positions():
+    row = {"quote": "原作中的合成引用" * 16, "document_id": "a", "time": "past"}
+    other = {**row, "document_id": "b"}
+    source = {
+        "latest_state_evidence": [other, row], "current": [row, row], "transitions": [other, row],
+        "past": [row], "evidence": [row, other, row], "note": "保留证据", "future": ["extension"],
+    }
+    original = deepcopy(source)
+    table = prompt_layout.indexed_evolution(source)
+    assert source == original and table["entries"] == [other, row]
+    assert len(prompt_layout.compact(table)) < len(prompt_layout.compact(source))
+    for key, items in original.items():
+        if key in {"note", "future"}:
+            assert table[key] == items
+        else:
+            assert [table["entries"][index] for index in table[key]] == items
+    for old in (None, {}, {**source, "current": None}, {**source, "entries": []},
+                {key: [] for key in source}):
+        assert prompt_layout.indexed_evolution(old) is old
+
+
 def test_longer_history_extends_the_actual_prefix_without_overwriting_or_leaking_turns():
     def request(count):
         turns = [{"communication_channel": "text", "user": f"合成问题{i}", "assistant": f"合成回答{i}"}

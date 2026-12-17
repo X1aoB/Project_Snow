@@ -121,6 +121,7 @@ def test_pinned_and_current_voices_are_protected_and_removals_are_reversible(pri
         result = owner.client.post(PREFIX + "/preview", headers={"Origin": owner.origin},
                                    json={**choice(restored, B), "line": index, "accepted_cost": True})
         assert result.status_code == 200 and int(result.headers["X-Snow-Voice-Characters"]) > 0
+        assert int(result.headers["X-Snow-Voice-Estimated-Characters"]) > int(result.headers["X-Snow-Voice-Characters"])
     assert len(vendor.calls) == 2 and vendor.calls[0] != vendor.calls[1]
 
 

@@ -19,7 +19,11 @@ export async function verifiedBytes(root, file, signal, { fetcher = fetch, timeo
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
-  const timer = setTimeout(abort, timeout);
+  // Concurrent portraits can take longer than 12 s while still receiving
+  // data. End a stalled transfer promptly, with a finite ceiling even if
+  // a peer keeps dripping data. Neither timer delays the first request.
+  let idle = setTimeout(abort, timeout);
+  const deadline = setTimeout(abort, timeout * 4);
   let reader;
   try {
     // The private catalog and its hashed files share the site's HttpOnly gate.
@@ -32,13 +36,17 @@ export async function verifiedBytes(root, file, signal, { fetcher = fetch, timeo
       if (done) break;
       if (offset + value.length > file.bytes) throw Error('stage_asset_size');
       output.set(value, offset); offset += value.length;
+      if (value.length) {
+        clearTimeout(idle);
+        idle = setTimeout(abort, timeout);
+      }
     }
     if (offset !== file.bytes || await sha256(output) !== file.sha256) throw Error('stage_asset_integrity');
     if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
     return output;
   } finally {
     controller.abort(); await reader?.cancel().catch(() => {});
-    clearTimeout(timer); signal?.removeEventListener('abort', abort);
+    clearTimeout(idle); clearTimeout(deadline); signal?.removeEventListener('abort', abort);
   }
 }
 

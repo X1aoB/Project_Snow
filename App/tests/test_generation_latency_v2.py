@@ -506,6 +506,78 @@ def static_profile():
     }
 
 
+def test_role_reference_crosses_channels_without_elevating_history_or_imports(isolated_dialogue, monkeypatch):
+    service, character = isolated_dialogue
+    profile = static_profile()
+    original = copy.deepcopy(profile)
+    service._dialogue_profiles_cache = {character.character_id: profile}
+    assert service._static_role(character.character_id, {"dialogue_profile": copy.deepcopy(profile)}, "immersive") is None
+    assert service._static_role(character.character_id, {"dialogue_profile": profile}, "assistant") is None
+    assert service._static_role("other", {"dialogue_profile": profile}, "immersive") is None
+    retrieve = service.retrieve
+    monkeypatch.setattr(service, "retrieve", lambda *a, **kw: {
+        **retrieve(*a, **kw), "dialogue_profile": profile,
+        "session_context": {"turns": [{"user": "此前的私有话题", "assistant": "此前的私有回复"}]},
+    })
+    captured = []
+
+    class Stop(BaseException):
+        pass
+
+    def handler(request):
+        captured.append(json.loads(request.content)["messages"])
+        raise Stop()
+
+    service._model_http_client.close()
+    service._model_http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    for channel in ("text", "in_person"):
+        session = {"character_id": character.character_id, "communication_channel": channel}
+        world = WorldState({"world_session_id": "fixture-world", "created_at": "2026-10-13T00:00:00Z",
+                            "analyst_location": "休息室",
+                            "presence": {character.character_id: {"location": "休息室", "activity": "休息"}}})
+        with service.isolated_state("fixture-session", "fixture-world", session, world), pytest.raises(Stop):
+            service.chat(character.character_id, "只出现在本轮的问题", session_id="fixture-session",
+                         world_session_id="fixture-world", communication_channel=channel,
+                         model_settings=("https://example.invalid/v1", "fake", "deepseek-flash"),
+                         thinking_decision=decision(), persist_exchange=False, remember_session=False)
+    assert len(captured) == 2 and profile == original
+    prefixes = []
+    for messages, medium in zip(captured, ("文字通讯", "面对面")):
+        assert [m["role"] for m in messages] == ["system", "user"]
+        system, user = (m["content"] for m in messages)
+        prefixes.append(system.split("【交流媒介：")[0])
+        assert "合成角色资料" in prefixes[-1] and "最新证据" in prefixes[-1]
+        assert "【交流媒介：" + medium + "】" in system
+        for private in ("此前的私有话题", "此前的私有回复", "只出现在本轮的问题"):
+            assert private not in system and private in user
+        assert "合成角色资料" not in user
+        assert "emotion_patterns" in json.loads(user)["dialogue_style_profile"]
+    assert prefixes[0] == prefixes[1]
+
+
+def test_document_membership_is_built_once_per_request_and_never_changes_shared_view(isolated_dialogue, monkeypatch):
+    service, character = isolated_dialogue
+    seen = []
+
+    class Keys(list):
+        def __iter__(self):
+            seen.append(1)
+            return super().__iter__()
+
+    ids = Keys(["unrelated"])
+    view = {"character_id": character.character_id, "retrieval_document_ids": ids}
+    monkeypatch.setattr(service, "_views", lambda: {character.character_id: view})
+    docs = {str(i): {"document_id": str(i), "source_type": "story"} for i in range(32)}
+    monkeypatch.setattr(service, "_runtime_documents_by_id", lambda: docs)
+    monkeypatch.setattr(service.repository, "hybrid_search", lambda *_: (None, True, []))
+    for count in (1, 2):
+        context = MVPService.retrieve(service, character.character_id, "早上好", mode="immersive",
+                                      session_context=service._empty_session_context(),
+                                      world_state={"presence": {character.character_id: {"location": "休息室", "activity": "休息"}}})
+        assert not context["hits"] and len(seen) == count
+        assert context["view"] is view and view["retrieval_document_ids"] is ids
+
+
 def test_static_profile_cache_is_byte_equivalent_and_detached(isolated_dialogue, monkeypatch):
     service, character = isolated_dialogue
     profile = static_profile()

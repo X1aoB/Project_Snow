@@ -32,6 +32,29 @@ def profile(me, person):
     return me.page.locator("#info-panel")
 
 
+def test_voice_estimate_handles_legacy_rows_replays_and_unknown_charges(visitor):
+    me = visitor(phone=True)
+    result = me.run("""const {voiceUsage, voiceReceipt}=await import('/ui/voice-usage.js');
+        const {dayKey}=await import('/ui/dom.js'), day=dayKey(), key='voice_usage_v1:'+day+':'+value;
+        await host.storePut('app_state',{key,day,characterId:value,speech:1,preview:0,draw:0,characters:12,missing:0,uncertain:0});
+        const old=voiceReceipt(host,value,'speech');
+        old(new Response(),'未计费单位');
+        const current=voiceReceipt(host,value,'preview');
+        const receipt=new Response('',{headers:{'X-Snow-Voice-Characters':'6','X-Snow-Voice-Estimated-Characters':'8'}});
+        current(receipt);current(receipt);
+        const missing=voiceReceipt(host,value,'speech');missing(null);missing(receipt);
+        const {total}=await voiceUsage(host,new Set([day]));
+        const saved=await host.storeGet('app_state',key);
+        return [total.speech,total.preview,total.characters,total.estimatedCount,total.estimatedCharacters,
+                total.uncertain,JSON.stringify(saved).includes('未计费单位')];""", FENNI)
+    assert result == [2, 1, 23, 1, 8, 1, False]
+    me.run("host.go('page','usage')")
+    me.page.get_by_role("radio", name="语音用量").click()
+    me.page.get_by_text("有 2 笔无法估算", exact=True).wait_for()
+    assert me.page.locator(".pbody tbody tr").first.locator("td").last.inner_text() == "8*"
+    assert me.run("return document.body.scrollWidth<=innerWidth+1")
+
+
 def test_a_voice_is_drawn_kept_and_then_reads_only_her_lines(visitor, site):
     me = visitor(expected=("410 /public/v2/scene/action",))  # when the reload cut off the question where she is
     spoken = lambda: [text for kind, text in site.spent if kind == "voice"]
@@ -112,8 +135,9 @@ def test_a_voice_is_drawn_kept_and_then_reads_only_her_lines(visitor, site):
     me.page.get_by_role("radio", name="今天", exact=True).click()
     row = me.page.locator(".pbody tbody tr").filter(has_text="芬妮")
     data = row.locator("td").all_text_contents()
-    assert data[1:3] == ["2", "2"] and data[4:] == ["4", "0"]
+    assert data[1:3] == ["2", "2"] and data[4:6] == ["4", "0"]
     assert int(data[3]) == sum(map(len, spoken()))
+    assert int(data[6]) == sum(2 if "一" <= char <= "鿿" else 1 for text in spoken() for char in text)
     me.page.get_by_role("radio", name="聊天用量").click()
     me.page.get_by_text("调用次数", exact=True).wait_for()
 

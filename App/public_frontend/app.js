@@ -1046,10 +1046,13 @@ async function openCharacter(characterId, { input = "" } = {}) {
   return true;
 }
 async function visitCharacter(characterId, { opener = "" } = {}) {
-  if (!await openCharacter(characterId) || globalRequestBusy()) return false;
-  if (currentThread()?.channel !== "in_person" || !state.scene?.co_located) {
-    if (!await arriveInPerson()) return false;
-  }
+  const release = prepareVisitPortrait(characterId);
+  try {
+    if (!await openCharacter(characterId) || globalRequestBusy()) return false;
+    if (currentThread()?.channel !== "in_person" || !state.scene?.co_located) {
+      if (!await arriveInPerson()) return false;
+    }
+  } finally { release(); }
   if (opener && (state.config?.offline_preview || state.config?.local_connected) && state.config.offline_openers?.includes(opener)
       && state.writerOwned && state.selected === characterId && !groupsRuntime?.visible && chatVisible()
       && currentThread()?.channel === "in_person" && state.composerDraftKey === draftKey(characterId, "in_person")) {
@@ -5665,6 +5668,27 @@ function setMouth(requestId, speaking) {
   singleSpine.syncSpeaking?.();
 }
 let singleSpine = null;
+let approachingSpine = null;
+function prepareVisitPortrait(cid) {
+  if (!state.config?.group_chat?.features?.spine || state.featurePreferences.dynamicPortraits === false ||
+      reducedMotion() || !characterById(cid)) return () => {};
+  if (singleSpine?.cid === cid && singleSpine.outfit === wardrobe?.current(cid)?.id) return () => {};
+  const epoch = state.historyEpoch, rack = wardrobe;
+  if (approachingSpine?.cid === cid && approachingSpine.epoch === epoch && approachingSpine.rack === rack) return () => {};
+  approachingSpine?.cancel();
+  const trip = approachingSpine = {cid, epoch, rack, ready:null, cancel() {
+    if (approachingSpine !== trip) return;
+    approachingSpine = null;
+    trip.ready?.discard();
+  }};
+  void import("/modules/character-stage/product.mjs").then(module => {
+    if (approachingSpine !== trip || singleSpine?.cid === cid || state.historyEpoch !== epoch ||
+        rack !== wardrobe || reducedMotion() || state.featurePreferences.dynamicPortraits === false) return;
+    trip.ready = module.prepareSingleStage({characterId:cid, wardrobe:rack});
+  }).catch(trip.cancel);
+  return trip.cancel;
+}
+
 function disposeSingleSpine() {
   const prior = singleSpine; singleSpine = null;
   prior?.stage?.dispose(); prior?.observer?.disconnect(); prior?.host.remove();
@@ -5688,7 +5712,9 @@ function syncSingleSpine(character, message, expressionState, live) {
     const slot = singleSpine = {cid, outfit, host};
     void import("/modules/character-stage/product.mjs").then(async module => {
       if (singleSpine !== slot) return;
-      const stage = await module.mountSingleStage(host,{characterId:cid, wardrobe,
+      const trip = approachingSpine;
+      const prepared = trip?.cid === cid && trip.epoch === state.historyEpoch ? trip.ready : null;
+      const stage = await module.mountSingleStage(host,{characterId:cid, wardrobe, prepared,
         mobile:matchMedia("(max-width: 600px), (pointer: coarse)").matches,
         onStatus: status => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = String(status.renderer === "dynamic"); }});
       if (singleSpine !== slot) { stage.dispose(); return; }
@@ -5699,15 +5725,24 @@ function syncSingleSpine(character, message, expressionState, live) {
       if (slot.latest) stage.present(slot.latest); speaking();
     }).catch(() => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = "false"; });
   }
+  // A saved arrival (or a newly committed line) can be rendered before its
+  // audio starts. Only the live presentation may consume the pending turn.
+  // Existing history still mounts as non-live and the stage keeps deduplicating it.
+  const waiting = message?.requestId && message.requestId !== singleSpine.latest?.requestId &&
+    typingStateFor(cid)?.requestId === message.requestId;
+  if (message?.status === "pending" || (!live && waiting)) return;
   if (message?.requestId !== singleSpine.latest?.requestId || live) singleSpine.live = Boolean(live);
-  // The body can stream before the final expression is validated. Do not spend
-  // the stage's one event for this turn on an interim neutral placeholder.
-  if (message?.status === "pending") return;
-  const value = {requestId:message?.requestId || "entry", utteranceIndex:0, expressionState,
+  // Scene notices and their spoken greeting share a server request id. Keep
+  // the notice out of the greeting's deduplication slot without changing storage.
+  const stageId = message?.source === "scene_action" ? "scene:" + message.requestId : message?.requestId;
+  const value = {requestId:stageId || "entry", utteranceIndex:0, expressionState,
     stageMotion:message?.stageMotion || "none", live:Boolean(live)};
   if (singleSpine.latest?.requestId !== value.requestId) {
     singleSpine.externalSpeaking = window.projectSnowVoice?.following?.(value.requestId) ? false : null;
   }
+  // A repaint during module loading must not downgrade the live line to history.
+  if (!singleSpine.stage && !live && singleSpine.latest?.requestId === value.requestId &&
+      singleSpine.latest.live && window.projectSnowVoice?.following?.(value.requestId)) return;
   singleSpine.latest = value; singleSpine.stage?.present(value);
 }
 // An activity temporarily owns the same portrait, without manufacturing a chat
@@ -7155,6 +7190,7 @@ async function arriveSceneAction(userText = "", encounter = null) {
   const characterId = state.selected;
   const thread = currentThread();
   const previousChannel = thread?.channel || "text";
+  const releasePortrait = prepareVisitPortrait(characterId);
   let joined = false;
   state.arrivalPending = true;
   if (previousChannel !== "in_person" && chatVisible()) {
@@ -7228,6 +7264,7 @@ async function arriveSceneAction(userText = "", encounter = null) {
     }
     return false;
   } finally {
+    releasePortrait();
     void lowerCurtain(characterId);
     state.arrivalPending = false;
     updateComposerAvailability();

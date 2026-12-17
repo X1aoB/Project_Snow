@@ -27,7 +27,7 @@ export async function startVoice(host) {
   if (!hasVoices(host) || window.projectSnowVoice) return;
   // Finish the small playback dependency before opening the settings graph.
   // A disconnect here must not poison shared settings imports in WebKit.
-  const { speechTimeline } = await loadOptionalModule("/modules/speech-timeline.js");
+  const { speechTimeline, speechEnvelope } = await loadOptionalModule("/modules/speech-timeline.js");
   if (navigator.onLine === false || !hasVoices(host)) return;
   const voices = await loadOptionalModule("/ui/voices.js");
   await voices.restoreVoiceLink(host);
@@ -253,10 +253,19 @@ export async function startVoice(host) {
         if (current !== mine) return;
       }
       if (mine.automatic && (!automatic() || !canSpeak(item.characterId))) throw Error("cancelled");
-      const source = context.createBufferSource(), analyser = context.createAnalyser(), wave = new Float32Array(1024);
-      analyser.fftSize = 1024;
+      const source = context.createBufferSource();
+      const envelope = mouth ? speechEnvelope(buffer) : null;
+      let analyser = null, wave = null;
+      if (mouth && !envelope) {
+        try {
+          analyser = context.createAnalyser();
+          analyser.fftSize = 1024;
+          wave = new Float32Array(analyser.fftSize);
+        } catch { analyser = null; }
+      }
       source.buffer = buffer;
-      source.connect(analyser).connect(context.destination);
+      if (analyser) source.connect(analyser).connect(context.destination);
+      else source.connect(context.destination);
       source.onended = () => { if (current === mine) hush(); };
       Object.assign(mine, { source, analyser });
       if (context.state !== "running") {
@@ -280,13 +289,18 @@ export async function startVoice(host) {
         if (t > progress) { progress = t; moved = now; prompted = false; }
         if (t >= at + buffer.duration + .12 || now - moved >= 3500 || context.state === "closed") { hush(); return; }
         if (now - moved > 450 && !prompted) { prompted = true; void context.resume().catch(() => {}); }
-        let energy = 0;
-        try {
-          analyser.getFloatTimeDomainData(wave);
-          for (const sample of wave) energy += sample * sample;
-        } catch { /* A missing analyser must not block playback or subtitles. */ }
-        if (context.state === "running" && Math.sqrt(energy / wave.length) > .008) loud = now;
-        mine.mouth?.(now - loud < 125 && now - moved < 200);
+        if (!mine.mouth) return;
+        let speaking = envelope?.(t - at) || false;
+        if (analyser) {
+          try {
+            analyser.getFloatTimeDomainData(wave);
+            let energy = 0;
+            for (const sample of wave) energy += sample * sample;
+            speaking = Math.sqrt(energy / wave.length) > .008;
+          } catch { /* Keep audio and subtitles available on older players. */ }
+        }
+        if (context.state === "running" && speaking) loud = now;
+        mine.mouth(context.state === "running" && t < at + buffer.duration && now - loud < 105 && now - moved < 200);
       }, 50);
       changed();
     } catch (error) {
@@ -401,7 +415,6 @@ export async function startVoice(host) {
     if (heard.size > 512) heard.delete(heard.values().next().value);
     return true;
   }
-  const latest = () => { const item = host.groups()?.gathering ? null : lineOf(host.latestInPersonMessage("assistant")); return item && { item, notify: speaking => host.setMouth(item.requestId, speaking) }; };
   function paintStage() {
     const control = document.querySelector('[data-stage-quick="voice"]'), on = Boolean(current && !current.loading);
     if (control) {
@@ -450,7 +463,10 @@ export async function startVoice(host) {
       const item = lineOf(message);
       stageLine = null;
       if (live && item && firstPlay(item)) {
-        if (autoReady(item.characterId)) void play(item, { automatic: true, sync:true, mouth: latest()?.notify });
+        // The item owns its playback. A second lookup of the newest visible
+        // line can still see the previous turn while this one is being revealed.
+        if (autoReady(item.characterId)) void play(item, { automatic: true, sync:true,
+          mouth: host.groups()?.gathering ? null : speaking => host.setMouth(item.requestId, speaking) });
       }
       paintStage();
       return current?.key === item?.key ? current?.track : null;

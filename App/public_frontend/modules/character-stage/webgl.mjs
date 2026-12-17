@@ -1,3 +1,4 @@
+import {createApprovedActor} from './approved-actor.mjs';
 import { actorFrame } from './framing.mjs';
 import { applyExactGeometry, atlasAttachmentLoader, setAnimationWithPhase, idleBoundsSteps } from './geometry.mjs';
 import { dataImage, releaseImage } from './resources.mjs';
@@ -111,7 +112,6 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
     const work=new PreparationWork({...preparationOptions,...backgroundOptions,signal:abortSignal,current:()=>!disposed,report:record});
     for(const row of asset.preparation||[])record(row);
     if(asset.approved) {
-      const {createApprovedActor}=await import('./approved-actor.mjs');
       const actor=await createApprovedActor({spine,context,asset,signal:abortSignal,work,releaseTextures,reportExpression:record});
       if(asset.cache)caches.add(asset.cache);
       preparation.push(stats);if(preparation.length>32)preparation.shift();
@@ -131,7 +131,7 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
         applyExactGeometry(atlas, asset.geometry);return atlas;
       });
       if (!/^3\.8\./.test(asset.skeleton.skeleton?.spine || '')) throw Error('stage_skeleton_version');
-      const prepared = asset.mapping ? await work.steps('expression_prepare',prepareAnimationSteps(asset.skeleton, asset.mapping, { gameId: asset.gameId, allowDraft: asset.allowDraft, localCostume:asset.localCostume })) : null;
+      const prepared = asset.mapping ? await work.steps('expression_prepare',prepareAnimationSteps(asset.skeleton, asset.mapping, { gameId: asset.gameId, allowDraft: asset.allowDraft, localCostume:asset.localCostume, lookId:asset.lookId })) : null;
       peakTransientJsonBytes = Math.max(peakTransientJsonBytes,await work.steps('transient_accounting',retainedByteSteps([asset.skeleton, prepared?.json])));
       const reader = new spine.SkeletonJson(atlasAttachmentLoader(spine, atlas)); reader.scale = 1;
       const json=prepared?.json||asset.skeleton;

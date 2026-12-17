@@ -1,3 +1,36 @@
+// Read the decoded samples before start() transfers them to the playback graph.
+// This is the same recording the listener hears. No microphone, second decode,
+// network request or copy of the recording. Keep only one RMS value per 20 ms.
+export function speechEnvelope(buffer) {
+  const { length, sampleRate, numberOfChannels } = buffer;
+  if (!Number.isSafeInteger(length) || length < 1 || !Number.isFinite(sampleRate) ||
+      sampleRate < 1000 || !(numberOfChannels > 0) || !buffer.getChannelData) return null;
+  const step = Math.round(sampleRate / 50);
+  const levels = new Float32Array(Math.ceil(length / step));
+  let peak = 0;
+  try {
+    for (let c = 0; c < Math.min(2, numberOfChannels); ++c) {
+      const data = buffer.getChannelData(c);
+      if (data.length !== length) return null;
+      for (let start = 0, i = 0; start < length; start += step, ++i) {
+        const end = Math.min(start + step, length);
+        let sum = 0;
+        for (let j = start; j < end; ++j) sum += data[j] * data[j];
+        const rms = Math.sqrt(sum / (end - start));
+        if (rms > levels[i]) levels[i] = rms;
+        if (rms > peak) peak = rms;
+      }
+    }
+  } catch { return null; }
+  const threshold = Math.min(.008, Math.max(.0005, peak * .05));
+  return seconds => {
+    if (!(seconds >= 0 && seconds < length / sampleRate)) return false;
+    const i = Math.floor(seconds * sampleRate / step);
+    // A short consonant can fall between two 50 ms ticks.
+    return levels[i] > threshold || levels[i - 1] > threshold || levels[i - 2] > threshold;
+  };
+}
+
 // One clock per signed line. AudioContext time freezes when playback is suspended.
 // Length here is a UTF-16 offset into the same string the pager measured.
 export function speechTimeline(stop, schedule = globalThis) {

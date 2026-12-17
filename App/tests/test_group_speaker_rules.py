@@ -122,3 +122,55 @@ def test_ranked_annotated_evidence_and_character_prompt_use_mainline(monkeypatch
     assert rules["voice_rule"] == service._character_voice_rule(fenny)
     assert rules["character_expression_reference"]["voice_evidence"][0]["speaker"] == "芬妮"
     assert guard["character"].character_id == fenny.character_id
+
+
+@pytest.mark.parametrize("gathering", [False, True])
+def test_speaker_posts_hits_and_role_not_retrieval_catalog(gathering):
+    from tests.test_group_called_speakers import ask, line
+
+    async def exercise():
+        h = Harness()
+        target = next(iter(h.sources.registry()))
+        approved = {"review_status": "approved", "mvp_status": "verified", "evidence_quote": "已审核线索"}
+        note = {"quote": "这一段人物经历需要在不同的阶段引用。" * 30, "source": "same-source"}
+        phases = ("latest_state_evidence", "current", "transitions", "past", "evidence")
+        profile = {"address_terms": ["分析员"], "narrative_evolution": {phase: [note] for phase in phases}}
+        view = {"character_id": target, "aliases": ["小名"], "active_traits": ["沉稳"],
+                "data_policy": {"stable_facts": "verified"}, "document_origins": {"internal-only": "index"},
+                "retrieval_document_ids": ["internal-only"] * 4000, "future_index": ["internal-only"],
+                "provisional_relations": [approved, {**approved, "review_status": "pending_review",
+                                                      "evidence_quote": "未经审核的猜测"}]}
+        original = deepcopy((view, profile))
+        mvp = SimpleNamespace(_views=lambda: {target: view}, _dialogue_profiles=lambda: {target: profile},
+                              _cached_dialogue_profile_prompt_context=lambda cid, raw: raw)
+        source = GroupSources(SimpleNamespace(mvp=mvp))
+        source.registry = h.sources.registry
+        h.sources.card = source.card
+        first, second, third = list(h.sources.registry())[:3]
+        own_relation = {"id": "shared", "speakers": [first, second], "text": "经审核的共同经历"}
+        h.sources.relations = lambda scope: [
+            own_relation, {"id": "unrelated", "speakers": [second, third], "text": "别人的经历"}
+        ]
+        h.provider.responses = [line(target, gathering=gathering)]
+        try:
+            request = ask(h, [target], gathering=gathering)
+            state = dict(events(await h.post(request)))["state"]
+            assert state["utterances"][0]["character_id"] == target
+            assert len(h.provider.calls) == len(state["usage"]["calls"]) == 1
+            encoded = h.provider.calls[0]["messages"][-1]["content"]
+            assert "internal-only" not in encoded and "未经审核的猜测" not in encoded
+            prompt = json.loads(encoded)
+            assert prompt["evidence"] == [{"id": "doc-" + target, "text": "合成证据"}]
+            assert prompt["reviewed_relations"] == [own_relation]
+            assert "别人的经历" not in encoded
+            card = prompt["persona"]
+            assert card["character_view"] == {"character_id": target, "aliases": ["小名"],
+                "active_traits": ["沉稳"], "data_policy": view["data_policy"], "provisional_relations": [approved]}
+            assert card["persona"]["address_terms"] == ["分析员"]
+            arc = card["persona"]["narrative_evolution"]
+            assert arc["entries"] == [note] and all(arc[k] == [0] for k in phases)
+            assert (view, profile) == original
+            assert "character_view" not in source.card(target)
+        finally:
+            await h.close()
+    asyncio.run(exercise())

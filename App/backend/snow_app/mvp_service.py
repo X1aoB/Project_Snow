@@ -6354,7 +6354,10 @@ class MVPService:
         dialogue_boundary = self._dialogue_boundary(message, mode)
         mentioned_characters = self._resolve_character_mentions(message)
         character = self.character(character_value)
-        view = self._views()[character.character_id]
+        original_view = self._views()[character.character_id]
+        # A single immutable membership index serves both vector hits and the
+        # fallback scan. Keep the shared view and the returned snapshot JSON-safe.
+        view = {**original_view, "retrieval_document_ids": frozenset(original_view.get("retrieval_document_ids", []))}
         session_context = session_context or {**self._empty_session_context(), "mode": mode}
         style_context = style_context or self._resolve_style_context(
             character.character_id,
@@ -6740,7 +6743,7 @@ class MVPService:
             })
         return {
             "character": character,
-            "view": view,
+            "view": original_view,
             "fusion": "rrf" if vector_available else "lexical_only",
             "vector_available": vector_available,
             "hits": filtered,
@@ -6899,6 +6902,7 @@ class MVPService:
         relationship_address_memory: dict[str, Any] | None = None,
         compact_public_schema: bool = False,
         dialogue_v2: bool = False,
+        role_reference: str = "",
     ) -> str:
         mode = self._normalize_mode(mode)
         communication_channel = self._normalize_communication_channel(communication_channel)
@@ -7179,7 +7183,7 @@ expression_state 必须返回 "neutral"；文字通讯不显示或推断立绘�
 
 {character_voice_rule}
 
-{communication_rule}
+{role_reference}{communication_rule}
 
 {tool_rule}
 
@@ -7262,7 +7266,18 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             return "这是关系问题。可以承认资料支持的亲密、信任和陪伴，但不要把尚未明确的婚姻标签说成事实。"
         return "这是关系问题。若证据不足，用角色口吻简短说明目前能确认的范围，不要输出检索系统免责声明。"
 
-    def _prompt(self, character: Any, message: str, context: dict[str, Any]) -> str:
+    def _static_role(self, character_id: str, context: dict[str, Any], mode: str) -> dict | None:
+        # Only the exact, locally loaded profile may provide a shared reference.
+        # A copied/imported profile or a concurrent data reload takes the old path.
+        source = context.get("dialogue_profile")
+        registry = getattr(self, "_dialogue_profiles_cache", None)
+        if mode != "immersive" or not source or not registry or registry.get(character_id) is not source:
+            return None
+        return self._cached_dialogue_profile_prompt_context(character_id, source)
+
+    def _prompt(
+        self, character: Any, message: str, context: dict[str, Any], *, static_role: dict | None = None,
+    ) -> str:
         evidence = []
         seen_evidence: set[tuple[str, str]] = set()
         documents = self.repository.documents_by_id()
@@ -7336,7 +7351,10 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             for item in context["provisional_relations"]
         ]
         relationship_background = context.get("relationship_background_for_prompt") or {}
-        dialogue_profile = self._cached_dialogue_profile_prompt_context(character.character_id, context.get("dialogue_profile"))
+        dialogue_profile = (
+            dict(static_role) if static_role is not None
+            else self._cached_dialogue_profile_prompt_context(character.character_id, context.get("dialogue_profile"))
+        )
         character_expression = context.get("character_expression_reference")
         retrieved = self.style_settings.examples == "retrieved"
         if retrieved and "static_voice_evidence" not in context:
@@ -7405,7 +7423,9 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 "narrative_relationship_background": relationship_background,
                 "relationship_answer_contract": relationship_answer_contract,
                 "conversation_context": context.get("session_context") or {},
-                "dialogue_style_profile": dialogue_profile,
+                "dialogue_style_profile": (
+                    prompt_layout.role_supplement(dialogue_profile) if static_role is not None else dialogue_profile
+                ),
                 "character_expression_reference": character_expression,
                 "evidence": evidence,
                 "provisional_relation_evidence": provisional,
@@ -10728,6 +10748,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             + "\n\n"
             + _COMPANION_SOCIAL_GUIDANCE
         )
+        static_role = self._static_role(character.character_id, context, mode)
         system_prompt = (
             general_rules + "\n\n"
             + self._system_prompt(
@@ -10748,6 +10769,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 context.get("dual_persona_context"),
                 context.get("relationship_address_memory"),
                 compact_public_schema=bool((thinking_decision or {}).get("compact_public_schema")),
+                **({"role_reference": prompt_layout.role_reference(static_role)} if static_role is not None else {}),
                 **({"dialogue_v2": True} if frame is not None else {}),
             )
             + (
@@ -10829,7 +10851,9 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
             turns = list((context.get("session_context") or {}).get("turns") or [])
             recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
             context["delivery_hint"] = direction("", message, recent, scene=active_channel)
-        user_prompt = self._prompt(character, message.strip(), context)
+        user_prompt = self._prompt(
+            character, message.strip(), context, **({"static_role": static_role} if static_role is not None else {})
+        )
         self._record_generation_duration("prompt_build_ms", prompt_started)
         self._record_generation_duration("context_build_ms", context_started)
         stream_validator = None

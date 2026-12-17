@@ -296,6 +296,17 @@ def test_failed_status_after_clone_recovers_the_same_voice_without_redrawing(mak
     assert vendor.made == 1
 
 
+@pytest.mark.parametrize(("text", "units"), [
+    ("你好", 4), ("中A文123", 8), ("中 文。", 6), ("𠀀〇㐀神あ한🙂\n", 12),
+])
+def test_voice_receipts_only_return_plain_text_lengths(text, units):
+    for private in (True, False):
+        reply = routes_module.voice_audio(b"synthetic", text, private=private)
+        assert reply.body == b"synthetic" and "no-store" in reply.headers["cache-control"]
+        assert reply.headers["X-Snow-Voice-Characters"] == str(len(text))
+        assert reply.headers["X-Snow-Voice-Estimated-Characters"] == str(units)
+
+
 def test_trying_a_voice_reads_one_of_her_written_lines(make_site, vendor):
     browser = make_site()
     line = credential(browser)
@@ -303,6 +314,7 @@ def test_trying_a_voice_reads_one_of_her_written_lines(make_site, vendor):
     reply = browser.post("/public/v2/voices/preview", json={"credential": line, "character_id": OPEN, "voice_id": voice, "line": 3})
     assert reply.status_code == 200 and reply.headers["content-type"] == "audio/wav" and b"AI-generated audio" in reply.content
     assert vendor.calls[-1] == ("speak", voice, "合成的试听台词，第二句。")
+    assert int(reply.headers["X-Snow-Voice-Estimated-Characters"]) == 2 * len(vendor.calls[-1][-1]) - 2
     # The task that read lines with this model for real on 2026-10-21, field for field; no tone yet.
     assert vendor.runs[-1] == {"task_group": "audio", "task": "tts", "function": "SpeechSynthesizer", "model": MODEL, "input": {},
                                "parameters": {"text_type": "PlainText", "voice": voice, "format": "pcm", "sample_rate": 24000,
