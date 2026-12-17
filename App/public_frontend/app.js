@@ -913,8 +913,7 @@ function covered() {
   return view === "home" || view === "page" || (view === "list" && PHONE.matches);
 }
 function chatVisible() { return !document.hidden && !covered(); }
-// A visit, unlike a character or a request ID, ends even on a quick Back/reopen.
-// Keep this local to presentation. In-flight receipts and saved messages survive.
+// Back ends the voice visit, even on immediate reopen. Keep receipts and messages.
 let chatVisit = 0;
 function leaveChatVoice() {
   chatVisit++;
@@ -961,8 +960,7 @@ function showRoute() {
 // 面对面和小聚共用一个舞台，占满整个窗口；被首页、设置盖住时舞台停下，回来再继续。
 function gatheringOpen() { return groupsRuntime?.visible && groupsRuntime.gathering || null; }
 const stageComposerObserver = new ResizeObserver(([entry]) => {
-  // Reading offsetHeight here can re-enter WebKit layout while scene.css is pending.
-  // Keep its integer border-box size for both single and group composers.
+  // Round the observed height. Measuring now can re-enter WebKit layout before scene.css loads.
   const height = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight);
   const panel = $("in-person-surface");
   if (height) panel.style.setProperty("--composer-height", height + "px");
@@ -1254,8 +1252,7 @@ function sceneKey() {
 function currentMotionLevel() { return document.documentElement.dataset.motionLevel || "auto"; }
 function loadScenery() {
   if (sceneryLoading) return sceneryLoading;
-  // Fetch the layout in parallel. Do not expose unstyled stage controls while
-  // a slow connection is still sizing the scene or mounting the dialogue.
+  // Hide stage controls until both layout and dialogue are ready.
   const surface = $("in-person-surface");
   const cover = $("scene-opening") || h("div.scene-opening", { id: "scene-opening", role: "status" });
   cover.replaceChildren(h("span.loader", { "aria-hidden": "true" }), "正在准备场景…");
@@ -4998,14 +4995,11 @@ async function selectCharacter(characterId, { fromCloud = false } = {}) {
   closeImmersivePopovers({ restoreFocus: false });
   cancelSnowScenePresentation();
   cancelBackgroundSummaries();
-  // Capture the old owner's draft synchronously. The write can finish while
-  // the next header and cached messages are already visible.
+  // Capture the old draft now. Persist it while showing the next chat.
   const draftWrite = state.selected && saveDraftNow();
   const sequence = ++state.selectionSequence;
   state.selectingLocal = sequence;
-  // Aborting a fetch doesn't release the server's per-user reservation. Give
-  // an already dispatched lookup a short grace period, never a slow network's
-  // whole timeout. Only the most recent selection may change the open chat.
+  // Abort leaves the server reservation active. Allow a brief grace period. Latest selection wins.
   const previousRead = pendingSelectionRead;
   state.selectionController?.abort();
   cancelModeTransition();
@@ -5013,8 +5007,7 @@ async function selectCharacter(characterId, { fromCloud = false } = {}) {
   const controller = state.selectionController;
   state.stageWarmController?.abort();
   state.stageWarmController = controller;
-  // Boot also restores a selected thread behind the home screen. Avoid
-  // preloading an invisible layered actor or an unselected costume.
+  // Boot restores a hidden thread. Preload only the visible costume.
   const visibleStage = () => chatVisible() && route().view === "chat" && !groupsRuntime?.visible && !wardrobe?.current(characterId);
   const warmNeutral = () => {
     if (visibleStage()) void warmCharacterStage(characterById(characterId), "neutral", "", controller.signal);
@@ -5066,8 +5059,7 @@ async function selectCharacter(characterId, { fromCloud = false } = {}) {
     if (visibleStage() && previousReply && (expressionStateForMessage(previousReply) !== "neutral" || previousReply.performanceId)) {
       void warmCharacterStage(characterById(characterId), expressionStateForMessage(previousReply), previousReply.performanceId, controller.signal);
     }
-    // Restoring a cloud view is a read. Resolving presence here used to mint a
-    // new signed dialogue revision, which the other device would echo forever.
+    // Cloud restore must stay read-only to avoid cross-device revision echoes.
     if (!fromCloud) {
       if (!(await ensureContinuityDecision(thread)) || !active()) return;
       if (previousRead) await Promise.race([previousRead.catch(() => {}), delay(300)]);
@@ -5095,8 +5087,7 @@ async function selectCharacter(characterId, { fromCloud = false } = {}) {
       } catch (error) {
         needsLine = !configured() && ["session_context_conflict", "session_context_subject_mismatch", "session_context_invalid", "state_subject_mismatch", "state_invalid", "credential_invalid"].includes(error?.message);
         if (!needsLine && !error?.sceneReadDeclined) throw error;
-        // The channel is still usable from local history. Do not mistake
-        // an unavailable position for a successful visit or play an arrival.
+        // Keep local history usable. Missing presence cannot trigger an arrival.
         readDeclined = true;
       } finally {
         if (pendingSelectionRead === lookup) pendingSelectionRead = null;
@@ -5394,8 +5385,7 @@ async function onTimelineClick(event) {
   } else if (target.id === "load-older-messages") void loadOlderMessages();
   else if (target.id === "load-newer-messages") loadNewerMessages();
 }
-// A reply belongs to its own conversation. Keep the excerpt in memory until
-// acceptance. Only plain text goes through the v1 single-chat wire format.
+// Keep the excerpt in its chat until accepted. v1 sends plain text only.
 function replyDraft() {
   return currentThread()?.channel === "text" ? state.replyDrafts.get(draftKey()) : null;
 }
@@ -5740,15 +5730,12 @@ function syncSingleSpine(character, message, expressionState, live) {
       if (slot.latest) stage.present(slot.latest); speaking();
     }).catch(() => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = "false"; });
   }
-  // A saved arrival (or a newly committed line) can be rendered before its
-  // audio starts. Only the live presentation may consume the pending turn.
-  // Existing history still mounts as non-live and the stage keeps deduplicating it.
+  // A saved line can render before playback. Only live presentation may claim the pending turn.
   const waiting = message?.requestId && message.requestId !== singleSpine.latest?.requestId &&
     typingStateFor(cid)?.requestId === message.requestId;
   if (message?.status === "pending" || (!live && waiting)) return;
   if (message?.requestId !== singleSpine.latest?.requestId || live) singleSpine.live = Boolean(live);
-  // Scene notices and their spoken greeting share a server request id. Keep
-  // the notice out of the greeting's deduplication slot without changing storage.
+  // The notice and greeting share a request ID but need separate playback keys.
   const stageId = message?.source === "scene_action" ? "scene:" + message.requestId : message?.requestId;
   const value = {requestId:stageId || "entry", utteranceIndex:0, expressionState,
     stageMotion:message?.stageMotion || "none", live:Boolean(live)};
@@ -5760,8 +5747,7 @@ function syncSingleSpine(character, message, expressionState, live) {
       singleSpine.latest.live && window.projectSnowVoice?.following?.(value.requestId)) return;
   singleSpine.latest = value; singleSpine.stage?.present(value);
 }
-// An activity temporarily owns the same portrait, without manufacturing a chat
-// message or permanently replacing the last performance in the conversation.
+// An activity temporarily borrows the portrait without changing chat history.
 let activeGameLine = null;
 function gameSpeaker(gameId, line, live = false) {
   if (!gameId || gameId !== state.playingActivity || groupsRuntime?.visible ||
@@ -5995,8 +5981,7 @@ function updateComposerAvailability() {
   renderSelectedSticker();
   featureEmit("busy-changed", { busy });
 }
-// The v2 scene receipt writes the channel before setChannel refreshes the UI.
-// Only the first real change owns the old voice, never a repeated confirmation.
+// v2 writes before setChannel. Stop only on the first real channel change.
 function leaveVoiceChannel(thread, next, visit = chatVisit) {
   if (!thread || thread !== currentThread() || thread.channel === next || !ownsChatVoice(visit)) return;
   const pending = typingStateFor(thread.characterId);
@@ -6207,8 +6192,7 @@ async function consumeChatStream(response, { characterId, requestId, fallbackCha
       performanceId = normalizePerformanceId(payload.performance_id, returnedChannel);
       contentBlocks = normalizeBlocks(payload.content_blocks, returnedChannel);
       if (dialogueV2) {
-        // A cached or preview reply may carry the final signed scene in done alone.
-        // The same commitDialogueResult ordering check still gates presentation.
+        // A cached reply may supply the scene only on done. Keep the commitDialogueResult gate.
         if (payload.state_package && (!statePackage || statePackage === payload.state_package)) {
           pendingSceneState = payload.scene_state || pendingSceneState;
           pendingStateEvent = payload.state_event || pendingStateEvent;
@@ -7323,8 +7307,7 @@ function arrivalReactionUnavailableMessage(code = "") {
   }
   return "到了。她还没开口，你先说吧。";
 }
-// A voluntary post-game remark is her first normal line. Keep drafts untouched
-// and persist it under the original request ID so receipt recovery is idempotent.
+// Persist post-game remarks under the original request ID. Preserve drafts.
 async function receiveGameReply(room, reply, ready, live) {
   const thread = currentThread(), characterId = room.id, requestId = reply.requestId;
   const same = () => thread && currentThread() === thread && thread.historyEpoch === state.historyEpoch &&
@@ -7335,8 +7318,7 @@ async function receiveGameReply(room, reply, ready, live) {
   const message = known || normalizeMessage({ ...reply, id:"activity:" + requestId, source:"activity",
     role:"assistant", communicationChannel:"in_person", conversationSegmentId:room.segment,
     expressionState:reply.performance?.expression_state, stageMotion:reply.performance?.stage_motion, createdAt:Date.now() });
-  // A receipt restores history. Marking it as a pending live line would let a
-  // render start an automatic purchase before the game panel had even closed.
+  // Restore as history. A live line could auto-buy audio before the game closes.
   if (!known && live) setTypingState({ characterId, requestId, channel:"in_person", phase:"waiting" });
   try {
     if (!known) {
