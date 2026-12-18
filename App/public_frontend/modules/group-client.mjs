@@ -128,10 +128,11 @@ export class GroupClient {
   cancelSummary(){this.pauseSummary();this.summaryIntents.clear();}
   async send(groupId,input,followUp=null) {
     await this.ready;if(this.closed)throw Error('history_busy');this.pauseSummary();
+    const round={};
     try {
     const caps=capability(this.host.capability());if(input.gathering?!caps.gathering:!caps.text)throw Error(input.gathering?'group_gathering_disabled':'group_chat_disabled');
     if(!this.host.isWriter()||this.active)throw Error('subject_generation_busy');
-    return await this.host.withNetwork(async()=>{
+    round.done=this.host.withNetwork(async()=>{
       const state=await this.store.state(groupId),group=state.groups.find(g=>g.groupId===groupId);if(!group)throw Error('group_missing');
       if(input.revision!=null && input.revision!==group.membershipRevision)throw Error('membership_changed');
       if(followUp){
@@ -174,10 +175,14 @@ export class GroupClient {
         await this.refresh();
         return null;
       }
-      const result=await this.execute(record,false,context.credential);
+      const result=await this.execute(record,false,context.credential,input.gathering?round:null);
       if(result&&result.disposition!=='stopped'&&input.trigger!=='proactive'&&!(context.natural&&group.createdFromGathering))this.scheduleSummary(groupId);return result;
     });
-    } finally {this.armSummary();}
+    return await round.done;
+    } finally {
+      if(this.finishingMeeting===round)this.finishingMeeting=null;
+      this.armSummary();
+    }
   }
   async recover(requestId) {
     await this.ready;if(this.closed||!this.host.isWriter()||this.active)throw Error('subject_generation_busy');
@@ -216,7 +221,7 @@ export class GroupClient {
       return result;
     }finally{this.stopRequests.delete(requestId);await this.refresh();}
   }
-  async execute(record,recovery,credential) {
+  async execute(record,recovery,credential,meeting=null) {
     const controller=new AbortController();this.active={record,controller,recovery};this.emit('pending',{record,recovery});
     try{
       await this.refresh(record);
@@ -230,6 +235,11 @@ export class GroupClient {
             if(event==='progress'){this.emit('progress',{record,phase:value.phase});return;}
             const terminal=event==='state'?value:null;
             const committed=await this.store.commit(record,utterances,{terminal,sequences:[...assembler.blocks.keys()]});
+            // A completed meeting can still hold the network lock during memory delivery.
+            if(meeting&&!recovery&&committed.applied&&committed.record?.phase==='committed'&&terminal?.disposition==='complete'&&!terminal.in_progress){
+              meeting.record=record;
+              this.finishingMeeting=meeting;
+            }
             for(const utterance of committed.appended||[])this.emit('utterance',{record,utterance,live:!recovery&&!value.idempotent_replay,
               perSpeaker:value.delivery_version===2||Object.hasOwn(value,'block_count')});
             await this.refresh(record);

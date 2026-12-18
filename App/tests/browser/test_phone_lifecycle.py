@@ -39,6 +39,22 @@ window.__projectSnowTest = {host, firstScreenSettled: () => firstScreenSettled,
 """
 
 
+@pytest.fixture(name="visitor")
+def phone_visitor(visitor):
+    pages = []
+
+    def open_one(*args, **options):
+        me = visitor(*args, **options)
+        pages.append(me.page)
+        return me
+
+    yield open_one
+    # Context.close disposes the request context used by route.fetch and
+    # route.fulfill. Drain the page first, keeping Visitor's loopback guard.
+    for page in pages:
+        page.unroute_all(behavior="wait")
+
+
 def app(visitor, *, path="/", origin=APP, hold=None, bridge=PHONE, letters=False):
     me = visitor(phone=True, reduced_motion="no-preference", letters=letters)
     page = me.page

@@ -1156,7 +1156,20 @@ async function openCharacter(characterId, { input = "" } = {}) {
 async function visitCharacter(characterId, { opener = "" } = {}) {
   const release = prepareVisitPortrait(characterId);
   try {
-    if (!await openCharacter(characterId) || globalRequestBusy()) return false;
+    const client = groupsRuntime?.client, meeting = client?.finishingMeeting;
+    const epoch = state.historyEpoch, session = state.account?.session_id, space = accountSpace;
+    if (meeting && (state.changingAccount || !state.writerOwned || writerTakeover)) return false;
+    const opening = openCharacter(characterId), intent = roomIntent, visit = chatVisit;
+    if (!await opening) return false;
+    // Wait only for this already committed meeting, never queue a visit behind generation.
+    if (meeting) {
+      const result = await meeting.done.catch(() => null);
+      if (result?.request_id !== meeting.record.requestId || result.disposition !== "complete" || result.in_progress ||
+          roomIntent !== intent || !ownsChatVoice(visit) || !chatVisible() || state.selected !== characterId ||
+          state.changingAccount || leavingSpace || space !== accountSpace || state.historyEpoch !== epoch || session !== state.account?.session_id ||
+          !state.writerOwned || client !== groupsRuntime?.client || client.closed || client.store.fence !== meeting.record.writerFence) return false;
+    }
+    if (globalRequestBusy()) return false;
     if (currentThread()?.channel !== "in_person" || !state.scene?.co_located) {
       if (!await arriveInPerson()) return false;
     }

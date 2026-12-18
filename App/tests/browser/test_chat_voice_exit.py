@@ -225,6 +225,92 @@ def test_old_meeting_decode_does_not_overwrite_the_next_speaker(room, site):
     assert site.count("voice") == 2
 
 
+@pytest.mark.parametrize("action", ["home", "repeat", "reopen", "other", "account", "writer", "failure"])
+def test_explicit_visit_during_meeting_memory_delivery(visitor, action):
+    me = visitor(phone=True)
+    me.page.add_init_script(SHELL)
+    page = preview(me)
+    me.scene_settled()
+    # Hold only local delivery, after a real terminal response and IndexedDB commit.
+    me.run("""const c=host.groups().client, deliver=c.deliverMemories.bind(c);
+        window.handoff={};
+        c.deliverMemories=async (...args)=>{
+            c.deliverMemories=deliver;
+            await new Promise(resolve=>handoff.release=resolve);
+            if(value==='failure')throw Error('history_busy');
+            return deliver(...args);
+        }""", action)
+    invite(me)
+    settled(me, 3)
+    me.until("return !!handoff.release && host.busy() && !host.groups().unresolved")
+    assert me.run(BACK)
+    page.locator(".meeting-memories[open]").get_by_role("button", name="看完了").click()
+    joins, welcomes = [], []
+
+    def observe(request):
+        if request.url.endswith("/scene/action"):
+            body = request.post_data_json
+            if body.get("action") in ("join_character", "join_rendezvous"):
+                joins.append(body["character_id"])
+
+    def greet(route):
+        data = route.request.post_data_json
+        welcomes.append(data["character_id"])
+        route.fulfill(json={"arrival_id": data["arrival_id"], "character_id": data["character_id"],
+                            "reaction": {"content_blocks": [{"type":"speech", "text":"来了。"}],
+                                         "expression_state":"neutral"}})
+
+    page.on("request", observe)
+    page.route("**/public/v2/presence/arrival", greet)
+    owner = LIFU
+    if action == "home":
+        card = page.locator("section.spotlight:visible").first
+        owner = card.get_attribute("data-snow-character")
+        card.get_by_role("button", name="去见她", exact=True).click()
+    else:
+        me.run("handoff.visit = host.visitCharacter(value)", owner)
+    me.until("""return host.state.selected===value && !host.groups().visible && !host.state.selectionController &&
+        location.hash==='#chat' && host.currentThread()?.channel==='text'""", owner)
+    if action == "repeat":
+        me.run("handoff.again = host.visitCharacter(value)", owner)
+    elif action == "reopen":
+        me.run("host.go('home'); await host.openCharacter(value)", owner)
+    elif action == "other":
+        assert me.run("return await host.openCharacter(value)", MIYA)
+    elif action == "account":
+        me.run("host.state.account={...host.state.account,session_id:'another-synthetic-session'}")
+    elif action == "writer":
+        me.run("await host.groups().client.store.claimWriter()")
+    assert not joins and not welcomes
+    me.run("handoff.release()")
+    if action != "home":
+        assert me.run("return await handoff.visit") is False
+    if action == "repeat":
+        assert me.run("return await handoff.again") is True
+    if action in ("home", "repeat"):
+        me.until("return !host.busy() && host.currentThread().channel==='in_person'")
+        assert joins == welcomes == [owner]
+    else:
+        me.until("return !host.busy()")
+        assert not joins and not welcomes
+        assert me.run("return host.currentThread().channel==='text'")
+
+
+def test_uncommitted_group_work_cannot_queue_a_personal_visit(visitor):
+    me = visitor(phone=True)
+    page = preview(me)
+    me.scene_settled()
+    seen = []
+    page.on("request", lambda req: seen.append(True) if req.url.endswith("/presence/arrival") else None)
+    me.run("""window.busyWork=host.groups().client.host.withNetwork(
+        () => new Promise(resolve=>window.unlock=resolve))""")
+    assert me.run("return host.busy()")
+    assert me.run("return host.visitCharacter(value)", LIFU) is False
+    me.run("window.unlock(); await window.busyWork")
+    assert me.run("return !host.busy() && host.currentThread().channel==='text'")
+    assert not seen
+
+
 def test_direct_group_switch_stops_manual_voice_and_preserves_the_recording(room, site):
     me = room
     bubble = note(me, True)

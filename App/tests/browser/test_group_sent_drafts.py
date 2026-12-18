@@ -3,7 +3,7 @@ import pytest
 
 from tests.browser.site import FENNI, LIFU, MIYA
 from tests.browser.test_groups import start_group
-from tests.browser.test_phone_lifecycle import app
+from tests.browser.test_phone_lifecycle import app, phone_visitor  # noqa: F401
 
 
 def room(visitor):
