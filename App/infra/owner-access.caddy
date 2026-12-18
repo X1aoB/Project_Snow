@@ -160,6 +160,9 @@ handle @private_files {
 		header @webp Content-Type image/webp
 		@feed path /downloads/android/current.json
 		header @feed Content-Type application/json
+		request_header -Range
+		request_header -If-Range
+		header >Accept-Ranges none
 		file_server {
 			disable_canonical_uris
 			pass_thru
