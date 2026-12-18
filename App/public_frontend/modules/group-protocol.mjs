@@ -40,7 +40,10 @@ export function editedMembers(group, members) {
   const former=[...new Set([...group.formerMembers,...group.members.filter(id=>!members.includes(id))])].filter(id=>!members.includes(id));
   if(!membersValid(members,former))throw Error('invalid_group_members');
   const changed=JSON.stringify(members)!==JSON.stringify(group.members)||JSON.stringify(former)!==JSON.stringify(group.formerMembers);
-  return {...clone(group),members:[...members],formerMembers:former,membershipRevision:group.membershipRevision+Number(changed),updatedAt:stamp()};
+  const drafts=clone(group.drafts);
+  if(changed && drafts)for(const draft of Object.values(drafts))if(draft?.quote){ draft.quote=null; draft.quoteMention=""; }
+  return {...clone(group),members:[...members],formerMembers:former,membershipRevision:group.membershipRevision+Number(changed),
+    ...(changed ? {summary:"", summaryThroughSeq:0, ...(drafts ? {drafts} : {})} : {}),updatedAt:stamp()};
 }
 export function completeRounds(messages, records) {
   const rows=[], byRequest=new Map();
@@ -189,6 +192,8 @@ export function chatSnapshot(group, rounds, context, input) {
     if (context.natural && trigger!=="proactive") chat.turn_style="natural";
     if(quote)chat.quote=clone(quote);
     if(input.topic)chat.topic=input.topic;
+    if(!gathering && context.groupName)chat.group_name=[...context.groupName].slice(0,80).join("");
+    if(context.speakerLinks)chat.speaker_links=clone(context.speakerLinks);
     if(gathering?.location)chat.location=gathering.location;
     if(context.memories && Object.keys(context.memories).length)chat.memories=clone(context.memories);
   }

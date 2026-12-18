@@ -20,8 +20,8 @@ https://:8443 {
 	@snow host snow.xiaob.dev
 	handle @snow {
 		header -Server
-		@group_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize
-		@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize
+		@group_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
+		@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
 		request_body @group_calls {
 			max_size 2097152
 		}

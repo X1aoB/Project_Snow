@@ -3,7 +3,7 @@ import { h, icon, iconMarkup, toast, menu, ask, sheet, loadStyles, fullTime, clo
 import { reconcileMarkup } from "/modules/runtime.js";
 import { typingDelay } from "/modules/reply-pace.mjs";
 import { speechChoice, saveSpeechChoice } from "/modules/group-proactive.mjs";
-import { GroupClient } from "/modules/group-client.mjs";
+import { GroupClient, witnessed } from "/modules/group-client.mjs";
 import { capability, pending, uuid, newGroup } from "/modules/group-protocol.mjs";
 import { drawGroupCard, inlineMentions, groupTags, expandEveryone, EVERYONE, messageText, searchGroups, transcript, unreadMessages } from "/modules/group-history.mjs";
 import { mountGroupComposer } from "/ui/group-composer.js";
@@ -30,6 +30,58 @@ export async function installGroups(host) {
   const userName = () => ui.state.account?.account?.username || "分析员";
   const nameOf = id => ui.characterById(id)?.display_name || "她";
   const offline = () => ui.state.config?.offline_preview === true;
+  function meetingPlaces(current = host.here()) {
+    // A signed solo location can be somebody's private quarters. Only offer
+    // public venues the server lists for movement, including in activity rooms.
+    const venues = new Set(ui.movementCatalog().map(p => p.display_name)
+      .filter(place => place && !/房间|宿舍|卧室|寝室|私宅/.test(place)));
+    return [...new Set([...(venues.has(current) ? [current] : []), ...venues])];
+  }
+  // A roster acknowledgement lasts at most one local day in this writer's tab.
+  // Background rounds may reuse it but must never pop a dialog or buy it themselves.
+  const approvals = new Map();
+  let asking = false;
+  const simulatedReview = () => ui.state.config?.simulated_review === true && ui.state.config.local_connected === true &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  function chargeNotice(ids) {
+    const simulated = offline() || ui.state.credential === ui.constants.LOCAL_DEMO_SESSION || simulatedReview();
+    // Match the composer's available voices. Playback itself is paused while a dialog is open.
+    const player = window.projectSnowVoice;
+    const voice = !simulated && [...ids].some(id => player?.offered(id))
+      ? (player.automatic() ? "已启用自动朗读，" : "启用自动朗读后，") + "合成语音还可能产生费用。" : "";
+    return { simulated, voice };
+  }
+  function roster(group, participants) {
+    const ids = participants || group.members;
+    if (ids.length <= (participants ? 3 : 5)) return "";
+    const review = simulatedReview();
+    if (!review && (offline() || ui.state.credential === ui.constants.LOCAL_DEMO_SESSION)) return "";
+    return JSON.stringify([ui.state.historyEpoch, ui.state.account?.session_id, host.day(), group.groupId,
+      group.membershipRevision, Boolean(participants), review, [...ids].sort()]);
+  }
+  host.approvedRoster = (group, participants) => {
+    const key = roster(group, participants);
+    return !key || approvals.get(key) > Date.now();
+  };
+  async function confirmRoster(group, participants) {
+    if (host.approvedRoster(group, participants)) return true;
+    if (asking) return false;
+    const key = roster(group, participants), count = (participants || group.members).length;
+    asking = true;
+    try {
+      const { simulated, voice } = chargeNotice(participants || group.members);
+      const ok = await ask({ title: (participants ? "多人小聚" : "大群聊天") + (simulated ? "额度提示" : "会消耗更多额度"),
+        note: `已选 ${count} 位角色，超过 ${participants ? 3 : 5} 位。` +
+          (simulated ? "当前为模拟线路，本次不计费。使用真实线路时，" : "") +
+          (participants ? "小聚开场和后续对话" : "群聊、继续聊和已开启的主动发言") +
+          "每轮都可能调用模型多次。" + voice + "今天在本页使用相同阵容不再提醒。",
+        action:"继续", danger:true });
+      if (!ok || !host.isWriter() || roster(group, participants) !== key) return false;
+      for (const [old, until] of approvals) if (until <= Date.now()) approvals.delete(old);
+      approvals.set(key, Date.now() + 86400000);
+      return true;
+    } finally { asking = false; }
+  }
   const problem = code => offline() && code === "generation_validation" ? "这一轮模拟回复没有生成。" :
     PROBLEMS[code] ?? (host.errorText(code) || "这一轮没有完成，记录都还在。");
   let data = { groups: [], messages: [], records: [] }, byGroup = new Map(), selected = "", visible = false, gathering = null, stage = null, firstUnread = "", origin = "", focusBack = null, stopping = "";
@@ -63,6 +115,7 @@ export async function installGroups(host) {
   const changeSpeech = async (group, changes) => Boolean(await attempt(async () => {
     const account = ui.state.account, epoch = ui.state.historyEpoch;
     const next = { ...plan(group), ...changes };
+    if (next.enabled && !next.muted && !await confirmRoster(group)) return false;
     const setting = feature("proactive") ? await saveSpeechChoice(ui, group.groupId, next) : next;
     if (ui.state.account !== account || epoch !== ui.state.historyEpoch) throw Error("record_session_changed");
     await client.store.updateLocal(group.groupId, target => {
@@ -106,8 +159,12 @@ export async function installGroups(host) {
   const surface = h("section.group-surface", { "aria-label": "群聊", hidden: true }, header, h("div.timeline-wrap", {}, timeline, newer), round, actions);
   const composer = mountGroupComposer(ui, { feature, nameOf,
     send: (blocks, selection, trigger) => send(blocks, selection, trigger),
+    edited: (id, channel) => {
+      // Editing again, even to identical text, starts a different draft.
+      if (submitting(id, channel)) inFlight.draft = null;
+    },
     save: (groupId, channel, draft) => {
-      if (!host.isWriter()) return;
+      if (!host.isWriter() || submitting(groupId, channel)) return;
       const group = byGroup.get(groupId)?.group;
       if (group) (group.drafts ||= {})[channel] = draft;
       void client.store.saveDraft(groupId, channel, draft).catch(() => {});
@@ -361,17 +418,33 @@ export async function installGroups(host) {
 
   // ---------- 说话 ----------
   let inFlight = null, queued = null;
+  function submitting(id, channel) {
+    const draft = inFlight?.draft;
+    return draft && draft.id === id && draft.channel === channel;
+  }
   function canInterrupt() {
     const record = client.active?.record;
-    return !stopping && !queued && host.isWriter() && inFlight && record?.groupId === selected &&
+    return !stopping && !queued && host.isWriter() && inFlight?.current() && record?.groupId === selected &&
       chatOf(record)?.turn_style === "natural" && !client.active?.recovery;
+  }
+  function roundScope(group) {
+    const seq = openSequence, room = gathering, epoch = ui.state.historyEpoch, session = ui.state.account?.session_id;
+    return () => visible && seq === openSequence && room === gathering && selected === group.groupId &&
+      epoch === ui.state.historyEpoch && session === ui.state.account?.session_id && !ui.state.changingAccount &&
+      current()?.group.epoch === group.epoch && current().group.membershipRevision === group.membershipRevision;
   }
   async function send(blocks, selection, trigger = "user") {
     if (!ui.configured()) return void ui.openConnect();
     const group = current()?.group;
     if (!group || stage?.presenting() || queued || composer.form.dataset.play || gathering?.replay || dedicated(group) && !gathering) return;
+    if (!host.approvedRoster(group, gathering?.participants)) {
+      const room = gathering, stamp = composer.stamp();
+      if (!await confirmRoster(group, room?.participants) || room !== gathering || stamp !== composer.stamp() ||
+          !visible || current()?.group.groupId !== group.groupId || !ui.configured()) return;
+    }
     revealReady();
     if (gathering && trigger === "user") window.projectSnowVoice?.prime();
+    let followUp = null;
     if (working() || inFlight) {
       if (!canInterrupt() || trigger !== "user") return;
       const stamp = composer.stamp(), before = inFlight, record = client.active.record;
@@ -380,17 +453,27 @@ export async function installGroups(host) {
       composer.flush();
       render();
       try {
-        const stopped = await client.stop(record.requestId);
+        const stopped = await client.stop(record.requestId, {forFollowUp:true});
         const final = await before.work;
-        if (!final || !stopped || working() || !visible || selected!==group.groupId ||
-            !host.isWriter() || !ui.configured() || stamp!==composer.stamp() || queued?.requestId!==record.requestId) {
+        const current = () => before.current() && host.isWriter() && ui.configured() && stamp === composer.stamp() &&
+          !stage?.presenting() && !composer.form.dataset.play && client.store.fence === record.writerFence;
+        // A stop may be acknowledged while the original stream is still settling.
+        const confirmed = stopped?.alreadyCommitted ? final?.disposition === "complete" :
+          stopped?.request_id === record.requestId && stopped.disposition === final?.disposition;
+        if (!confirmed || final?.request_id !== record.requestId || final.in_progress ||
+            !["complete", "stopped"].includes(final.disposition) || working() || !current() || queued?.requestId!==record.requestId) {
           if (visible && selected===group.groupId) toast("已保留草稿，请确认后再发。");
           return;
         }
+        followUp = {record, current, stopped: final.disposition === "stopped"};
       } catch { toast("上一轮还未核对完成，已保留草稿。"); return; }
       finally { queued = null; stopping = ""; render(); }
     }
-    const round = inFlight = { stamp:composer.stamp() };
+    // Queue the last edit before begin(). Pause or leave must not re-save
+    // this submission while IndexedDB is committing the user message.
+    if (selection.fromComposer) composer.flushPending();
+    const draft = selection.fromComposer ? { id:group.groupId, channel:gathering ? "in_person" : "text" } : null;
+    const round = inFlight = { stamp:composer.stamp(), current:roundScope(group), draft };
     try {
       const mentions = selection.everyone && !gathering
         ? expandEveryone(blocks.flatMap(block => groupTags(block.text, group.members, nameOf)), group.members, selection.quote?.character_id, group.nextRoundSeq)
@@ -398,9 +481,9 @@ export async function installGroups(host) {
       if (local() && mentions.length > 3 && (!selection.everyone ||
           new Set(blocks.flatMap(block => groupTags(block.text, group.members, nameOf))
             .filter(tag => group.members.includes(tag.id)).map(tag => tag.id)).size > 3)) return toast(PROBLEMS.group_call_limit);
-      round.work = attempt(() => client.send(group.groupId, { blocks, revision:group.membershipRevision, mentions: local() ? mentions.slice(0,3) : mentions,
+      round.work = attempt(() => client.send(group.groupId, { blocks, ownsDraft:() => !!round.draft, revision:group.membershipRevision, mentions: local() ? mentions.slice(0,3) : mentions,
         opening: selection.opening, voiceMembers: selection.voiceMembers,
-        quote: selection.quote || null, gathering, topic: selection.result || (selection.opening ? "小聚开场，和刚到的大家打声招呼" : gathering ? "" : group.topic || ""), trigger }));
+        quote: selection.quote || null, gathering, topic: selection.result || (selection.opening ? "小聚开场，和刚到的大家打声招呼" : gathering ? "" : group.topic || ""), trigger }, followUp));
       return await round.work;
     } finally { if (inFlight === round) inFlight = null; render(); }
   }
@@ -427,10 +510,12 @@ export async function installGroups(host) {
     const message = current()?.messages.find(item => item.id === messageId);
     if (!message) return;
     const text = messageText(message), mine = message.role === "user", scope = current().group.members;
+    const source = recordOf(message);
+    const canQuote = source && witnessed([source], current().group, gathering).length;
     menu(anchor, [
       { label: "复制", icon: "copy", run: async () => { try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("浏览器不让复制，请手动选中"); } } },
       mine ? null : { label: message.favorite ? "取消收藏" : "收藏", icon: "star", run: () => void attempt(async () => { await client.store.favorite(selected, message.id); await client.refresh(); toast(message.favorite ? "已取消收藏" : "已放进收藏夹"); }) },
-      feature("quote") && (mine || scope.includes(message.characterId)) ? { label: "引用", icon: "msg", run: () => composer.patch({ quote: { character_id: message.characterId || null, text: [...text].slice(0, 200).join("") } }) } : null,
+      feature("quote") && canQuote && (mine || scope.includes(message.characterId)) ? { label: "引用", icon: "msg", run: () => composer.patch({ quote: { character_id: message.characterId || null, text: [...text].slice(0, 200).join("") } }) } : null,
       { label: "存成图片", icon: "out", run: () => void attempt(async () => {
         const rows = current().messages.filter(item => item.requestId === message.requestId), { saveFile } = await import("/ui/parts.js");
         saveFile(await drawGroupCard(current().group, rows, nameOf, id => ui.characterAvatar(ui.characterById(id)), userName(), ui.state.config?.analyst_avatar), `${current().group.title}.png`);
@@ -519,7 +604,7 @@ export async function installGroups(host) {
     visible = true;
     origin = "";
     firstUnread = unreadMessages(item.group, item.messages.filter(inChat))[0]?.id || "";
-    composer.open(item.group, "text", item.group.members, item.group.drafts?.text);
+    composer.open(item.group, "text", item.group.members);
     changed(sameRoom);
     render({ end: true });
     await readVisible();
@@ -559,7 +644,7 @@ export async function installGroups(host) {
 
   // ---------- 建群、改成员、小聚 ----------
   const forms = () => import("/ui/group-forms.js");
-  const context = { host, ui, client, caps, feature, plan, changeSpeech, nameOf, attempt, dayOpen, chooseDay, updateLocal, forget, exportText,
+  const context = { host, ui, client, caps, feature, plan, changeSpeech, nameOf, attempt, dayOpen, chooseDay, updateLocal, forget, exportText, confirmRoster, chargeNotice, meetingPlaces,
     get item() { return current(); }, get gathering() { return gathering; }, open: openGroup, start: startGathering, replay, problem };
   const composeGroup = async (seed = [], { gathering: meet = false, game = "" } = {}) => {
     if (meet ? !caps().gathering : !caps().text) return toast(PROBLEMS[meet ? "group_gathering_disabled" : "group_chat_disabled"]);
@@ -577,11 +662,13 @@ export async function installGroups(host) {
         || !(meet ? caps().gathering && feature("invite") : caps().text)) throw Error("activity_busy");
     // A new visitor may have a signed world before they have moved. Use the
     // same real venue as the invitation picker, never a synthetic "基地" ID.
-    const location = [host.here(), ...ui.movementCatalog().map(place => place.display_name)]
-      .find(name => name && !/她的房间/.test(name)) || "当前位置";
+    const location = meetingPlaces()[0];
+    if (meet && !location) throw Error("invalid_group_participants");
     const epoch = ui.state.historyEpoch;
-    const saved = await client.store.create({ ...newGroup(members, nameOf, meet ? "小聚 · " + location : ""),
-      ...(meet ? { createdFromGathering:true } : {}) });
+    const next = { ...newGroup(members, nameOf, meet ? "小聚 · " + location : ""),
+      ...(meet ? { createdFromGathering:true } : {}) };
+    if (!await confirmRoster(next, meet ? members : null)) return;
+    const saved = await client.store.create(next);
     await client.refresh();
     if (!host.isWriter() || epoch !== ui.state.historyEpoch) throw Error("history_busy");
     if (meet) await startGathering(saved.groupId, { participants:members, location, from, activity:true });
@@ -616,7 +703,7 @@ export async function installGroups(host) {
     window.projectSnowVoice?.hush();
     const { mountGathering } = await import("/ui/gathering.js");
     if (!visible || gathering !== session) return;
-    composer.open(item.group, "in_person", participants, item.group.drafts?.in_person);
+    composer.open(item.group, "in_person", participants);
     changed();
     const next = await mountGathering({ ...context, host, ui, gathering, messages: () => current()?.messages || [], chatOf, recordOf, end: () => void endGathering(), stop: stopRound, stopping: () => stopping,
       playbackChanged: () => render(), address: person => composer.mention(person), recover: id => attempt(() => client.recover(id)), again: sendAgain, retryBlock, adjust: async () => (await forms()).openInvitation(context, current()) });
@@ -646,7 +733,7 @@ export async function installGroups(host) {
     }
     if (back?.from) { leave(); await ui.openCharacter(back.from); return; }
     const item = current();
-    composer.open(item.group, "text", item.group.members, item.group.drafts?.text);
+    composer.open(item.group, "text", item.group.members);
     changed();
     render({ end: true });
   }
@@ -743,8 +830,12 @@ export async function installGroups(host) {
     if (type === "change") { accept(value); host.listChanged(); render(); void readVisible(); ui.emit("group-changed", { fromCloud: context?.fromCloud === true }); }
     else if (type === "pending") {
       const chat = chatOf(value.record);
+      if (!value.recovery && chat && (!chat.trigger || chat.trigger === "user") && submitting(value.record.groupId, chat.communication_channel)) {
+        const owner = byGroup.get(value.record.groupId)?.group;
+        if (owner?.epoch === value.record.groupEpoch && owner.drafts) delete owner.drafts[chat.communication_channel];
+        if (selected === value.record.groupId && inFlight.stamp === composer.stamp()) composer.reset();
+      }
       if (value.record.groupId !== selected) return;
-      if (!value.recovery && chat && (!chat.trigger || chat.trigger === "user") && (!inFlight || inFlight.stamp===composer.stamp())) composer.reset();
       if (chat?.gathering_id && chat.gathering_id === gathering?.id) stage?.roundStarted(value.record.requestId);
       render({ end: !value.recovery });
     } else if (type === "utterance") {
@@ -775,7 +866,8 @@ export async function installGroups(host) {
     ui.on("line-changed", () => render()), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
   accept(await client.store.state());
 
-  return { client, openGroup, composeGroup, leave, endGathering, memories, activityRoom, startActivityRoom,
+  return { client, openGroup, composeGroup, leave, endGathering, memories, activityRoom, startActivityRoom, confirmRoster,
+    flushDraft() { if (visible) composer.flushPending(); },
     get visible() { return visible; }, get selectedId() { return visible ? selected : ""; }, get gathering() { return gathering; },
     get unresolved() { return client.unresolved; }, get busy() { return Boolean(client.active); }, get typing() { return visible && (Boolean(composer.form.dataset.play) || composer.dirty()); },
     canCreate: () => caps().text, canGather: () => caps().gathering && feature("invite"),

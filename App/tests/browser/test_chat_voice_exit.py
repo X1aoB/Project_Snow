@@ -100,7 +100,7 @@ def test_device_back_stops_note_but_not_a_drawer_or_the_next_play(room, site, gr
     assert me.run(BACK)
     assert me.run("return location.hash === '#chat' && !probe.starts[0].stopped")
     assert me.run(BACK)
-    assert me.run("return location.hash === '#list'")
+    assert me.run("return location.hash === '#home'")
     assert me.run(STOPPED)
     me.run("host.go('chat')")
     bubble.click()

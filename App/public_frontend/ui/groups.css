@@ -76,6 +76,9 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
 }
 /* Reserve a full text line even on a small screen with the voice route enabled. */
 @media (max-width: 390px) {
+  /* The chat panel already excludes both insets. Reuse the outer margin
+     before shrinking a four-character hint or any of the tap targets. */
+  .group-composer.in-scene { --stage-w: calc(100% - max(8px, 20px - var(--safe-l) - var(--safe-r))); }
   .group-composer .composer-row { gap: 4px; }
   .group-composer .composer-row textarea { padding-inline: 8px; }
   .group-composer > .composer-row .csend { width: 40px; padding-inline: 0; }
@@ -83,10 +86,12 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
   .group-composer > .composer-row .csend span { display: none; }
 }
 @media (max-width: 369px) {
+  .group-composer.in-scene .composer-row { gap: 3px; }
+  .group-composer.in-scene .composer-row textarea { padding-inline: 6px; }
   .group-composer .composer-row .cbtn.group-voice { width: 40px; padding: 0; }
   .group-composer .group-voice .i { display: block; }
   .group-composer .group-voice span { display: none; }
-  .group-composer.in-scene .composer-row .cbtn.wide { padding-inline: 6px; }
+  .group-composer.in-scene .composer-row .cbtn.wide { padding-inline: 4px; font-size: 12px; }
   .stage-speaker-line { gap: 5px; }
   #stage-dialogue #stage-activities { padding-inline: 8px; }
 }

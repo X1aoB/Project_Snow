@@ -155,8 +155,8 @@ def speaker_prompt(data, cid, registry, available, previous):
     own.extend(message(line["content_blocks"]) for line in previous if line["speaker"] == cid)
     delivery += direction(registry[cid]["name"], message(data["content_blocks"]), own, scene=data["communication_channel"])
     if greeting(data):
-        note += ("大家刚在 gathering_location 见面。第一位从这里能做的小事主动招呼，之后自然接上同伴刚刚的提议。"
-                 "不要带入主动来信、私聊或上次小聚的话题。别轮流报到、念地名或等分析员提问。")
+        note += ("大家在 gathering_location 会合。有衔接提示就顺着当下继续，否则从这里能做的小事自然开口。"
+                 "接住同伴的提议，别轮流报到、念地名、透露私人交流或假定自己旁听过别人的对话。")
     if preferred:
         delivery += f"直接称呼用户时用「{preferred}」，无需每条都加，和同伴交谈不套用这个称呼。"
     addressed = natural_targets(data, registry, available)

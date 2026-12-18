@@ -4,7 +4,7 @@ import { inlineMentions, mentionAt, EVERYONE, groupTags, expandEveryone } from "
 
 const LIMIT = 2000, phone = matchMedia("(max-width: 820px)"), blank = () => ({ text: "", action: "", mentions: [], quote: null, quoteMention: "", sticker: null });
 
-export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
+export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) {
   let group = null, channel = "text", scope = [], draft = blank(), state = { locked: true, ready: true }, range = null, options = [], at = 0, timer = 0, actionOpen = false;
   const gathering = () => channel === "in_person", configured = () => state.ready;
   const inline = () => !gathering() && Boolean(ui.hasActivities?.());
@@ -43,15 +43,17 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
 
   // ---------- 草稿 ----------
   function keep() {
+    if (group) edited(group.groupId, channel);
     syncMentions();
     draft.text = input.value;
     draft.action = action.value;
     clearTimeout(timer);
     const owner = group, where = channel, copy = structuredClone(draft);
-    timer = setTimeout(() => { if (owner) save(owner.groupId, where, copy); }, 400);
+    timer = setTimeout(() => { timer = 0; if (owner) save(owner.groupId, where, copy); }, 400);
   }
   function flush() {
     clearTimeout(timer);
+    timer = 0;
     if (group) save(group.groupId, channel, structuredClone(draft));
   }
   function fit() {
@@ -229,7 +231,7 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     const voice = window.projectSnowVoice;
     const asked = voiceRequested || voice?.asks(input.value);
     const voiceMembers = !gathering() && asked ? scope.filter(id => voice?.offered(id)) : [];
-    void send(content, { mentions: draft.mentions, quote: draft.quote, everyone: everyone(), voiceMembers }, "user");
+    void send(content, { fromComposer: true, mentions: draft.mentions, quote: draft.quote, everyone: everyone(), voiceMembers }, "user");
   };
   function refresh() {
     fit();
@@ -251,14 +253,14 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
     submit.title = interrupt ? "停止当前一轮，接着发送这条消息" : "发送";
     submit.querySelector("span").textContent = interrupt ? "插话" : "发送";
     submit.disabled = busy && !interrupt || count.classList.contains("over") || configured() && !blocks().length;
-    input.placeholder = !configured() ? ui.missingLine() : gathering()
-      ? phone.matches ? innerWidth < 365 ? "说话" : "说点什么" : "在小聚里说点什么……"
-      : phone.matches ? "发消息" : "发消息，输入 @ 找人";
+    input.placeholder = phone.matches ? "发点什么" : !configured() ? ui.missingLine() :
+      gathering() ? "在小聚里说点什么……" : "发消息，输入 @ 找人";
   }
 
   return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft,voiceRequested]),
-    open(owner, where, members, saved) {
-      if (group) flush();
+    open(owner, where, members) {
+      flush();
+      const saved = owner.drafts?.[where];
       audience?.close();
       group = owner;
       channel = where;
@@ -304,8 +306,8 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save }) {
       hide(); paintChips(); keep(); refresh(); input.focus();
     },
     update(next) { state = next; refresh(); },
-    /** The message has left; what was typed for it is gone with it. */
-    reset() { clearTimeout(timer); voiceRequested = false; draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
+    flushPending() { if (timer) flush(); },
+    reset() { clearTimeout(timer); timer = 0; voiceRequested = false; draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
     close() { audience?.close(); hide(); if (group) flush(); group = null; },
     dirty: () => Boolean(group && (document.activeElement === input || document.activeElement === action || input.value.trim() || action.value.trim())) };
 }

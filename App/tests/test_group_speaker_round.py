@@ -16,8 +16,11 @@ from tests.test_group_extended_protocol import extended
 
 
 def signed(h, data, owner, kind, text):
-    memory = SessionMemory(memory_id="fixture-" + owner + kind, kind=kind, value=text,
-                           source_request_id=data["request_id"], segment_id=data["group_id"])
+    from backend.snow_app.group_memory import _scope_tag
+    public = kind != "user_statement"
+    memory = SessionMemory(memory_id=("g:" if public else "") + "fixture-" + owner + kind, kind=kind, value=text,
+        source_request_id=data["request_id"], segment_id=data["group_id"],
+        source_message_ids=[_scope_tag(data)] if public else [])
     return {"memory": memory.model_dump(mode="json"), "proof": sign_session_memory(
         h.settings, memory, subject_hash="synthetic-subject", character_id=owner)}
 
@@ -93,8 +96,8 @@ def test_private_context_and_independent_director():
             assert state["utterances"][0]["content_blocks"][0]["text"] == a_story
             first, repair, director, second = prompts(h)
             assert first["own_memories"] == repair["own_memories"] == [
-                {"kind":"shared_scene_event", "value":a_story, "source":"solo"}]
-            assert second["own_memories"] == [{"kind":"assistant_commitment", "value":b_story,"source":"solo"}]
+                {"kind":"shared_scene_event", "value":a_story, "source":"group"}]
+            assert second["own_memories"] == [{"kind":"assistant_commitment", "value":b_story,"source":"group"}]
             assert repair["repair"]["failure"] == "private_memory_disclosure"
             assert a_secret not in json.dumps([state, prompts(h)], ensure_ascii=False)
             assert b_story not in json.dumps([first, repair, director], ensure_ascii=False)

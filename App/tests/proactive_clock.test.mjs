@@ -40,6 +40,8 @@ test("reload and reconnect keep one time, without a burst after sleeping through
   assert.equal(nextInvitation({ nextAt: first }, now), first);
   assert.equal(nextInvitation({ nextAt: first }, first + MINUTE), first);
   const morning = first + 480 * MINUTE;
-  assert.ok(nextInvitation({ nextAt: first }, morning) > morning);
+  assert.equal(nextInvitation({ nextAt: first }, morning), first);
+  assert.ok(nextInvitation({ nextAt: 0 }, morning) > morning);
+  assert.ok(nextInvitation({ nextAt: morning + 360 * MINUTE }, morning) <= morning + 8 * MINUTE);
   assert.ok(nextInvitation({ startedAt: now, asked: ["one"] }, now) >= now + 30 * MINUTE);
 });

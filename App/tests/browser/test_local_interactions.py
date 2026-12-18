@@ -497,9 +497,11 @@ def test_queued_letter_rechecks_the_signed_location_after_a_visit(visitor):
     assert me.run("""const { letters } = await import('/ui/news.js');
         const characters = host.state.characters.slice(0, 2);
         const present = Object.fromEntries(characters.map(row => [row.character_id, {location:'走廊'}]));
-        let here='观景区', sent=0, stored={nextAt:Date.now()-1};
+        let here='观景区', sent=0, stored={nextAt:Date.now()-1}, eligibleAfter;
+        const planned=[];
         const env={state:{config:{proactive_messages:{letters:{enabled:true,max_per_visit:2}}},
                 characters, threads:new Map(), writerOwned:true,featurePreferences:{viewPreferences:{quietHours:{enabled:false}}}},
+            emit:(type, value)=>{if (type==='letter-planned') planned.push(value.nextAt);},
             v2:()=>({recent:[],wait_seconds:0,remaining:3}),
             worldPresence:()=>present, here:()=>here, unread:()=>false, signedPendingRendezvous:()=>({}),
             characterById:host.characterById, configured:()=>true, setProactiveWriting:()=>{},
@@ -507,12 +509,14 @@ def test_queued_letter_rechecks_the_signed_location_after_a_visit(visitor):
         const mock={refresh:()=>{}, preferences:()=>({enabled:true}), recoverLetters:()=>{}, letter:async(id, opts)=>{
             if (!opts.stillEligible()) throw Error('not eligible');
             sent++; here='走廊';
-            if (opts.stillEligible()) throw Error('still eligible');
+            // The scheduler catches delivery errors. Assert this outside that catch.
+            eligibleAfter=opts.stillEligible();
             return {ok:true};
         }};
         await letters(env,mock);
         await letters(env,mock);
-        return sent===1 && stored.nextAt>Date.now()+30*60000;""")
+        return sent===1 && eligibleAfter===false && stored.nextAt>Date.now()+30*60000 &&
+            planned.length===3 && planned[0]<planned[1] && planned[1]===stored.nextAt && planned[2]===stored.nextAt;""")
 
 
 def test_picker_uses_chat_projection_respects_ime_and_rejects_specialised_endpoints(visitor):

@@ -1,4 +1,6 @@
 """Talking to one person: what is kept, what is lost, and what is paid for when the network fails."""
+import threading
+
 import pytest
 
 from tests.browser.site import KEY, LIFU, MIYA
@@ -40,6 +42,7 @@ def test_a_conversation_survives_a_reload_and_the_key_is_never_stored(visitor):
     assert "今天下雪了" in stored and KEY not in stored
     me.page.reload()
     me.page.locator("#timeline").get_by_text("我听见了：今天下雪了").wait_for(state="attached")
+    me.scene_settled()  # Restored messages can appear before the startup scene read commits.
     assert me.run("await host.openCharacter(value); return [host.configured(), document.querySelector('#message-input').value]", LIFU) == [True, "写到一半"]
     assert [(item["role"], item["status"]) for item in me.messages(LIFU)] == [("user", "sent"), ("assistant", "sent")]
 
@@ -53,6 +56,61 @@ def test_whoever_is_clicked_while_the_page_starts_is_the_one_who_opens(visitor):
         assert me.run("await host.openCharacter(value); return host.state.selected", person) == person
         me.page.wait_for_timeout(250)
         assert me.run("return host.state.selected") == person and name in me.page.locator("#active-character").inner_text()
+
+
+def test_reopening_during_startup_recovers_one_scene_read(visitor, site, monkeypatch):
+    me = visitor(expected=("409 /public/v2/scene/action",))
+    me.scene_settled()
+    me.run("await host.openCharacter(value)", LIFU)
+    service, store = site.app.state.dialogue_v2_service, site.app.state.public_store
+    resolve, commit = service.scene_action, store.complete_request
+    started, release, committed = threading.Event(), threading.Event(), threading.Event()
+    calls, answers, actions = [], [], []
+
+    def hold(envelope, *args, **kwargs):
+        actions.append(envelope.action)
+        started.set()
+        assert release.wait(timeout=12)
+        return resolve(envelope, *args, **kwargs)
+
+    def complete(key, *args, **kwargs):
+        result = commit(key, *args, **kwargs)
+        if calls and key == "scene-action:" + calls[0][0]:
+            committed.set()
+        return result
+
+    def scene(route):
+        request = route.request
+        calls.append((request.post_data_json["request_id"], request.headers.get("x-snow-recovery-only")))
+        if len(calls) == 1:
+            return route.continue_()
+        response = route.fetch()
+        if len(calls) == 2:
+            # Preserve the real in-progress answer. Commit before allowing the next lookup.
+            release.set()
+            assert committed.wait(timeout=12)
+        data = response.json()
+        answers.append((response.status, data.get("detail", {}).get("code"), data.get("idempotent_replay")))
+        route.fulfill(response=response)
+
+    monkeypatch.setattr(service, "scene_action", hold)
+    monkeypatch.setattr(store, "complete_request", complete)
+    me.page.route("**/public/v2/scene/action", scene)
+    me.page.expose_function("sceneClaimed", started.is_set)
+    try:
+        me.page.reload()
+        me.until("return window.sceneClaimed()")
+        me.run("await host.openCharacter(value)", LIFU)
+    finally:
+        release.set()
+    me.scene_settled()
+    assert actions == ["resolve"]
+    assert len({key for key, _ in calls}) == 1
+    assert [flag for _, flag in calls] == [None, "1", "1"]
+    assert answers == [(409, "request_in_progress", None), (200, None, True)]
+    assert me.errors == ["409 /public/v2/scene/action"]
+    assert me.run("return host.state.selected === value && !!host.state.sceneByCharacter.get(value)", LIFU)
+    assert not site.spent
 
 
 def test_a_lost_answer_is_fetched_again_and_paid_once(visitor, site):

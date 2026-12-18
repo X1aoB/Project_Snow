@@ -1,0 +1,326 @@
+"""Device tutorial, local-day home and opt-in website navigation. Synthetic visitors only."""
+import pytest
+
+from tests.browser.site import LIFU
+from tests.browser.test_account import fill_in, register
+from tests.browser.test_device_navigation import BACK, SHELL
+from tests.browser.test_pages import PROBLEMS
+from tests.browser.test_preview_feedback import shot
+
+
+def tour(me):
+    # close() drops [open] synchronously. Wait for the actual element to
+    # detach so the close handler has restored focus and the original label.
+    dialog = me.page.locator("dialog.xiaoji-tour")
+    dialog.locator(".tour-step").wait_for()
+    return dialog
+
+
+# Independently check the painted connector and the button it actually points
+# to. A marker on a hidden or clipped target alone is not a usable tutorial.
+ANCHORED = """const pick = sel => document.querySelector(sel);
+    const layer = pick('dialog.xiaoji-tour[open]'), card = pick('.tour-bubble');
+    const anchor = pick('[data-tour-active]'), line = pick('.tour-arrow');
+    if (!layer || !anchor || !card || !line || layer.dataset.step !== String(value) ||
+        !layer.contains(document.activeElement) || document.querySelectorAll('[data-tour-active]').length !== 1 ||
+        anchor.disabled || anchor.getAttribute('aria-disabled') === 'true' || !anchor.matches('button') ||
+        !anchor.getAttribute('aria-describedby')?.split(' ').includes('xiaoji-tour-copy')) return false;
+    const v = visualViewport, rect = node => node.getBoundingClientRect();
+    const a = rect(anchor), b = rect(card), link = rect(line), ring = rect(pick('.tour-ring'));
+    const shown = r => r.width > 1 && r.height > 1 && r.top >= v.offsetTop - 1 && r.left >= v.offsetLeft - 1 &&
+        r.bottom <= v.offsetTop + v.height + 1 && r.right <= v.offsetLeft + v.width + 1;
+    const close = (x,y) => Math.abs(x-y) < 1.6;
+    if (!shown(a) || !shown(b) || card.scrollWidth > card.clientWidth + 1 ||
+        !close(ring.left,a.left-4) || !close(ring.top,a.top-4) ||
+        !close(ring.right,a.right+4) || !close(ring.bottom,a.bottom+4)) return false;
+    const x = +line.dataset.tipX, y = +line.dataset.tipY;
+    const vertical = link.height > link.width;
+    if (vertical) return x >= a.left && x <= a.right && close((link.left+link.right)/2,x) &&
+        ((b.bottom < a.top-12 && close(y,a.top) && close(link.bottom,y) && close(link.top,b.bottom)) ||
+         (b.top > a.bottom+12 && close(y,a.bottom) && close(link.top,y) && close(link.bottom,b.top)));
+    return y >= a.top && y <= a.bottom && close((link.top+link.bottom)/2,y) &&
+        ((b.right < a.left-12 && close(x,a.left) && close(link.right,x) && close(link.left,b.right)) ||
+         (b.left > a.right+12 && close(x,a.right) && close(link.left,x) && close(link.right,b.left)));"""
+
+
+def anchor(me, n, kind=None):
+    me.until(ANCHORED, n, seconds=3)
+    if kind:
+        shot(me, f"step-{kind}-{n}")
+
+
+@pytest.mark.parametrize("kind", ["desktop", "phone", "app"])
+def test_first_signed_in_visit_close_resume_review_and_skip(visitor, site, kind):
+    me = visitor(phone=kind != "desktop", new_device=True)
+    me.scene_settled()
+    p = me.page
+    if kind == "app":
+        p.add_init_script(SHELL)
+        p.reload()
+        me.until("return window.deviceReady")
+    assert not p.locator(".tour-step").count()
+    register(me)
+    dialog = tour(me)
+    assert "API Key" in dialog.inner_text()
+    assert not me.run(PROBLEMS)
+    anchor(me, 1, kind)
+    dialog.get_by_text("下一步", exact=True).click()
+    assert "消息列表" in dialog.inner_text()
+    anchor(me, 2, kind)
+    if kind == "app":
+        assert me.run(BACK)
+    else:
+        dialog.get_by_role("button", name="关闭").click()
+    dialog.wait_for(state="detached")
+    assert me.run("""return localStorage.getItem('project-snow-public:tour:1') === '2' &&
+        Object.keys(localStorage).filter(key=>key.includes(':tour:')).length === 1""")
+    p.reload()
+    me.scene_settled()
+    p.wait_for_timeout(1000)
+    assert not p.locator(".tour-step").count()
+    p.locator(".welcome .xiaoji").click()
+    p.get_by_text("继续教程", exact=True).click()
+    dialog = tour(me)
+    assert "消息列表" in dialog.inner_text()
+    dialog.get_by_text("上一步", exact=True).click()
+    assert "API Key" in dialog.inner_text()
+    for step in (2, 3, 4):
+        dialog.get_by_text("下一步", exact=True).click()
+        anchor(me, step, kind if step != 2 else None)
+        if step == 3:
+            assert "小聚" in dialog.inner_text() and "群聊" in dialog.inner_text()
+        if step == 4:
+            assert me.run("return document.querySelector('[data-tour-active]').matches('#open-settings,[data-tab=me]')")
+            assert ("「设置」" if kind == "desktop" else "「我的」") in dialog.inner_text()
+    assert "没有开放语音抽奖" in dialog.inner_text() and "抽一个" not in dialog.inner_text()
+    dialog.get_by_text("下一步", exact=True).click()
+    anchor(me, 5, kind)
+    assert "用量" in dialog.inner_text() and "同步" in dialog.inner_text()
+    dialog.get_by_text("知道了", exact=True).click()
+    dialog.wait_for(state="detached")
+    me.run("host.go('page',value)", "about" if kind == "desktop" else "me")
+    p.locator(".pbody").get_by_text("小吉教程", exact=True).click()
+    dialog = tour(me)
+    assert "API Key" in dialog.inner_text()
+    dialog.get_by_text("跳过教程", exact=True).click()
+    dialog.wait_for(state="detached")
+    assert me.run("return localStorage.getItem('project-snow-public:tour:1') === 'done'")
+    me.until("return location.hash === '#page/' + value", "about" if kind == "desktop" else "me")
+    assert not p.locator('[data-tour-active], [aria-describedby~=xiaoji-tour-copy]').count()
+    assert not site.spent
+
+
+def test_live_anchor_follows_scroll_rotation_replacement_and_cleanup(visitor, site):
+    me = visitor(phone=True, viewport={"width": 320, "height": 568}, reduced_motion="no-preference")
+    me.scene_settled()
+    p = me.page
+    me.run("""document.documentElement.style.setProperty('--safe-t','26px');
+        document.documentElement.style.setProperty('--safe-b','18px');
+        document.documentElement.style.setProperty('--fs','1.27');
+        const btn = document.querySelector('[data-tour=line]');
+        btn.setAttribute('aria-describedby','original-label');
+        btn.addEventListener('click',()=> { window.accidentalClick = true });
+        const {showTour} = await import('/ui/xiaoji.js');
+        document.querySelector('.welcome .xiaoji').focus();
+        await showTour(host);""")
+    dialog = tour(me)
+    anchor(me, 1, "narrow")
+    btn = p.locator('[data-tour=line]')
+    old = btn.bounding_box()
+    p.mouse.click(old['x'] + 30, old['y'] + 14)
+    assert not me.run("return window.accidentalClick")
+    p.keyboard.press("Tab")
+    me.until("return document.activeElement.closest('.xiaoji-tour') !== null")
+    me.run("document.querySelector('#home-surface').scrollTop -= 42")
+    me.until("return document.querySelector('[data-tour=line]').getBoundingClientRect().top > value", old["y"] + 10)
+    anchor(me, 1)
+    for width, height in [(772, 360), (768, 1024), (1280, 720), (320, 568)]:
+        p.set_viewport_size({"width": width, "height": height})
+        me.until("return Math.abs(visualViewport.width-value) < 1", width)
+        anchor(me, 1, f"rotate-{width}")
+    me.run("document.querySelector('[data-tour=line]').disabled = true")
+    me.until("return document.querySelector('[data-tour-active]')?.dataset.tab === 'me'")
+    anchor(me, 1)
+    assert btn.get_attribute("aria-describedby") == "original-label"
+    me.run("""const btn = document.querySelector('[data-tour=line]');
+        btn.disabled = false;
+        btn.replaceWith(btn.cloneNode(true));""")
+    me.until("return document.querySelector('[data-tour-active]')?.dataset.tour === 'line'")
+    anchor(me, 1)
+    p.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    assert btn.get_attribute("aria-describedby") == "original-label"
+    assert not p.locator('[data-tour-active], .tour-arrow').count()
+    assert me.run("""return document.getElementById('home-surface').scrollTop === 0 &&
+        document.activeElement.matches('.welcome .xiaoji')""")
+    assert not site.spent
+
+
+def test_menu_confirmation_and_missing_targets_do_not_start_invisible_guide(visitor, site):
+    me = visitor(phone=True)
+    me.scene_settled()
+    p = me.page
+    me.run("""const {menu, sheet} = await import('/ui/dom.js');
+        const {showTour} = await import('/ui/xiaoji.js');
+        window.begin = () => showTour(host);
+        window.confirmation = () => sheet({title:'账号确认'});
+        const control = document.querySelector('.welcome .xiaoji');
+        menu(control,[{label:'模拟菜单', run:()=>{}}]);
+        await begin()""")
+    assert p.locator('.menu').is_visible() and not p.locator('.xiaoji-tour').count()
+    p.keyboard.press("Escape")
+    p.locator('.menu').wait_for(state="detached")
+    me.run("confirmation(); await begin()")
+    assert p.get_by_role("dialog", name="账号确认").is_visible() and not p.locator('.xiaoji-tour').count()
+    p.keyboard.press("Escape")
+    p.locator('dialog').wait_for(state="detached")
+    me.run("await begin()")
+    dialog = tour(me)
+    anchor(me, 1)
+    me.run("""document.querySelector('[data-tour=line]').remove();
+        document.querySelector('.tabs [data-tab=me]').setAttribute('aria-disabled', 'true')""")
+    dialog.wait_for(state="detached")
+    assert not p.locator('[data-tour-active], .tour-arrow').count()
+    assert not site.spent
+
+
+def test_new_browser_gets_its_own_guide_after_account_login(visitor, site):
+    first, other = visitor(), visitor(phone=True, new_device=True)
+    name = register(first)
+    first.until("return !host.state.cloud.working")
+    first.run("host.localPreferences.setItem('project-snow-public:tour:1','3')")
+    fill_in(other, name)
+    dialog = tour(other)
+    assert "API Key" in dialog.inner_text()
+    assert first.run("return host.localPreferences.getItem('project-snow-public:tour:1') === '3'")
+    assert not site.spent
+
+
+@pytest.mark.parametrize("width,app", [(320, False), (390, False), (390, True), (768, False), (844, False), (1280, False)])
+def test_local_greeting_and_explicit_same_tab_website(visitor, site, width, app):
+    me = visitor(phone=width < 820, viewport={"width": width, "height": 390 if width == 844 else 805},
+                 timezone_id="America/St_Johns")
+    me.scene_settled()
+    p, visits = me.page, []
+    if app:
+        p.add_init_script(SHELL)
+        p.reload()
+        me.until("return window.deviceReady")
+        me.scene_settled()
+    device = "app" if app else str(width)
+
+    def website(route):
+        visits.append(route.request.method)
+        route.fulfill(content_type="text/html", body="<title>OK</title>")
+
+    p.route("**/official/", website)
+    assert me.run(r"""const header = document.querySelector('.hello .welcome');
+        return header.firstElementChild.matches('button.xiaoji') && !!header.querySelector('h1')
+            && /^\d{2}:\d{2}$/.test(header.querySelector('time').textContent)""")
+    me.run("host.localPreferences.setItem(host.TONE_KEY,'light'); host.syncInterfaceTone()")
+    assert me.run("""return ['.welcome h1','.welcome small'].every(selector => {
+        const node = document.querySelector(selector), line = parseFloat(getComputedStyle(node).lineHeight);
+        return node.getBoundingClientRect().height < line * 1.5;
+    })""")
+    shot(me, "home-light-" + device)
+    me.connect()
+    me.run("""host.state.config.local_connected = true;
+        host.localPreferences.setItem(host.TONE_KEY,'dark'); host.syncInterfaceTone(); host.renderHome()""")
+    assert p.locator('.welcome .line-status').inner_text() == '已接入 API'
+    assert me.run("""const label = document.querySelector('.welcome .line-status'), range = document.createRange();
+        range.selectNodeContents(label);
+        const rect = label.getBoundingClientRect(), tools = document.querySelector('.home-tools').getBoundingClientRect();
+        return range.getClientRects().length === 1 && rect.right <= tools.left && rect.left >= 0;""")
+    assert me.run("""return ['.welcome h1', '.welcome small > span'].every(selector => {
+        const el=document.querySelector(selector);
+        return el.getBoundingClientRect().height < parseFloat(getComputedStyle(el).lineHeight) * 1.5;
+    })""")
+    shot(me, "home-dark-" + device)
+    for hour, greeting in [(4, "晚上"), (5, "早上"), (10, "早上"), (11, "中午"), (12, "中午"),
+                           (16, "中午"), (17, "晚上"), (20, "晚上")]:
+        me.run("""const date = new Date(); date.setHours(value,46,0,0);
+            window.RealDate ||= Date;
+            window.Date = class extends RealDate {
+                constructor(...args){ super(...(args.length?args:[+date])); }
+                static now(){ return +date; }
+            };
+            document.dispatchEvent(new Event("visibilitychange"));""", hour)
+        assert p.locator(".welcome time").inner_text() == f"{hour:02d}:46"
+        assert p.locator(".welcome .local-period").inner_text() == greeting
+        assert p.locator(".welcome h1").text_content() == greeting + "好，分析员"
+        if hour == 12:
+            shot(me, "home-noon-" + device)
+        p.locator(".welcome .xiaoji").click()
+        box = p.get_by_role("dialog", name=greeting + "好，分析员", exact=True)
+        box.wait_for()
+        link = box.get_by_role("link", name="去官网看看")
+        assert link.get_attribute("href") == "/official/" and not link.get_attribute("target")
+        assert not visits and not site.spent and not me.run(PROBLEMS)
+        if hour < 20:
+            p.keyboard.press("Escape")
+            box.wait_for(state="detached")
+        else:
+            shot(me, "hello-" + device)
+            link.click()
+            p.wait_for_url("**/official/")
+    assert visits == ["GET"] and not site.spent
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "America/Los_Angeles"])
+def test_midnight_removes_yesterdays_unread_home_preview_only(visitor, site, zone):
+    me = visitor(phone=True, timezone_id=zone)
+    me.scene_settled()
+    me.run("""const key = value, at = +new Date(2026, 1, 2, 23, 59, 50);
+        const RealDate = Date;
+        let time = at;
+        window.Date = class extends RealDate {
+            constructor(...args){ super(...(args.length ? args : [time])); }
+            static now(){ return time; }
+        };
+        document.dispatchEvent(new Event("visibilitychange"));
+        host.state.birthdayCalendar = [];
+        host.state.birthdaysToday = [];
+        const thread = await host.dbGetThread(key);
+        thread.messages = [{id:"local", role:"assistant", characterId:key, status:"sent",
+          communicationChannel:"text", createdAt:at, contentBlocks:[{type:"message",text:"synthetic-unread"}]}];
+        host.state.threads.set(key, thread);
+        host.state.featurePreferences.unread = {[key]:1};
+        host.renderHome();
+        window.advance = () => {
+          time += 12000;
+          document.dispatchEvent(new Event("visibilitychange"));
+        };""", LIFU)
+    me.page.locator(".spot-line").wait_for()
+    assert me.page.locator(".hello p").is_visible()
+    me.run("advance()")
+    me.until("""return !document.querySelector('.hello p, .spot-line, .waiting')
+        && !document.querySelector('#home-surface').textContent.includes('在等你回复')""")
+    assert me.run("""return host.unread(value) === 1 && host.state.threads.get(value).messages.length === 1""", LIFU)
+    assert not site.spent
+
+
+@pytest.mark.parametrize("simulated,phone", [(True, True), (True, False), (False, True)])
+def test_only_a_marked_local_demo_replaces_api_instructions(visitor, site, simulated, phone):
+    me = visitor(phone=phone)
+    me.scene_settled()
+    me.connect()
+    me.run("""Object.assign(host.state.config, {local_connected:true, simulated_review:value});
+        host.renderHome();
+        const {showTour} = await import("/ui/xiaoji.js");
+        await showTour(host);""", simulated)
+    box = tour(me)
+    status = me.page.locator(".welcome .line-status").inner_text()
+    assert status == ("本机模拟回复" if simulated else "已接入 API")
+    if simulated:
+        assert "别输入真实密钥" in box.inner_text() and "填写你自己的" not in box.inner_text()
+        device = "demo-phone" if phone else "demo-desktop"
+        for n in range(1, 6):
+            if n > 1:
+                box.get_by_text("下一步", exact=True).click()
+            anchor(me, n, device)
+            if n == 4:
+                assert "不要填写真实的百炼密钥" in box.inner_text()
+                assert ("「我的」" if phone else "「设置」") in box.inner_text()
+    else:
+        assert "API Key" in box.inner_text() and "模拟线路" not in box.inner_text()
+    assert not site.spent

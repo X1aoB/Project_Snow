@@ -150,7 +150,7 @@ export class GroupStore {
   async removeRows(t,groupId) {for(const name of ['group_messages','group_records'])for(const row of await t.all(name))if(row.groupId===groupId)await t.delete(name,row[KEYS[name]]);}
   async remove(groupId) {return this.transaction(true,async t=>{await this.guard(t);await this.removeRows(t,groupId);await t.delete('groups',groupId);});}
   async clear(groupId) {return this.transaction(true,async t=>{await this.guard(t);const g=await t.get('groups',groupId);if(!g)return;await this.removeRows(t,groupId);Object.assign(g,{epoch:uuid(),summary:'',summaryThroughSeq:0,siteDay:null,segmentId:null,segmentStartDay:null,lastReadSeq:0,drafts:{},nextSeq:1,nextRoundSeq:1,lastMessageAt:null,updatedAt:stamp()});await t.put('groups',g);return g;});}
-  async begin(snapshot, { voiceMembers = [], revision } = {}) {
+  async begin(snapshot, { voiceMembers = [], revision, ownsDraft } = {}) {
     const operation=assertSnapshot(snapshot),d=snapshot.envelope[operation];
     return this.transaction(true,async t=>{
       const meta=await this.guard(t),g=await t.get('groups',d.group_id);
@@ -172,7 +172,7 @@ export class GroupStore {
           role:'user',characterId:null,contentBlocks:clone(d.content_blocks),...(d.trigger ? {trigger:d.trigger} : {}),...(d.quote ? {quote:clone(d.quote)} : {}),requestId:d.request_id,utteranceIndex:-1,status:'final',createdAt:now});
         if (!d.trigger || d.trigger === 'user') {
           const channel = d.communication_channel;
-          if (g.drafts) delete g.drafts[channel];
+          if (g.drafts && (!ownsDraft || ownsDraft())) delete g.drafts[channel];
         }
         g.lastMessageAt=now;g.updatedAt=now;await t.put('groups',g);
       }

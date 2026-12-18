@@ -66,10 +66,13 @@ export async function groupSpeechAllowed(host) {
 export const allowGroupSpeech = (host, allowed) => host.save(CONSENT, allowed ? {} : { disabled: true });
 
 /** Inspect group metadata only. Never scan messages, summaries or private memories on the minute timer. */
-export async function sendEligibleGroupRound(runtime, host, ready) {
+export async function sendEligibleGroupRound(runtime, host, ready, reserve) {
   const context = host.context(), account = host.account?.(), day = host.day();
   if (!context.credential || !ready() || host.quiet?.() || !await groupSpeechAllowed(host)) return;
-  const groups = async () => runtime.client.lastState?.groups || (await runtime.client.store.state()).groups;
+  // Background checks cannot obtain roster consent. An unapproved room
+  // must not repeatedly enter send() or crowd out another eligible room.
+  const approved = group => runtime.client.host?.approvedRoster?.(group) !== false;
+  const groups = async () => (runtime.client.lastState?.groups || (await runtime.client.store.state()).groups).filter(approved);
   const ledger = await host.get(LEDGER);
   const group = eligibleGroup(await groups(), ledger, Date.now(), day, account);
   const current = () => day === host.day() && !host.quiet?.() && account === host.account?.() && sameLine(context, host);
@@ -84,6 +87,10 @@ export async function sendEligibleGroupRound(runtime, host, ready) {
       throw Error("proactive_messages_disabled");
     await host.save(LEDGER, { day, lastTopic: topic.split(" · ").at(-1), rounds: [...rounds,
       { groupId: group.groupId, requestId: id, at: Date.now() }] });
+    // The page or group preference can change during the durable write.
+    if (!await groupSpeechAllowed(host) || !current() || host.interrupted?.() || !approved(group))
+      throw Error("proactive_messages_disabled");
+    reserve?.();
   };
   await runtime.client.send(group.groupId, { requestId: crypto.randomUUID(), blocks: [], trigger: "proactive", reserveRound, topic });
 }

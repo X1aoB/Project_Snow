@@ -4,11 +4,17 @@ from mutate_group_backend import main, CASES
 
 if __name__ == "__main__":
     case = "tests/test_communicator_memory.py::test_only_signed_shared_events_and_promises_travel_from_single_chat"
+    witness = "tests/test_communicator_memory.py::test_witness_receipts_link_speakers_owners_and_attendance"
+    rule = 'memory.memory_id.startswith("g:") and _common(memory, data) and not sensitive(memory.value)'
     CASES[:] = [
         ("allow_private_statement", "group_memory",
-         [('or memory.kind in {"shared_scene_event", "assistant_commitment"}', 'or True')], case),
+         [(rule, rule + ' or memory.kind == "user_statement"')], case),
         ("suppress_shared_visit", "group_memory",
-         [('or memory.kind in {"shared_scene_event", "assistant_commitment"}', 'or memory.kind == "assistant_commitment"')], case),
+         [(rule, rule + ' and memory.kind != "shared_scene_event"')], witness),
+        ("allow_private_visit_or_promise", "group_memory",
+         [(rule, rule + ' or memory.kind in {"shared_scene_event", "assistant_commitment"}')], case),
+        ("ignore_witness_scope", "group_memory",
+         [('and _common(memory, data)', '')], witness),
         ("bypass_private_guard", "group_memory",
          [('if any(fragment in normalized for fragment in _private_fragments(memory.value)):', 'if False:')], case),
         ("disclose_short_personal_detail", "group_memory",

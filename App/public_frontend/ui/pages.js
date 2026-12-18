@@ -140,11 +140,14 @@ async function aboutPage(host) {
   if (statistics) statistics.hidden = !statistics.childElementCount;
   return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
     group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.filter(line => drawOffered(host) || !line.startsWith("角色声音 · ")).map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
-    group("说明和协议", h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting"].map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
+    group("说明和协议", tourEntry(host), h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting"].map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
     offline ? group("本机前瞻", door("写反馈", "仅存本机", () => void host.openFeedback())) :
       group("告诉我们", door("写反馈", "", () => void host.openFeedback())),
     statistics, group("关于", row("版本", [build.app_version, build.revision?.slice(0, 8)].filter(Boolean).join(" · ") || "读取失败"), !offline && h("a.sr.door", { href: "https://xiaob.dev/projects/project-snow/", target: "_blank", rel: "noreferrer" }, h("b", {}, "项目介绍和源代码"), h("span", {}, icon("go"))))];
 }
+
+const tourEntry = host => door("小吉教程", "继续或回看", () => void loadOptionalModule("/ui/xiaoji.js")
+  .then(module => module.showTour(host)).catch(() => toast("教程没有加载出来，请稍后再试。")));
 
 // ---------- 手机上的「我的」 ----------
 function mePage(host) {
@@ -153,7 +156,8 @@ function mePage(host) {
   holder.innerHTML = host.analystAvatarMarkup();
   return [h("h1", { tabIndex: -1 }, "我的"),
     h("button.grp.card", { onclick: page("account") }, holder.content, h("div", {}, h("b", {}, me?.account.username || (me || !host.state.config?.accounts?.enabled ? "分析员" : "还没登录")), h("small", {}, me ? host.recordStatus() : host.state.config?.accounts?.enabled ? "登录或注册" : "")), icon("chev")),
-    group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage"))),
+    group("", door("收藏夹", "", page("favorites")), door("用量", "", page("usage")),
+      tourEntry(host)),
     group("设置", door("通讯线路", state.credential === host.constants.LOCAL_DEMO_SESSION ? "接入 API" : host.configured() ? "已接通" : "还没有接通", page("line")), door("聊天", state.dayContinuityPreference === "start_today" ? "从今天开始" : "接着昨天聊", page("chat")),
       drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "声音复刻与抽奖", page("voices")) : null,
       door(nameOf(host, "view"), words(TONES, host.tonePreference()) + (view.textSize && view.textSize !== "normal" ? " · 字号已调" : ""), page("view")), door(nameOf(host, "account"), "", page("account")), door("隐私与关于", state.update ? "有更新" : "", page("about")))];

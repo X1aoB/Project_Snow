@@ -178,6 +178,11 @@ class DialogueV2Service:
             overlay.communication_channel = result["communication_channel"]
         if self.settings.session_memory_v2 and hasattr(chat, "content_blocks") and not result.get("terminal_error"):
             from .manual_memory import source_options
+            from .dialogue_history import sign_link
+
+            link = sign_link(self.settings, subject, chat, result.get("content_blocks") or [], segment=context.segment_id)
+            if link:
+                result["dialogue_link"] = link
 
             result["remember_sources"] = source_options(self.settings, subject, request_id=chat.request_id,
                 segment_id=context.segment_id, day=chat.local_day_key or world["schedule_date"],

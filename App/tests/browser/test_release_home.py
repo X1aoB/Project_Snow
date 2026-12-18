@@ -4,13 +4,10 @@ import json
 import pytest
 
 from tests.browser.site import FENNI
+from tests.browser.test_device_navigation import BACK, SHELL
 
 
-@pytest.mark.parametrize("phone", [False, True])
-def test_home_does_not_compete_with_the_hidden_contact_list(visitor, phone):
-    me = visitor(phone=phone)
-    page = me.page
-    me.scene_settled()
+def synthetic_photos(page):
     photos = set()
 
     def contacts(route):
@@ -27,15 +24,71 @@ def test_home_does_not_compete_with_the_hidden_contact_list(visitor, phone):
 
     page.route("**/public/v1/characters", contacts)
     page.route("**/synthetic-face/*", photo)
+    return photos
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_home_does_not_compete_with_the_hidden_contact_list(visitor, phone):
+    me = visitor(phone=phone)
+    page = me.page
+    me.scene_settled()
+    photos = synthetic_photos(page)
     page.reload()
     me.scene_settled()
     page.locator(".map-key").wait_for()
     images = page.locator("#character-list img[data-contact-src]")
     assert images.count() >= 20 and not page.locator("#character-list img[src]").count()
     assert len(photos) <= 3
+    if phone:
+        page.set_viewport_size({"width": 820, "height": 900})
+        page.wait_for_timeout(900)
+        assert page.locator("#contact-panel").is_hidden()
+        assert not page.locator("#character-list img[src]").count() and len(photos) <= 3
+    else:
+        assert page.locator("#contact-panel").is_visible()
+        me.until("return !!document.querySelector('#character-list .portrait.has-image img[src]')")
+        assert 0 < page.locator("#character-list img[src]").count() < images.count()
+        assert len(photos) < images.count()
     me.run("host.go('list')")
     me.until("return !!document.querySelector('#character-list .portrait.has-image img[src]')")
     assert 0 < len(photos) < images.count()
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_return_from_visit_observes_newly_visible_faces_only(visitor, phone):
+    me = visitor(phone=phone)
+    page = me.page
+    me.scene_settled()
+    if phone:
+        page.add_init_script(SHELL)
+    synthetic_photos(page)
+    page.reload()
+    me.scene_settled()
+    me.connect()
+    page.locator(".spotlight [data-tour=visit]").click()
+    page.locator("#chat-app[data-channel=in_person]").wait_for()
+    page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+    if phone:
+        assert me.run(BACK)
+    else:
+        page.go_back()
+    me.until("return location.hash === '#home' && document.querySelector('#chat-app').dataset.channel === 'text'")
+    if phone:
+        assert not page.locator('#character-list img[src]').count()
+        page.locator('.tabs [data-tab=list]').tap()
+    rows = page.locator('#character-list')
+    rows.wait_for()
+    me.until("return !!document.querySelector('#character-list .portrait.has-image img[src]')")
+    initial = rows.locator('img[src]').count()
+    assert 0 < initial < rows.locator('img[data-contact-src]').count()
+    last = rows.locator('img[data-contact-src]').last
+    assert not last.get_attribute('src')
+    rows.evaluate('el => el.scrollTop = el.scrollHeight')
+    me.until("""const el = [...document.querySelectorAll('#character-list img[data-contact-src]')].at(-1);
+        return el.complete && el.naturalWidth > 0 && !!el.closest('.has-image')""")
+    # Once both ends have actually been seen, even all 22 may fit in two screens.
+    assert rows.locator('img[src]').count() > initial
 
 
 def test_first_visit_can_open_map_while_the_scene_read_is_pending(visitor, site):
@@ -122,7 +175,10 @@ def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
     p.keyboard.press("Escape")
     me.run("await host.openCharacter(value)", FENNI)
     field = p.locator("#message-input")
-    assert "配置 API" in field.get_attribute("placeholder")
+    if phone:
+        assert field.get_attribute("placeholder") == "发点什么"
+    else:
+        assert "配置 API" in field.get_attribute("placeholder")
     field.fill("保留草稿")
     p.locator("#send-message").click()
     p.locator(".line-needed").wait_for()
