@@ -173,7 +173,7 @@ a { color: var(--sky-ink); }
 .drawer { width: 330px; overflow-y: auto; overscroll-behavior: contain; }
 .drawer-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px 18px; background: var(--surface); } .drawer-head h2 { font-size: 13.5px; color: var(--muted); font-weight: 600; }
 .drawer-scrim { position: absolute; inset: 0; z-index: 6; background: var(--scrim); }
-.tabs { display: none; }
+.tabs, .list-title { display: none; }
 
 /* ---------- 消息列表 ---------- */
 .list-head { display: flex; align-items: center; gap: 10px; padding: 16px 14px 12px 16px; } .brand { display: flex; align-items: center; gap: 10px; flex: 1; text-align: left; border-radius: 12px; } .brand img { border-radius: 50%; } .brand strong { font-size: min(20px, calc(17px * var(--fs))); white-space: nowrap; }
@@ -202,7 +202,24 @@ a { color: var(--sky-ink); }
 .home { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .hello, .home-main { width: min(100%, 1200px); margin-inline: auto; flex: none; }
 .hello { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 28px 18px; }
-.hello .welcome { min-width: 0; }
+/* A still sky behind opaque controls. No animated layer or hit target over the chat. */
+.app[data-channel="text"] :is(.home, .page, .list, .talk) {
+  background-image:
+    radial-gradient(ellipse at 98% 0, color-mix(in oklab, var(--sky-a) 9%, transparent), transparent 48%),
+    linear-gradient(160deg, transparent 58%, color-mix(in oklab, var(--sky-soft) 42%, transparent)),
+    radial-gradient(circle, color-mix(in oklab, var(--sky-line) 13%, transparent) .75px, transparent .95px);
+  background-size: auto, auto, 22px 22px;
+}
+.hello .welcome { display: flex; gap: 14px; align-items: center; min-width: 0; }
+.welcome-copy { min-width: 0; }
+.welcome-copy time { font-variant-numeric: tabular-nums; }
+.welcome-copy small > span { display: inline-block; white-space: nowrap; }
+.welcome-copy .line-status { color: var(--sky-ink); }
+.xiaoji { flex: none; position: relative; padding: 4px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--sky-line), var(--shadow-1); }
+.xiaoji img { display: block; border-radius: 50%; }
+.xiaoji::before { content: ""; position: absolute; right: -1px; bottom: 3px; width: 13px; height: 13px; background: var(--sky-ink); clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%); }
+.xiaoji:is(:hover,:focus-visible) { background: var(--sky-soft); }
+@media (forced-colors: active) { .app[data-channel="text"] :is(.home, .page, .list, .talk) { background-image: none; } }
 .hello small, .hello p { color: var(--ink-2); font-weight: 600; }
 .hello h1 { font-size: calc(26px * var(--fs)); line-height: 1.35; }
 .home-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: end; }
@@ -393,6 +410,18 @@ dialog.sheet { width: min(440px, calc(100vw - 32px)); max-height: min(88dvh, 860
   .composer .composer-row textarea { min-height: max(44px, calc(1.5em + 20px)); padding-block: 8px; }
 }
 
+/* A lone @ shares the row with the input and Send. With two or more tools,
+   keep Android 9's own 52px reservation for Send on the second line. */
+@media (max-width: 600px) {
+  :root[data-snow-phone="android"] #chat-app[data-surface="text:text"] .group-composer:not(.in-scene) .composer-row > textarea {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :root[data-snow-phone="android"] #chat-app[data-surface="text:text"] .group-composer:not(.in-scene) .composer-row > .cbtn:not([hidden]) ~ .cbtn:not([hidden]) ~ textarea {
+    flex: 1 0 calc(100% - 52px);
+  }
+}
+
 .in-person-surface:has(> .scene-opening) { overflow: hidden; }
 .in-person-surface:has(> .scene-opening) > :not(.scene-opening) { visibility: hidden; }
 .app[data-channel="in_person"] .in-person-surface:has(> .scene-opening) ~ .composer { opacity: 0; pointer-events: none; }
@@ -408,6 +437,8 @@ dialog.sheet { width: min(440px, calc(100vw - 32px)); max-height: min(88dvh, 860
 @media (max-width: 820px) {
   .app { display: block; padding: 0; } .pane { border-radius: 0; box-shadow: none; } .app > .list, .app > .chat-panel { position: absolute; inset: 0; }
   .app > .list { background: color-mix(in oklab, var(--surface) 82%, transparent); padding-top: var(--safe-t); display: none; }
+  .app[data-view="list"] .list-head .brand { display: none; }
+  .app[data-view="list"] .list-title { display: block; flex: 1; font-size: calc(22px * var(--fs)); }
   .app[data-view="list"] > .list { display: flex; padding-bottom: calc(62px + var(--safe-b)); } .app[data-view="list"] > .chat-panel { visibility: hidden; } .list-foot { display: none; }
   .tabs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; display: flex; padding: 6px 10px calc(6px + var(--safe-b)); background: var(--surface); border-top: 1px solid var(--line); } .tabs button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 0; border-radius: 12px; font-size: 11.5px; font-weight: 600; color: var(--muted); } .tabs .i { width: 22px; height: 22px; } .tabs [aria-current="page"] { color: var(--sky-ink); } .tab-dot { position: absolute; top: 2px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--badge); }
   .app[data-view="chat"] > .tabs, .app[data-channel="in_person"] > .tabs { display: none; }
@@ -552,12 +583,29 @@ dialog.sheet { width: min(440px, calc(100vw - 32px)); max-height: min(88dvh, 860
   .terminal-links { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .terminal-links .access-point:last-child:nth-child(odd) { grid-column:span 2; }
 }
+@media (min-width: 821px) and (max-width: 980px) {
+  .hello h1 { font-size: calc(22px * var(--fs)); }
+  .hello h1 :is(bdi,.local-greeting) { word-break: keep-all; }
+  .hello .home-tools { flex-direction: column; align-items: end; gap: 4px; }
+}
 @media (max-width:550px) {
-  .hello { gap:6px; }
+  .hello { gap: 6px; padding-inline: 14px; }
+  .hello .welcome { gap: 10px; }
+  .hello small { display: block; font-size: 12px; line-height: 1.5; }
+  .hello p { font-size: 13px; }
+  .xiaoji img { width: 36px; height: 36px; }
   .hello .home-tools { flex-direction: column; align-items: end; gap:4px; }
+  .hello h1 { text-wrap: balance; }
+  .hello h1 :is(bdi,.local-greeting) { word-break: keep-all; }
   .today-card.update { padding:6px 10px; gap:4px; }
   .today-card.update span { display:none; }
   .spot-more { min-height:36px; }
+}
+@media (max-width: 370px) {
+  .hello h1 { font-size: calc(20px * var(--fs)); }
+  .hello small { letter-spacing: -.02em; }
+  .hello :is(.today-card.update,.preview-guide) { padding-inline: 7px; }
+  .hello :is(.today-card.update,.preview-guide) .i { display: none; }
 }
 @media (prefers-reduced-motion:no-preference) {
   :root:not([data-motion-level=off]) .game-stack .i { transition:transform .32s cubic-bezier(.15,.85,.3,1.3); }

@@ -64,11 +64,34 @@ def test_stickers_do_not_follow_the_last_private_chat(visitor, site, monkeypatch
     assert sheet.locator(".sticker img").count() == 1
 
 
-def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visitor):
+def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visitor, site):
     me = visitor(phone=True)
     p = preview(me)
     players = list(NAMES.values())[:6]
-    start_group(me, *players)
+    p.locator(".home-tiles").get_by_text("新建群聊", exact=True).tap()
+    editor = p.get_by_role("dialog", name="新建群聊", exact=True)
+    editor.get_by_role("textbox", name="群名").fill("训练后小聚")
+    for player in players:
+        editor.locator(f'.pick[data-id="{player}"]').tap()
+    assert "超过 5 位" in editor.get_by_role("status").inner_text()
+    editor.get_by_role("button", name="创建群聊", exact=True).tap()
+    warning = p.get_by_role("dialog", name="大群聊天会消耗更多额度", exact=True)
+    warning.get_by_text("已选 6 位角色，超过 5 位。", exact=False).wait_for()
+    assert warning.get_by_role("button", name="取消", exact=True).is_visible()
+    assert not site.spent and me.run("return !(await host.groups().client.store.state()).groups.length")
+    warning.get_by_role("button", name="取消", exact=True).tap()
+    warning.wait_for(state="detached")
+    assert editor.get_by_role("textbox", name="群名").input_value() == "训练后小聚"
+    selected = editor.locator('.pick[aria-pressed="true"]').evaluate_all("nodes => nodes.map(node => node.dataset.id)")
+    assert len(selected) == 6 and set(selected) == set(players)
+    assert not site.spent and me.run("return !(await host.groups().client.store.state()).groups.length")
+    editor.get_by_role("button", name="创建群聊", exact=True).tap()
+    warning.get_by_text("已选 6 位角色，超过 5 位。", exact=False).wait_for()
+    assert not site.spent and me.run("return !(await host.groups().client.store.state()).groups.length")
+    warning.get_by_role("button", name="继续", exact=True).tap()
+    warning.wait_for(state="detached")
+    editor.wait_for(state="detached")
+    p.locator("#chat-app[data-surface='text:text']").wait_for()
     form = p.locator(".group-composer")
     asked = form.get_by_role("textbox", name="输入消息")
     for index in range(2):
@@ -80,6 +103,7 @@ def test_large_group_addresses_everyone_without_scheduling_six_paid_replies(visi
         assert form.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         form.evaluate("e=>e.requestSubmit()")
         rows = settled(me, (index + 1) * 3)
+        assert not warning.count()
         assert len([row for row in rows if row["role"] == "character"]) == (index + 1) * 3
         # Finish the already-generated visual queue without another model call.
         p.locator(".group-surface").get_by_role("button", name="看已收到的消息").click()

@@ -12,6 +12,7 @@ from .public_contracts import SessionMemory
 from .public_security import PublicSecurityError
 from .session_context import sign_session_memory, verify_session_memory
 from .voice_marks import speaking
+from .dialogue_history import sensitive
 
 
 def _enabled(settings):
@@ -87,6 +88,9 @@ def attach_group_memories(settings, subject, data, result):
         mark_round(settings, subject, data["request_id"], result)
     if not _enabled(settings) or result.get("terminal_error") or not result.get("utterances"):
         return
+    if (data.get("quote") or sensitive(data.get("topic", "")) or
+            any(sensitive(block.get("text", "")) for block in data["content_blocks"])):
+        return
     # The checkpoint stores the best observation supported by this exact
     # prefix, so even an expired worker can deliver it. Publish proofs only
     # once the prefix is terminal; a later personal promise can outrank a topic.
@@ -100,7 +104,24 @@ def attach_group_memories(settings, subject, data, result):
         utterances=result["utterances"], group_tag=tag)
     receipts = {}
     candidates = [(speaker, kind, value) for speaker,kind,value in _observations(data, result["utterances"])
-                  if 0 < len(value) <= 160]
+                  if 0 < len(value) <= 160 and not sensitive(value)]
+    if not candidates and data.get("turn_style") == "natural":
+        # A witnessed remark can be recalled as a remark, never as an accomplished deed.
+        # Do not promote private votes, quoted material or unspoken game outcomes.
+        names = {c.character_id: c.display_name for c in MVP_CHARACTERS}
+        meeting = data["communication_channel"] == "in_person"
+        for line in result["utterances"]:
+            cid = line["character_id"]
+            if cid not in _audience(data):
+                continue
+            for block in line["content_blocks"]:
+                text = block.get("text", "").strip()
+                if block["type"] not in {"speech", "message"} or not text or sensitive(text):
+                    continue
+                value = ("小聚时" if meeting else "群聊中") + names.get(cid, "群友") + "说过：" + text
+                if len(value) <= 160:
+                    candidates.append((cid, "shared_scene_event" if meeting else "communicator_topic", value))
+                break
     if not candidates:
         return
     for owner in _audience(data):
@@ -111,7 +132,7 @@ def attach_group_memories(settings, subject, data, result):
         for speaker,kind,value in sorted(candidates, key=priority, reverse=True):
             if value in previous:
                 continue
-            if speaker and speaker != owner:
+            if speaker and speaker != owner and kind == "assistant_commitment":
                 kind = "shared_scene_event"  # Witnessed words, attributed to the person making the promise.
             memory = SessionMemory(memory_id=f"g:{request_id}:{owner}:0", kind=kind, value=value,
                 segment_id=data["group_id"], source_request_id=request_id,
@@ -148,7 +169,7 @@ def _common(memory, data):
 
 
 def _may_tell(memory, data):
-    return bool(_common(memory, data) or memory.kind in {"shared_scene_event", "assistant_commitment"})
+    return bool(memory.memory_id.startswith("g:") and _common(memory, data) and not sensitive(memory.value))
 
 
 def prepare_group_memories(settings, subject, data):

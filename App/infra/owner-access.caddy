@@ -103,3 +103,68 @@ vars @versioned_art snow_cache "private, max-age=86400, immutable"
 request_header @prepare X-Snow-Owner-Flow prepare
 # Strip only the gate cookie. Keep account, Turnstile and other session state.
 request_header Cookie `(^|;[ \t]*)__Host-snow-owner=[^;]*` ""
+
+# Inside the mandatory owner route, after the visitor handler. The read-only
+# routing volume contains only copies of reviewed files under private/.
+# Catch both the original path and Caddy's normalized path. Never hand
+# unknown files, retired downloads or path aliases to the application.
+@private_files expression `path('/official', '/official/*', '/downloads/android', '/downloads/android/*') || {http.request.uri.path}.matches('(?i)^/(?:official|downloads/android)(?:/|$)')`
+handle @private_files {
+	route {
+		@site path /official /official/*
+		header @site Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'"
+		@read_only not method GET HEAD
+		respond @read_only 405
+		# Exact, case-sensitive raw request targets. No query or encoded alias.
+		@unlisted not expression `{http.request.orig_uri} in [
+			'/official/', '/official/index.html',
+			'/official/main.css', '/official/main.js',
+			'/official/access.css', '/official/access.js',
+			'/official/stage.css', '/official/stage.js',
+			'/official/media/xiaoji.png', '/official/media/mia.webp', '/official/media/summit.webp',
+			'/official/media/screens/android-activities.webp',
+			'/official/media/screens/android-chat.webp',
+			'/official/media/screens/android-group.webp',
+			'/official/media/screens/android-home.webp',
+			'/official/media/screens/android-wardrobe.webp',
+			'/official/media/screens/web-face.webp',
+			'/official/media/screens/web-gathering.webp',
+			'/official/media/screens/web-home.webp',
+			'/official/media/screens/web-journal.webp',
+			'/official/media/screens/web-map.webp',
+			'/official/media/screens/web-poll.webp',
+			'/official/media/screens/web-scenery.webp',
+			'/official/media/stage/controller.mjs', '/official/media/stage/spine-webgl-3.8.95.mjs',
+			'/official/media/stage/fenny.json', '/official/media/stage/fenny.webp',
+			'/official/media/stage/mia.json', '/official/media/stage/mia.webp',
+			'/official/media/stage/tess.json', '/official/media/stage/tess.webp',
+			'/downloads/android/current.json', '/downloads/android/Xiaoji-2.0.0-9.apk'
+		]`
+		respond @unlisted 404
+		@document path /official/
+		rewrite @document /official/index.html
+		# Only a file can satisfy a listed URL, never a directory's index.
+		root * /etc/project-snow-routing/private
+		@missing not file {path}
+		respond @missing 404
+		@apk path *.apk
+		header @apk {
+			Content-Type application/vnd.android.package-archive
+			Content-Disposition attachment
+		}
+		@script path *.js *.mjs
+		header @script Content-Type "text/javascript; charset=utf-8"
+		@stage_data path /official/media/stage/*.json
+		header @stage_data Content-Type "application/json; charset=utf-8"
+		@webp path *.webp
+		header @webp Content-Type image/webp
+		@feed path /downloads/android/current.json
+		header @feed Content-Type application/json
+		file_server {
+			disable_canonical_uris
+			pass_thru
+		}
+		# A withdrawal between the check and open must keep deferred cache headers.
+		respond 404
+	}
+}

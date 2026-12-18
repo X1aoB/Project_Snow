@@ -196,13 +196,15 @@ def _history_turns(history: list[HistoryTurn]) -> list[dict[str, Any]]:
     for item in history[-24:]:
         if item.role == "user":
             pending_user = item
-        elif pending_user:
-            user_content = pending_user.content or "\n".join(
-                f"[发送表情：{block.caption or block.asset_id}]"
-                if block.type == "sticker"
-                else block.text
+        else:
+            # A letter or an arrival has no analyst turn. Never pair it with
+            # unrelated text, including a user line left by a failed request.
+            if item.origin or pending_user and pending_user.communication_channel != item.communication_channel:
+                pending_user = None
+            user_content = (pending_user.content or "\n".join(
+                f"[发送表情：{block.caption or block.asset_id}]" if block.type == "sticker" else block.text
                 for block in pending_user.content_blocks
-            )
+            )) if pending_user else ""
             assistant_content = item.content or "\n".join(
                 f"[发送表情：{block.caption or block.asset_id}]"
                 if block.type == "sticker"
@@ -213,10 +215,11 @@ def _history_turns(history: list[HistoryTurn]) -> list[dict[str, Any]]:
                 {
                     "user": user_content,
                     "assistant": assistant_content,
+                    **({"origin": item.origin} if item.origin else {}),
                     "communication_channel": item.communication_channel,
                     "analyst_content_blocks": [
                         block.model_dump() for block in pending_user.content_blocks
-                    ],
+                    ] if pending_user else [],
                     "content_blocks": [block.model_dump() for block in item.content_blocks],
                     **({"expression_state": item.expression_state} if item.expression_state else {}),
                     "created_at": item.created_at,
@@ -2067,6 +2070,13 @@ class PublicChatService:
             "truncated": truncated,
             "safety_category": safety_category,
         }
+        if typed_arrival:
+            from .dialogue_history import sign_link
+
+            link = sign_link(self.public_settings, subject_hash, request, blocks,
+                             encounter=request.arrival_mode == "encounter")
+            if link:
+                reaction["dialogue_link"] = link
         return {
             key: value
             for key, value in {
@@ -2110,7 +2120,12 @@ class PublicChatService:
         # the bounded history supplied by the browser and is phrased as an
         # optional topic, never as an obligation.
         continuity_decision = str(getattr(request, "continuity_decision", "") or "").strip()
-        turns = [] if continuity_decision == "start_today" else _history_turns(request.recent_history)
+        history = request.recent_history
+        if continuity_decision == "start_today":
+            # A letter may have arrived after the reset, before the first user turn.
+            from .dialogue_history import today_letters
+            history = today_letters(history, getattr(request, "local_day_key", ""))
+        turns = _history_turns(history)
         history_summary = "" if continuity_decision == "start_today" else request.history_summary
         session_state = {
             "character_id": request.character_id,

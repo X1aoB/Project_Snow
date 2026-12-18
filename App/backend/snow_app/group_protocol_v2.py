@@ -71,6 +71,9 @@ class QuotedLine(Strict):
 
 
 class ChatV2(Chat):
+    group_name: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None)
+    speaker_links: dict[CharacterId, Annotated[list[Annotated[str, Field(max_length=768)]],
+                                              Field(max_length=2)]] = Field(default_factory=dict, max_length=22, exclude_if=lambda v: not v)
     turn_style: Literal["natural"] | None = None
     continuity_nonce: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     expected_site_day: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -149,7 +152,7 @@ def validate_v2(data, operation):
     if data.get("location") and data["communication_channel"] != "in_person":
         raise GroupError("invalid_group_participants")
     memories = data.get("memories", {})
-    if not set(memories) <= set(scope):
+    if not (set(memories) | set(data.get("speaker_links", {}))) <= set(scope):
         raise GroupError("invalid_group_members")
 
 
@@ -164,7 +167,7 @@ def required_features(data):
         yield "mentions"
     if data.get("topic"):
         yield "topic"
-    if data.get("memories"):
+    if data.get("memories") or data.get("speaker_links"):
         yield "shared_memory"
     if any(block["type"] == "sticker" for block in data["content_blocks"]):
         yield "stickers"

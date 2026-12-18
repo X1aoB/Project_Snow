@@ -49,6 +49,20 @@ test('v2 prioritizes mentions before the quote and still reads the legacy quote-
   [result.utterances[1].character_id,result.utterances[2].character_id]=[ids[0],ids[2]];
   assert.throws(()=>new GroupAssembler({snapshot}).accept('state',result),/invalid_response/);
 });
+test('only a submitted user draft is consumed, and only in its own channel',async()=>{
+  for(const trigger of ['continue','proactive','user']){
+    const {group,store}=await setup();
+    await store.saveDraft(group.groupId,'text',{text:'draft'});
+    await store.saveDraft(group.groupId,'in_person',{action:'action'});
+    const blocks=trigger==='user'?[{type:'message',text:'draft'}]:[];
+    const snapshot=chatSnapshot(group,[],context,{trigger,blocks});
+    const record=await store.begin(snapshot);
+    const {drafts}= (await store.state()).groups[0];
+    assert.equal(drafts.text?.text,trigger==='user'?undefined:'draft');
+    assert.equal(drafts.in_person.action,'action');
+    assert.deepEqual(record.snapshot,snapshot);
+  }
+});
 test('continue round has no user words, survives backup and projection into follow-up context',async()=>{
   const {group,store}=await setup();
   const snap=chatSnapshot(group,[],context,{blocks:[],trigger:'continue'}),record=await store.begin(snap);

@@ -80,6 +80,11 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/dialogue-history.mjs",
+      "public_url": "/modules/dialogue-history.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/group-history.mjs",
       "public_url": "/modules/group-history.mjs",
       "required_html": false
@@ -95,8 +100,18 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/invitation-wake.mjs",
+      "public_url": "/modules/invitation-wake.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/model-guide.js",
       "public_url": "/modules/model-guide.js",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/phone-invitation.mjs",
+      "public_url": "/modules/phone-invitation.mjs",
       "required_html": false
     },
     {
@@ -271,6 +286,11 @@
     {
       "source": "public_frontend/ui/wardrobe.css",
       "public_url": "/ui/wardrobe.css",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/xiaoji.css",
+      "public_url": "/ui/xiaoji.css",
       "required_html": false
     },
     {
@@ -468,6 +488,15 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/tour-anchor.js",
+      "public_url": "/ui/tour-anchor.js",
+      "dependencies": [
+        "/shared/brand/xiaoji-icon-64.png",
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/turnstile.js",
       "public_url": "/ui/turnstile.js",
       "dependencies": [
@@ -513,6 +542,7 @@
       "source": "public_frontend/modules/group-client.mjs",
       "public_url": "/modules/group-client.mjs",
       "dependencies": [
+        "/modules/dialogue-history.mjs",
         "/modules/group-protocol.mjs",
         "/modules/group-store.mjs"
       ],
@@ -628,6 +658,18 @@
         "/ui/parts.js",
         "/ui/voice-access.js",
         "/ui/voice-usage.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/xiaoji.js",
+      "public_url": "/ui/xiaoji.js",
+      "dependencies": [
+        "/shared/brand/xiaoji-icon-64.png",
+        "/ui/dom.js",
+        "/ui/tour-anchor.js",
+        "/ui/voice-access.js",
+        "/ui/xiaoji.css"
       ],
       "required_html": false
     },
@@ -864,6 +906,8 @@
       "public_url": "/ui/news.js",
       "dependencies": [
         "/modules/group-proactive.mjs",
+        "/modules/invitation-wake.mjs",
+        "/modules/phone-invitation.mjs",
         "/modules/proactive-clock.mjs",
         "/shared/brand/xiaoji-icon-192.png",
         "/ui/cloud.js",
@@ -871,7 +915,8 @@
         "/ui/feed.js",
         "/ui/panels.css",
         "/ui/voice-access.js",
-        "/ui/voice.js"
+        "/ui/voice.js",
+        "/ui/xiaoji.js"
       ],
       "required_html": false
     },
@@ -903,7 +948,8 @@
         "/ui/parts.js",
         "/ui/usage.js",
         "/ui/voice-access.js",
-        "/ui/voices.js"
+        "/ui/voices.js",
+        "/ui/xiaoji.js"
       ],
       "required_html": false
     },
@@ -934,6 +980,7 @@
       "public_url": "/ui/home.js",
       "dependencies": [
         "/modules/character-stage/framing.mjs",
+        "/shared/brand/xiaoji-icon-64.png",
         "/ui/account.js",
         "/ui/activities.css",
         "/ui/activities.js",
@@ -982,6 +1029,7 @@
         "/modules/character-stage/solo.css",
         "/modules/character-stage/wardrobe-source.mjs",
         "/modules/credential-retention.js",
+        "/modules/dialogue-history.mjs",
         "/modules/first-screen.mjs",
         "/modules/group-client.mjs",
         "/modules/group-history.mjs",
@@ -1013,7 +1061,8 @@
         "/ui/stickers.js",
         "/ui/together.js",
         "/ui/voice-access.js",
-        "/ui/wardrobe.js"
+        "/ui/wardrobe.js",
+        "/ui/xiaoji.js"
       ]
     }
   ]

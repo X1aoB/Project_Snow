@@ -30,6 +30,13 @@ export async function enterRoom(ctx, destination) {
   const { host, book, round:r } = ctx, groups = host.groups();
   if (host.busy() || current || !host.state.writerOwned) throw Error("activity_busy");
   const live = () => ctx.isOpen() && active(host, book) && host.state.writerOwned;
+  const target = r.room || destination;
+  if (target?.id && target.type !== "face") {
+    const data = await groups.client.store.state(target.id);
+    const group = data.groups.find(item => item.groupId === target.id);
+    if (!group || !live() || !await groups.confirmRoster(group, target.type === "meeting" ?
+      groups.gathering?.participants || target.present || r.people : null) || !live()) return;
+  }
   if (r.room) {
     if (!activeRoom(host, r)) {
       if (r.room.type === "group") await host.openGroup(r.room.id);
@@ -44,6 +51,7 @@ export async function enterRoom(ctx, destination) {
     } else {
       if (!id) id = await groups.startActivityRoom([...r.people], type === "meeting", from);
       else if (type === "group" && (groups.selectedId !== id || groups.gathering || $("chat-app").dataset.view !== "chat")) await host.openGroup(id);
+      if (!id) return;
       if (!live()) return;
       const room = groups.activityRoom();
       if (room?.id !== id || !room.ready || Boolean(room.meeting) !== (type === "meeting")

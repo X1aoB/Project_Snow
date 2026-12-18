@@ -1,6 +1,6 @@
 """No network, recordings, user content or private voice ids."""
 from backend.snow_app.conversation_style import DIRECTION, direction
-from backend.snow_app.group_conversation import speaker_prompt
+from backend.snow_app.group_conversation import greeting, speaker_prompt
 from scripts.communicator_demo_round import GUIDE_LINES, MOMENTS, local_conversation
 from scripts.serve_communicator_200 import OFFLINE_MOMENTS, OFFLINE_OPENERS, offline_turn
 
@@ -32,13 +32,33 @@ def test_opening_passes_the_turn_without_faking_input_or_repeating_a_speaker():
             "mention":"", "mentions":[], "round_seq":1,"recent_history":[],"content_blocks":[]}
     result = local_conversation(data, list(registry), registry, {})
     assert [r["character_id"] for r in result] == list(registry)
-    assert not data["content_blocks"]
+    assert greeting(data) and not data["content_blocks"]
+    previous = []
     for line in result:
         cid = line["character_id"]
-        prompt, audience = speaker_prompt(data, cid, registry, list(registry), [])
-        assert "主动招呼" in prompt and "不要带入主动来信" in prompt
+        prompt, audience = speaker_prompt(data, cid, registry, list(registry), previous)
+        assert "有衔接提示就顺着当下继续" in prompt and "自然开口" in prompt
+        assert "别轮流报到" in prompt and "透露私人交流" in prompt and "假定自己旁听" in prompt
+        assert audience["last_speaker"] == (previous[-1]["speaker"] if previous else None)
+        assert not audience["clauses"] and not audience["priority"] and not audience["quotes"]
         assert "audience.delivery" in prompt and DIRECTION[registry[cid]["name"]] in audience["delivery"]
         assert line["content_blocks"][0]["text"] == MOMENTS[registry[cid]["name"]][0]
+        previous.append({"speaker":cid, "content_blocks":line["content_blocks"]})
+
+    # A real follow-up goes to the last speaker instead of replaying the opening.
+    question = "刚才说要喝什么？"
+    turn = {**data, "trigger":"user", "topic":"", "round_seq":2,
+            "recent_history":[{"round_seq":data["round_seq"], "utterances":previous}],
+            "content_blocks":[{"type":"speech", "text":question}]}
+    assert not greeting(turn)
+    replies = local_conversation(turn, list(registry), registry, {})
+    assert replies[0]["character_id"] == previous[-1]["speaker"]
+    assert all(r["content_blocks"][0]["text"] != MOMENTS[registry[r["character_id"]]["name"]][0] for r in replies)
+    prompt, audience = speaker_prompt(turn, replies[0]["character_id"], registry, list(registry), [])
+    assert "不用再打招呼" in prompt
+    assert audience["clauses"] == [{"to":[], "words":question}]
+
+
 def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tmp_path, monkeypatch):
     """Run the real prompt, adapter and validation with an in-memory HTTP transport."""
     import json

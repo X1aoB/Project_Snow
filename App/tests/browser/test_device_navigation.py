@@ -28,7 +28,15 @@ def shell(visitor):
 def test_back_closes_top_surface_once_and_never_walks_tabs(visitor):
     me = shell(visitor)
     me.run("host.go('page', 'me'); host.go('home'); host.go('list')")
+    assert me.run(BACK)
+    assert me.run("return location.hash") == "#home"
     assert not me.run(BACK)
+    for detail in ("view", "me"):
+        me.run("host.go('page', value)", detail)
+        me.page.locator("#page-surface h1").wait_for()
+        assert me.run(BACK)
+        assert me.run("return location.hash") == "#home"
+        assert not me.run(BACK)
     me.run("await host.openCharacter(value); host.openDrawer('info-panel')", LIFU)
     me.run("const { sheet } = await import('/ui/dom.js'); sheet({title:'详情'});")
     assert me.run(BACK)
@@ -37,7 +45,7 @@ def test_back_closes_top_surface_once_and_never_walks_tabs(visitor):
     assert me.run(BACK)
     assert me.run("return location.hash") == "#chat"
     assert me.run(BACK)
-    assert me.run("return location.hash") == "#list"
+    assert me.run("return location.hash") == "#home"
     assert not me.run(BACK)
 
 
@@ -64,6 +72,8 @@ def test_device_notices_only_for_fresh_commits_and_existing_destinations(visitor
     ids = me.run("return (await host.groups().client.store.state()).messages.map(m => m.id)")
     assert all(event["id"] in ids for event in notices)
     assert me.run(BACK)
+    assert me.run("return location.hash") == "#home"
+    assert not me.run(BACK)
     me.run(OPEN, notices[-1])
     me.until("return location.hash === '#chat' && host.groups().selectedId === value", notices[-1]["room"])
     me.page.reload()
@@ -74,7 +84,7 @@ def test_device_notices_only_for_fresh_commits_and_existing_destinations(visitor
 def test_phone_scope_cursor_are_private_and_observe_only_explicit_sync(visitor):
     me = shell(visitor)
     register(me)
-    me.until("return host.state.account?.records?.enabled && !host.state.cloud.working")
+    me.until("return host.state.account?.records?.enabled && host.state.cloud.at && !host.state.cloud.working")
     assert me.run("return !phonePosts.find(m => m.op === 'phoneCursor')")
     start_group(me, LIFU, MIYA)
     me.run("""const {client, selectedId} = host.groups();
@@ -88,22 +98,28 @@ def test_phone_scope_cursor_are_private_and_observe_only_explicit_sync(visitor):
     me.run("""window.phonePosts = [];
         dispatchEvent(new CustomEvent('snow:phone-sync',{detail:{tracking:true}}));""")
     assert me.run("""const s = phonePosts[0], p = s.args;
-        return phonePosts.length === 1 && s.op === 'phoneScope' && s.id > 0 && s.v === 1 &&
+        return phonePosts.length === 2 && phonePosts[1].op === 'phoneCursor' && phonePosts[1].args.owner === p.owner && !!phonePosts[1].args.cursor && s.op === 'phoneScope' && s.id > 0 && s.v === 1 &&
         Object.keys(p).sort().join() === 'actors,enabled,muted,owner,quiet' &&
         p.actors.some(([id,name]) => id === value && name === '里芙') && p.muted.includes(host.groups().selectedId) &&
         p.quiet.start === '23:11' && p.quiet.timeZone === 'Asia/Shanghai' && p.enabled &&
         p.owner === host.state.account.history_scope && !JSON.stringify(deviceEvents).includes(p.owner) &&
         !JSON.stringify(s).includes(host.state.account.session_id);""", LIFU)
     assert not pulls
-    me.run(SYNC)
+    assert me.run("""return !dispatchEvent(new CustomEvent('snow:phone-sync-request',
+        {cancelable:true,detail:{reason:'manual'}}))""")
+    me.until("return phonePosts.filter(m => m.op === 'phoneCursor').length === 2 && !host.state.cloud.working")
+    assert len(pulls) == 1
     assert me.run("""const sent = phonePosts.filter(m => m.op === 'phoneCursor');
-        return sent.length === 1 && sent[0].args.owner === host.state.account.history_scope &&
+        return sent.length === 2 && sent[1].args.owner === host.state.account.history_scope && sent[0].args.owner === host.state.account.history_scope &&
             !!sent[0].args.cursor && Object.keys(sent[0].args).length === 2;""")
     me.run("""dispatchEvent(new CustomEvent('snow:phone-sync',{detail:{tracking:false}}))""")
     me.run(SYNC)
-    assert me.run("return phonePosts.filter(m => m.op === 'phoneCursor').length") == 1
+    assert me.run("return phonePosts.filter(m => m.op === 'phoneCursor').length") == 2
     me.run("host.state.cloud.paused=true;host.emit('cloud-changed',{})")
     assert me.run("return phonePosts.at(-1).args.enabled === false")
+    me.run("""host.state.cloud.paused=false; phonePosts.length=0;
+      dispatchEvent(new CustomEvent('snow:phone-sync',{detail:{tracking:true}}))""")
+    assert me.run("return phonePosts.every(m=>m.op!=='phoneCursor')")
     me.run("delete window.SnowPhone; phonePosts.length=0;dispatchEvent(new Event('snow:phone-sync'))")
     assert me.run("return !phonePosts.length")
 

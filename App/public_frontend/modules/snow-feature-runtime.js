@@ -8,7 +8,7 @@ export async function installFeatureRuntime(logic, adapter) {
   };
   const on = (type, listener) => cleanups.push(adapter.on(type, listener));
   const safely = action => { void Promise.resolve().then(action).catch(() => {}); };
-  const visible = () => !document.hidden;
+  const visible = adapter.visible || (() => !document.hidden);
   const proactive = createProactiveClient({ ...adapter, visible, quiet: () => invitationTime(adapter.preferences()).quiet, activeReminders: () => logic.reminders.active() });
   logic.proactive = proactive;
   let typing = false, typingTimer, environmentKey = "";
@@ -16,13 +16,17 @@ export async function installFeatureRuntime(logic, adapter) {
     const state = adapter.snapshot(), shell = document.getElementById("chat-app");
     // The visible gathering can have a private text thread in the background.
     const channel = shell?.dataset?.channel || state.channel;
-    const next = { hidden: document.hidden, modalOpen: Boolean(document.querySelector("dialog[open]")),
+    const hidden = !visible();
+    const next = { hidden, modalOpen: Boolean(document.querySelector("dialog[open]")),
       uiHidden: shell?.classList.contains("ui-hidden") || false,
-      typing, paused: !visible() || channel !== "in_person" || state.writerOwned === false };
+      typing, paused: hidden || channel !== "in_person" || state.writerOwned === false };
     const key = JSON.stringify(next);
     if (key !== environmentKey) { environmentKey = key; logic.reading.environment(next); }
   }
-  function check() { environment(); safely(() => logic.reminders.reconcile(adapter.snapshot().rendezvous)); }
+  function reconcile() {
+    if (!adapter.suspended?.()) return logic.reminders.reconcile(adapter.snapshot().rendezvous);
+  }
+  function check() { environment(); safely(reconcile); }
   function wake() { check(); safely(() => proactive.refresh()); }
   listen(document, "visibilitychange", wake); listen(window, "focus", wake);
   listen(document, "input", event => {
@@ -34,6 +38,15 @@ export async function installFeatureRuntime(logic, adapter) {
   const observer = new MutationObserver(environment);
   observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "class"] });
   on("surface-changed", environment);
+  on("phone-visibility", () => {
+    environment();
+    if (adapter.suspended?.()) logic.reminders.stop();
+    else safely(async () => {
+      // Re-check today's world before restarting the original deadlines.
+      await reconcile();
+      if (!adapter.suspended?.()) await logic.reminders.start();
+    });
+  });
   on("selected-changed", () => { logic.reading.cancel(); check(); });
   on("channel-changed", () => { logic.reading.cancel(); check(); });
   on("history-changed", () => { proactive.invalidate(); check(); });
@@ -44,5 +57,5 @@ export async function installFeatureRuntime(logic, adapter) {
   logic.dispose = () => { clearTimeout(typingTimer); observer.disconnect(); cleanups.forEach(cleanup => cleanup?.());
     proactive.dispose(); dispose(); };
   environment();
-  await logic.reminders.start();
+  if (!adapter.suspended?.()) await logic.reminders.start();
 }

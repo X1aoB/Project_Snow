@@ -117,18 +117,23 @@ class SyncStore:
 
     def _discard(self, db, where: str, **params) -> int:
         """Delete blocks and hand their objects to the sweeper. Returns the bytes no longer in use."""
-        freed = self._rows(db, f"SELECT COALESCE(SUM(byte_size),0) AS n FROM sync_block WHERE {where}", **params).one()["n"]
-        keys = [row["object_key"] for row in self._rows(db, f"DELETE FROM sync_block WHERE {where} RETURNING object_key",
-                                                        **params)]
-        now = self.now_ms()
-        for key in keys:
-            self._rows(db, "UPDATE sync_object SET state='garbage',updated_ms=:now WHERE object_key=:k", now=now, k=key)
-        return int(freed)
+        # The caller holds this account's space lock. Mark and detach in the
+        # same transaction, without one database round trip per object.
+        self._rows(db, "UPDATE sync_object SET state='garbage',updated_ms=:now WHERE object_key IN "
+                       f"(SELECT object_key FROM sync_block WHERE {where})", now=self.now_ms(), **params)
+        removed = self._rows(db, f"DELETE FROM sync_block WHERE {where} RETURNING byte_size", **params)
+        return sum(row["byte_size"] for row in removed)
 
     # ---- upload --------------------------------------------------------------------------------
 
     def _upload(self, sealed: bytes, key: str) -> None:
         with self._begin() as db:
+            # Different accounts share this disk. Serialize only reservation,
+            # not encryption or object I/O. READ COMMITTED takes a fresh snapshot
+            # for the SUM after the previous reservation has committed.
+            if db.dialect.name == "postgresql":
+                db.execute(text("SELECT pg_advisory_xact_lock(hashtext(current_schema()), "
+                                "hashtext('sync_object.total_limit_bytes'))"))
             total = self._rows(db, "SELECT COALESCE(SUM(byte_size),0) AS n FROM sync_object").one()["n"]
             if total + len(sealed) > self.policy.total_limit_bytes:
                 raise SyncError("sync_full")
@@ -185,7 +190,12 @@ class SyncStore:
             return {"seq": known, "duplicate": True}
         self._upload(sealed, key)
         with self._begin() as db:
+            timeline = space["timeline"]
             space = self._lock(db, account_id, now)
+            if space["timeline"] != timeline:
+                # Disabled and re-enabled during object I/O. Never attach a
+                # block sealed with the previous space's data key.
+                raise SyncError("record_space_changed")
             known, last_deletion = self._admit(db, space, block_id, mark, stream_id, epoch, len(sealed))
             if known is not None:
                 return {"seq": known, "duplicate": True}
@@ -235,7 +245,7 @@ class SyncStore:
     # ---- download ------------------------------------------------------------------------------
 
     def pull(self, account_id: str, cursor: str = "", *, limit: int = 50, max_bytes: int = 1_500_000) -> dict:
-        """Changes after ``cursor``, oldest first, in pages bounded by block count and stored size.
+        """Changes after ``cursor``, oldest first, bounded by clear count, block count and both sizes.
 
         ``reset`` means the cursor belongs to another timeline: the device starts over and uploads
         whatever it still holds, which is how the server copy recovers after a restore.
@@ -246,27 +256,36 @@ class SyncStore:
             known = timeline == space["timeline"] and position.isdecimal() and int(position) <= space["head_seq"]
             after, head = int(position) if known else 0, space["head_seq"]
             with self._begin() as db:
-                clears = self._rows(db, "SELECT stream_id,epoch,cleared_ms FROM sync_stream WHERE account_id=:a "
-                                        "AND cleared_seq>:after AND cleared_seq<=:head ORDER BY cleared_seq",
-                                    a=account_id, after=after, head=head).all()
-                rows = self._rows(db, "SELECT * FROM sync_block WHERE account_id=:a AND seq>:after AND seq<=:head "
-                                      "ORDER BY seq LIMIT :n", a=account_id, after=after, head=head, n=limit + 1).all()
-            page, size = [], 0
-            for row in rows[:limit]:
-                size += row["byte_size"]
-                if page and size > max_bytes:
-                    break
-                page.append(row)
-            more, rows = len(rows) > len(page), page
+                clears = self._rows(db, "SELECT stream_id,epoch,cleared_ms,cleared_seq FROM sync_stream WHERE account_id=:a "
+                                        "AND cleared_seq>:after AND cleared_seq<=:head ORDER BY cleared_seq LIMIT :n",
+                                    a=account_id, after=after, head=head, n=limit + 1).all()
+                if len(clears) > limit:
+                    head = clears[limit - 1]["cleared_seq"]
+                rows = self._rows(db, "SELECT seq,stream_id,origin,object_key,byte_size,content_sha256 FROM sync_block "
+                                      "WHERE account_id=:a AND seq>:after AND seq<=:head ORDER BY seq LIMIT :n",
+                                  a=account_id, after=after, head=head, n=limit + 1).all()
+            blocks, stored, decoded = [], 0, 0
             try:
-                blocks = [{"stream_id": row["stream_id"], "origin": row["origin"],
-                           "records": self._read(account_id, row, space_key)} for row in rows]
+                for row in rows[:limit]:
+                    stored += row["byte_size"]
+                    if blocks and stored > max_bytes:
+                        break
+                    records = self._read(account_id, row, space_key)
+                    decoded += len(encode_records(records))
+                    if blocks and decoded > max_bytes:
+                        break
+                    blocks.append({"stream_id": row["stream_id"], "origin": row["origin"], "records": records})
             except ObjectMissing:
                 if attempt == 1:
                     continue  # merged and swept while this reply was being built
                 raise SyncError("block_damaged") from None
-            return {"reset": bool(cursor) and not known, "more": more, "clears": [dict(row) for row in clears],
-                    "blocks": blocks, "cursor": f"{space['timeline']}.{rows[-1]['seq'] if more else head}"}
+            # A page can end at a block or at a clear. Never acknowledge an
+            # unseen block, skip a clear or strand a final clears-only page.
+            through = rows[len(blocks) - 1]["seq"] if len(rows) > len(blocks) else head
+            delivered = [{"stream_id": row["stream_id"], "epoch": row["epoch"], "cleared_ms": row["cleared_ms"]}
+                         for row in clears if row["cleared_seq"] <= through]
+            return {"reset": bool(cursor) and not known, "more": through < space["head_seq"], "clears": delivered,
+                    "blocks": blocks, "cursor": f"{space['timeline']}.{through}"}
         raise AssertionError("unreachable")
 
     def _read(self, account_id, row, space_key: SpaceKey) -> list[dict]:

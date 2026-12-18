@@ -177,7 +177,7 @@ class Site:
 class Visitor:
     """One browser profile. `errors` collects what a visitor should never cause: script errors, forbidden loads and unexpected answers."""
 
-    def __init__(self, site, browser, *, phone=False, letters=False, viewport=None, reduced_motion="reduce", **options):
+    def __init__(self, site, browser, *, phone=False, letters=False, new_device=False, viewport=None, reduced_motion="reduce", **options):
         self.site, self.errors = site, []
         viewport = viewport or ({"width": 390, "height": 844} if phone else {"width": 1280, "height": 800})
         self.context = browser.new_context(viewport=viewport, is_mobile=phone, has_touch=phone, locale="zh-CN",
@@ -185,6 +185,8 @@ class Visitor:
         self.context.set_default_timeout(12000)
         self.context.route("**/*", lambda route: route.continue_() if urlsplit(route.request.url).hostname == "127.0.0.1" else route.abort())
         self.context.add_init_script("localStorage.setItem('project-snow-public:welcome:2', 'seen');")
+        if not new_device:
+            self.context.add_init_script("localStorage.setItem('project-snow-public:tour:1', 'done');")
         self.context.add_init_script("document.addEventListener('securitypolicyviolation', event => console.error('policy', event.effectiveDirective, event.blockedURI, event.sourceFile, event.lineNumber));")
         self.letters = letters
         self.page = self.open()

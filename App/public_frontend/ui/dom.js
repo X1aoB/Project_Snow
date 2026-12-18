@@ -209,6 +209,8 @@ export const dayKey = (time = Date.now()) => SITE_DAY.format(time);
 /** Everything a visitor reads as a time follows their own clock. */
 export const ownDay = (time = Date.now()) => OWN_DAY.format(time);
 export const clock = time => CLOCK.format(time);
+// Xiaoji's salutation uses device time. Scenes retain their own six periods.
+export const greetingPeriod = hour => hour < 5 || hour >= 17 ? "晚上" : hour < 11 ? "早上" : "中午";
 export const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
 export function dateLabel(key, { weekday = false } = {}) {
   const [year, month, day] = key.split("-").map(Number);

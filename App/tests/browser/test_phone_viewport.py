@@ -22,6 +22,7 @@ def prepare(me, width, height):
 
 
 def assert_fits(field, visible_bottom):
+    assert field.get_attribute("placeholder") == "发点什么"
     result = field.evaluate("""(el, bottom) => {
         const s=getComputedStyle(el),rect=el.getBoundingClientRect(),form=el.closest('form'),
           room=el.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),

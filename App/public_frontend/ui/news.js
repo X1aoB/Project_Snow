@@ -1,11 +1,14 @@
 // 她们先来找你：空闲时聊两句、群里先开口、约定到点，还有系统通知。
-import { h, icon, loadOptionalModule, toast, clock, loadStyles } from "/ui/dom.js";
+import { h, icon, loadOptionalModule, toast, clock, greetingPeriod, loadStyles } from "/ui/dom.js";
 import { daysUntil, loadFeed, unreadUpdate } from "/ui/feed.js";
 import { allowGroupSpeech, groupSpeechAllowed, saveSpeechChoice, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
 
+import { installPhoneInvitation } from "/modules/phone-invitation.mjs";
+import { invitationWake } from "/modules/invitation-wake.mjs";
 import { MINUTE, delayMinutes, invitationTime, nextInvitation } from "/modules/proactive-clock.mjs";
 
 const VISIT = "letters_visit_v1";
+const foreground = host => host.foreground?.() ?? !document.hidden;
 const quiet = host => invitationTime(host.state.featurePreferences).quiet;
 function interrupted(host) {
   const groups = host.groups?.();
@@ -30,7 +33,8 @@ const groupRules = host => ({
   account: () => host.state.account, context: () => host.groupContext(), day: () => host.groupDay(),
   feature: name => host.state.config?.group_chat?.features?.[name] === true, get: key => host.storeGet("app_state", key),
   save: host.saveFeatureState, quiet: () => quiet(host),
-  interrupted: () => document.hidden || host.state.changingAccount || !host.state.writerOwned || host.editingComposer?.() ||
+  interrupted: () => !foreground(host) || navigator.onLine === false || host.state.changingAccount || host.state.staleProactiveWorld ||
+    !host.state.writerOwned || !host.state.storageAvailable || host.editingComposer?.() ||
     host.groups()?.typing || host.groups()?.gathering || document.querySelector("dialog[open]") || writing
 });
 export const groupWritingOn = host => groupSpeechAllowed(groupRules(host));
@@ -78,25 +82,30 @@ let writing = false, recovered = null;
 
 // Check only while the user can receive it. The native background reader never calls this.
 const activeChecks = new WeakSet();
-export async function groupInvitation(host) {
-  const calm = () => Boolean(host.groups() && !document.hidden && !quiet(host) && !host.state.changingAccount
+export async function groupInvitation(host, reserve) {
+  const calm = () => Boolean(host.groups() && foreground(host) && navigator.onLine !== false && !quiet(host) && !host.state.changingAccount
     && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !interrupted(host) && !writing);
   if (activeChecks.has(host) || !calm() || !host.state.config?.group_chat?.features?.proactive) return;
   activeChecks.add(host);
-  try { await sendEligibleGroupRound(host.groups(), groupRules(host), calm); }
+  try { await sendEligibleGroupRound(host.groups(), groupRules(host), calm, reserve); }
   finally { activeChecks.delete(host); }
 }
 
-export async function letters(host, proactive) {
+export async function letters(host, proactive, reserve) {
   const limits = host.state.config?.proactive_messages?.letters;
   const { account, credential, historyEpoch } = host.state;
   const current = () => !host.state.changingAccount && !host.state.staleProactiveWorld
     && account?.session_id === host.state.account?.session_id && historyEpoch === host.state.historyEpoch
     && credential === host.state.credential && writingOn(host) && host.configured() && host.state.writerOwned;
-  const active = () => current() && !document.hidden && !quiet(host) && !interrupted(host);
-  if (writing || !limits?.enabled || !active()) return;
+  const active = () => current() && foreground(host) && navigator.onLine !== false && !quiet(host) && !interrupted(host);
+  if (writing || activeChecks.has(host) || !limits?.enabled || !active()) return;
   writing = true;
-  const plan = nextAt => current() && host.saveFeatureState(VISIT, { nextAt });
+  const planned = nextAt => { if (current()) host.emit("letter-planned", { nextAt }); };
+  const plan = async nextAt => {
+    if (!current()) return;
+    await host.saveFeatureState(VISIT, { nextAt });
+    planned(nextAt);
+  };
   try {
     if (recovered?.runtime !== proactive || recovered.historyEpoch !== historyEpoch || recovered.session !== account?.session_id) {
       await proactive.recoverLetters(); // Receipts only, even if we are still on cooldown.
@@ -107,7 +116,8 @@ export async function letters(host, proactive) {
     if (!active()) return;
     if (nextAt > Date.now()) {
       if (nextAt !== before?.nextAt) await plan(nextAt);
-      return;
+      else planned(nextAt);
+      return nextAt;
     }
 
     // Persist backoff before any network work. Waking, reconnecting or
@@ -136,6 +146,7 @@ export async function letters(host, proactive) {
     const gap = Math.max(30, limits.minimum_gap_minutes || 0);
     await plan(Date.now() + gap * MINUTE + delayMinutes(3, 23));
     if (!stillEligible()) return;
+    reserve?.();
     host.setProactiveWriting(host.characterById(id).display_name);
     await proactive.letter(id, { history, localHour: invitationTime(host.state.featurePreferences).hour, stillEligible });
   } catch { /* Keep the saved delay. Never spend a second call to compensate for a lost reply. */ }
@@ -146,7 +157,7 @@ export async function letters(host, proactive) {
 async function reminderCard(host, logic, { id, characterId, locationName, remindAt }) {
   await loadStyles("/ui/panels.css");
   const name = host.characterById(characterId)?.display_name || "她", close = () => card.remove();
-  const card = h("aside.due", { role: "alert", dataset: { snowCharacter: characterId } }, icon("clock"), h("div", {}, h("b", {}, `和${name}约好的时间到了`), h("small", {}, [clock(remindAt), locationName].filter(Boolean).join(" · "))),
+  const card = h("aside.due", { role: "alert", dataset: { snowCharacter: characterId } }, icon("clock"), h("div", {}, h("b", {}, `和${name}约好的时间到了`), h("small", {}, [clock(new Date(remindAt)), locationName].filter(Boolean).join(" · "))),
     h("div.due-do", {}, h("button.btn.sm.primary", { onclick: () => { close(); void host.visitCharacter(characterId); } }, "赴约"),
       h("button.btn.sm", { onclick: async () => { close(); const done = await logic.reminders.snooze(id, 10).catch(() => null); toast(done?.ok ? "10 分钟后再提醒你" : "今天的时间不够了，就不再提醒了"); } }, "等 10 分钟"),
       h("button.ib.plain", { "aria-label": "知道了", onclick: () => { close(); void logic.reminders.clear(id); } }, icon("x"))));
@@ -160,6 +171,29 @@ let started = false, homeStarted = false;
 export function startHomeServices(host) {
   if (homeStarted) return;
   homeStarted = true;
+
+  // Check the device day even if the feed is unavailable or the app slept
+  // through midnight. Refreshing a minute label must not replace a focused tile.
+  let minuteTimer, day = new Date().toDateString();
+  const updateClock = () => {
+    clearTimeout(minuteTimer);
+    if (document.hidden) return;
+    const now = new Date(), today = now.toDateString();
+    if (today !== day) { day = today; host.renderHome(); }
+    const welcome = document.querySelector("#home-surface .welcome-copy");
+    if (welcome) {
+      welcome.querySelector("time").textContent = clock(+now);
+      const label = welcome.querySelector(".local-period"), period = greetingPeriod(now.getHours());
+      if (label.textContent !== period) {
+        label.textContent = period;
+        welcome.querySelector(".local-greeting").textContent = period + "好，";
+      }
+    }
+    minuteTimer = setTimeout(updateClock, MINUTE - +now % MINUTE);
+  };
+  updateClock();
+  document.addEventListener("visibilitychange", updateClock);
+  window.addEventListener("pageshow", updateClock);
   let startingVoice = false, voiceRetry;
   async function startVoice(retry) {
     if (!hasVoices(host) || window.projectSnowVoice || startingVoice || navigator.onLine === false) return;
@@ -207,6 +241,14 @@ export async function startNews(host) {
   if (started) return;
   started = true;
   startHomeServices(host);
+  if (host.state.config?.accounts?.enabled) {
+    const offer = () => {
+      if (host.state.account?.signed_in && !host.localPreferences.getItem("project-snow-public:tour:1"))
+        void loadOptionalModule("/ui/xiaoji.js").then(module => module.offerTour(host)).catch(() => {});
+    };
+    host.on("account-changed", offer);
+    offer();
+  }
   const logic = await host.logic(), { proactive } = logic;
   if (host.state.config?.accounts?.enabled) {
     const cloud = () => {
@@ -227,26 +269,15 @@ export async function startNews(host) {
     if (!writingOn(host)) void Promise.all(["letter", "single"].map(channel => tell(host, channel, false))).catch(() => {});
     if (!host.state.account?.group_speech?.all) void groupWritingOn(host).then(on => on ? null : tell(host, "group", false)).catch(() => {});
   }
-  let soon = 0;
-  const write = () => { clearTimeout(soon); soon = setTimeout(() => void letters(host, proactive), 1500); };
-  write();
-  setInterval(() => void letters(host, proactive), MINUTE);
-  host.on("account-changed", write);
-  host.on("line-changed", write);
-  host.on("quiet-hours-changed", write);
-  window.addEventListener("online", write);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) write(); });
-
-  // Groups only speak up while nobody is typing, reading a dialog or waiting for an answer.
-  const speak = () => groupInvitation(host).catch(() => {});
-  setInterval(() => void speak(), 60000);
-  let nextCheck;
-  const schedule = () => { clearTimeout(nextCheck); nextCheck = setTimeout(() => void speak(), 20000); };
-  schedule();
-  host.on("quiet-hours-changed", schedule);
-  host.on("line-changed", schedule);
-  window.addEventListener("online", schedule);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) schedule(); });
+  installPhoneInvitation(host, proactive, VISIT);
+  const wake = invitationWake({
+    visible: () => foreground(host) && navigator.onLine !== false,
+    checkLetter: reserve => letters(host, proactive, reserve),
+    checkGroup: reserve => groupInvitation(host, reserve)
+  });
+  for (const type of ["account-changed", "line-changed", "quiet-hours-changed", "phone-visibility"]) host.on(type, wake);
+  for (const type of ["online", "offline", "pageshow", "focus"]) window.addEventListener(type, wake);
+  document.addEventListener("visibilitychange", wake);
 
   host.on("reminder-due", ({ reminder }) => {
     void reminderCard(host, logic, reminder);

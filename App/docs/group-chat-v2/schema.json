@@ -149,6 +149,20 @@
           "title": "Group Id",
           "type": "string"
         },
+        "group_name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Name"
+        },
         "history_summary": {
           "maxLength": 6000,
           "title": "History Summary",
@@ -298,6 +312,21 @@
           "minimum": 1,
           "title": "Round Seq",
           "type": "integer"
+        },
+        "speaker_links": {
+          "maxProperties": 22,
+          "patternProperties": {
+            "^[0-9a-f]{12}$": {
+              "items": {
+                "maxLength": 768,
+                "type": "string"
+              },
+              "maxItems": 2,
+              "type": "array"
+            }
+          },
+          "title": "Speaker Links",
+          "type": "object"
         },
         "state_package": {
           "maxLength": 32768,

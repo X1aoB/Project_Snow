@@ -129,8 +129,9 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
         me.run("document.querySelector('#stage-dialogue').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
         if fault == "missing-end":
             me.run("""Object.defineProperty(document,'hidden',{configurable:true,value:true});
-              document.dispatchEvent(new Event('visibilitychange')); await wait(230);
-              delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))""")
+              document.dispatchEvent(new Event('visibilitychange'))""")
+            p.wait_for_timeout(230)
+            me.run("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
         assert me.run("return !trace.interrupted && trace.acted[0].at>=trace.started[0]")
     me.until("return trace.acted.length===3", seconds=17)
     result=me.run("return trace")
@@ -186,20 +187,22 @@ def test_solo_stage_follows_the_playing_sound_and_skips_only_when_asked(visitor,
     me.until("return beats.sound.length && beats.mouth.some(row=>row[0])")
     # Simulate a WebView which has already interrupted the audio device
     # when it tells the page it is hidden, then restores from a frozen tab.
-    assert me.run("""await testClock.suspend();
+    # Keep the synthetic freeze interval on the driver clock. Chromium can
+    # collect an evaluation promise held across visibility changes.
+    frozen_at = me.run("""await testClock.suspend();
         Object.defineProperty(document,'hidden',{configurable:true,value:true});
         document.dispatchEvent(new Event('visibilitychange'));
         window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
         document.dispatchEvent(new Event('freeze'));
-        const t=testClock.currentTime;
-        await wait(250);
-        const quiet=!beats.mouth.at(-1)[0] && testClock.currentTime === t;
+        return testClock.currentTime;""")
+    p.wait_for_timeout(250)
+    assert me.run("""const quiet=!beats.mouth.at(-1)[0] && testClock.currentTime === value;
         window.resumeAt = performance.now();
         delete document.hidden;
         document.dispatchEvent(new Event('resume'));
         window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
         document.dispatchEvent(new Event('visibilitychange'));
-        return quiet;""")
+        return quiet;""", frozen_at)
     me.until("return beats.mouth.some(([opened,t])=>opened && t>resumeAt)")
     assert me.run("return beats.sound.length===1 && !beats.stops.length")
     p.locator("#stage-dialogue").dispatch_event("click")

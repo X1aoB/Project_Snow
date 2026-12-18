@@ -106,6 +106,8 @@ def _normalize_blocks(
 
 class HistoryTurn(StrictModel):
     role: Literal["user", "assistant"]
+    origin: Literal["letter", "proactive_reminder", "presence_arrival", "encounter", "activity"] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     content: str = Field(default="", max_length=2000)
     communication_channel: Literal["text", "in_person"] = "text"
     content_blocks: list[ContentBlock] = Field(default_factory=list, max_length=8)
@@ -115,6 +117,9 @@ class HistoryTurn(StrictModel):
 
     @model_validator(mode="after")
     def normalize_content(self) -> "HistoryTurn":
+        if self.origin and (self.role != "assistant" or
+                (self.origin in {"letter", "proactive_reminder"}) != (self.communication_channel == "text")):
+            raise ValueError("invalid history origin")
         if self.expression_state is not None:
             from .public_media import EXPRESSION_STATES
             if (self.role != "assistant" or self.communication_channel != "in_person"

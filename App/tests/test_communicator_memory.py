@@ -1,7 +1,12 @@
 """Group observations remain with the signed owner and the audience that witnessed them."""
+from datetime import datetime
 from types import SimpleNamespace
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
+import pytest
+
+from backend.snow_app.dialogue_history import sign_link, speaker_links
 from backend.snow_app.group_memory import attach_group_memories, prepare_group_memories, private_echo
 from backend.snow_app.mvp_policy import MVP_CHARACTERS
 from backend.snow_app.session_context import verify_session_memory
@@ -33,10 +38,18 @@ def test_witness_receipts_link_speakers_owners_and_attendance():
     assert not any(prepare_group_memories(settings,"browser-b",data).values())
     forged = {**data, "memories":{b.character_id:receipts[a.character_id]}}
     assert not prepare_group_memories(settings,"browser-a",forged)[b.character_id]
-    for altered in ({"participants":data["members"]},{"group_id":str(uuid4())},{"communication_channel":"text"}):
+    # The audience is a set. Reordering the same witnesses preserves the receipt,
+    # but a different audience, room or channel is not permission to repeat it.
+    reordered = {**data, "participants":list(reversed(data["participants"]))}
+    assert prepare_group_memories(settings,"browser-a",reordered) == common
+    assert not private_echo(settings,"browser-a",reordered,b.character_id,b_memory[0]["value"])
+    for altered in ({"participants":data["members"]}, {"participants":[absent.character_id,b.character_id]},
+                    {"group_id":str(uuid4())}, {"communication_channel":"text"}):
         later = {**data, **altered}
-        assert prepare_group_memories(settings,"browser-a",later)[b.character_id] == common[b.character_id]
-        assert not private_echo(settings,"browser-a",later,b.character_id,b_memory[0]["value"])
+        assert prepare_group_memories(settings,"browser-a",later)[b.character_id] == []
+        assert private_echo(settings,"browser-a",later,b.character_id,b_memory[0]["value"])
+    departed = {**data, "participants":[a.character_id,absent.character_id]}
+    assert b.character_id not in prepare_group_memories(settings,"browser-a",departed)
     del data["memories"][b.character_id]
     assert b.character_id not in prepare_group_memories(settings,"browser-a",data)
 
@@ -68,12 +81,18 @@ def test_only_signed_shared_events_and_promises_travel_from_single_chat():
               receipt(a, "user_statement", "我叫小明。")]
     b_rows = [receipt(b, "shared_scene_event", "一起去了资料室。")]
     data["memories"] = {a: a_rows, b: [*b_rows, a_rows[0]]}
-    context = prepare_group_memories(settings, "ctx", data)
-    assert [(m["kind"], m["value"]) for m in context[a]] == [
+    # A signature proves who owns this memory, not that the room heard it.
+    def verified(owner, rows):
+        return [verify_session_memory(settings, row["proof"], subject_hash="ctx", character_id=owner)
+                for row in rows]
+    assert [(m.kind, m.value) for m in verified(a, a_rows[:2])] == [
         ("shared_scene_event", "一起去过观景台看雨。"), ("assistant_commitment", "我答应下周整理手账。")]
-    assert [m["value"] for m in context[b]] == ["一起去了资料室。"]
-    assert all(m["source"] == "solo" for m in context[a])
-    assert not private_echo(settings,"ctx",data,a,"一起去过观景台看雨。")
+    assert [m.value for m in verified(b, b_rows)] == ["一起去了资料室。"]
+    assert prepare_group_memories(settings, "ctx", data) == {a: [], b: []}
+    assert private_echo(settings,"ctx",data,a,"一起去过观景台看雨。")
+    assert private_echo(settings,"ctx",data,a,"我答应下周整理手账。")
+    assert private_echo(settings,"ctx",data,b,"一起去了资料室。")
+    assert not private_echo(settings,"ctx",data,b,"一起去过观景台看雨。")
     assert private_echo(settings,"ctx",data,a,"她跟我说过：下周末和你约会。")
     assert private_echo(settings,"ctx",data,a,"分析员的电话是 13900004782。")
     assert not private_echo(settings,"ctx",data,b,"拨 13900004782。")
@@ -82,6 +101,31 @@ def test_only_signed_shared_events_and_promises_travel_from_single_chat():
     assert private_echo(settings,"ctx",data,a,"分析员的名字是小明。")
     assert not private_echo(settings,"ctx",data,a,"我喜欢咖啡，你呢？")
     assert not private_echo(settings,"ctx",data,b,"分析员很喜欢咖啡。")
+
+
+@pytest.mark.parametrize("channel, origin, line, activity", [
+    ("text", "通讯器", "我准备练琴。", "器乐练习"),
+    ("in_person", "面对面", "我准备折纸鹤。", "手工制作"),
+], ids=["communicator", "in-person"])
+def test_only_the_present_owner_gets_a_limited_continuation(channel, origin, line, activity):
+    settings = SimpleNamespace(group_features=("shared_memory",), session_memory_v2=True,
+                               state_hmac_key=b"S" * 32, state_key_id="test", state_hmac_previous_key=None)
+    a, b, absent = [c.character_id for c in MVP_CHARACTERS[:3]]
+    request = SimpleNamespace(character_id=a, segment_id=uuid4(), communication_channel=channel)
+    blocks = [{"type":"message" if channel == "text" else "speech", "text":line}]
+    link = sign_link(settings, "ctx", request, blocks)
+    assert link
+    day = datetime.now(ZoneInfo("Asia/Hong_Kong")).date().isoformat()
+    room = dict(members=[a,b,absent], participants=[a,b], communication_channel="in_person",
+                speaker_links={a:[link], b:[link]}, recent_history=[])
+    expected = {a:[{"from":origin, "when":"今天", "activity":activity}]}
+    assert speaker_links(settings, "ctx", room, day) == expected
+    assert not speaker_links(settings, "another", room, day)
+    assert not speaker_links(settings, "ctx", {**room, "participants":[b,absent]}, day)
+    # Public progress by the same speaker replaces the hint. Another speaker cannot consume it.
+    for speaker in (b, a):
+        room["recent_history"] = [{"utterances":[{"speaker":speaker, "content_blocks":blocks}]}]
+        assert speaker_links(settings, "ctx", room, day) == (expected if speaker == b else {})
 
 
 def test_full_text_round_remembers_one_whole_meaningful_promise_from_the_last_speaker():

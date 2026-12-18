@@ -530,7 +530,7 @@ def _dialogue_v2_metadata(result: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(package, str) or len(package) > 8192:
             raise ValueError("invalid session context response")
         metadata["session_context_package"] = package
-    for name in ("remember_sources", "voice_proof"):
+    for name in ("remember_sources", "voice_proof", "dialogue_link"):
         if name in result:
             metadata[name] = result[name]
     if "session_memories" in result:

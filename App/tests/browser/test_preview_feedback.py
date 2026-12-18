@@ -72,6 +72,9 @@ def test_home_entry_and_truth_without_a_communicator_group(visitor, site, phone)
         p.locator("#open-settings").click()
         p.locator("#page-surface").wait_for()
     home = p.locator("#go-home")
+    if phone:
+        assert home.is_hidden()
+        home = p.locator("[data-tab=home]")
     assert "首页" in home.inner_text() and home.bounding_box()["height"] >= 44
     shot(me, "home-" + ("touch" if phone else "desktop"))
     if phone:

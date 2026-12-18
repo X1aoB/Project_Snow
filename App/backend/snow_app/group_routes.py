@@ -30,6 +30,7 @@ from .public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER, Subscription
 
 def group_config(settings):
     return {"enabled": bool(getattr(settings, "group_chat_v1", False)),
+            "dialogue_history": True,
             "gathering_enabled": bool(getattr(settings, "gathering_v1", False)),
             "day_continuity": bool(getattr(settings, "group_features", ())),
             "proactive_default_enabled": bool(getattr(settings, "group_chat_v1", False)
@@ -327,6 +328,9 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                             prepared["gathering_location"] = current if data["location"] == "当前位置" else data["location"]
                         prepared["allow_stickers"] = "stickers" in features
                         prepared["shared_memories"] = prepare_group_memories(settings, subject, execution)
+                        if execution.get("speaker_links"):
+                            from .dialogue_history import speaker_links
+                            prepared["speaker_links"] = speaker_links(settings, subject, execution, metadata["site_day"])
                         if data.get("memories"):
                             prepared["private_echo"] = lambda speaker, text: private_echo(settings, subject, data, speaker, text)
                 spec = provider_spec(data["provider"], settings.enabled_providers)

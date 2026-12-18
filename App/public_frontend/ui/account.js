@@ -132,7 +132,7 @@ export async function accountPage(host, redraw) {
 
   // ---------- 云端记录 ----------
   const readable = host.state.storageAvailable && host.groupHistoryAvailable();
-  const syncNote = readable ? "打开窗口时同步，关闭时尝试上传，切回页面不会刷新聊天。换设备前可点「现在同步」。记录在服务器加密保存。" : "暂时读不到完整的本机记录。请刷新后再试。";
+  const syncNote = readable ? "打开时同步，记录变动后空闲 30 秒自动同步。离开一分钟后回来会检查更新。换设备前可点「现在同步」。服务器加密保存记录。" : "暂时读不到完整的本机记录。请刷新后再试。";
   const records = me.records, cloud = host.state.cloud || {}, cloudGroup = records && !closing ? group("云端记录",
     row("把聊天记录存到云端", syncNote, toggle("把聊天记录存到云端", records.enabled, attempt(async next => {
       const { offerRecords, turnOff } = await loadOptionalModule("/ui/cloud.js");
@@ -142,13 +142,16 @@ export async function accountPage(host, redraw) {
       if (done) redraw();
       return Boolean(done);
     }), { disabled: !readable && !records.enabled })),
-    records.enabled ? row(`已用 ${bytes(records.used_bytes)}，共 ${bytes(records.quota_bytes)}`, cloud.problem || (cloud.working ? "正在同步……" : cloud.pending || !cloud.at ? "等待同步" : `${when(cloud.at)}同步过`),
+    records.enabled ? row(`已用 ${bytes(records.used_bytes)}，共 ${bytes(records.quota_bytes)}`, [
+      cloud.working ? "正在同步……" : cloud.problem || cloud.waiting || (cloud.pending || !cloud.at ? "等待同步" : "记录已同步"),
+      cloud.at ? "上次成功 " + dayLabel(cloud.at) + " " + clock(cloud.at) : "本机还没有成功同步过"
+    ].join(" · "),
       h("span.meter", { role: "img", "aria-label": `用了 ${(records.used_bytes / records.quota_bytes * 100).toFixed(1)}%` }, h("i", { style: { width: `${Math.max(1, records.used_bytes / records.quota_bytes * 100)}%` } })),
       h("button.btn.sm", { disabled: cloud.working || !readable, onclick: attempt(async () => {
-        const { syncNow, offerRecords } = await loadOptionalModule("/ui/cloud.js");
-        if (cloud.paused) return offerRecords(host);
-        if (!await syncNow(host) && !host.state.cloud?.problem) toast("请等当前对话完成后再同步。");
-        await refresh();
+        const { requestSync, offerRecords } = await loadOptionalModule("/ui/cloud.js");
+        if (host.state.account?.session_id !== me.session_id) return;
+        if (host.state.cloud?.paused) return offerRecords(host);
+        requestSync(host, "manual");
       }) }, cloud.paused ? "加入同步" : "现在同步")) : null) : null;
 
   // ---------- 设备和安全 ----------

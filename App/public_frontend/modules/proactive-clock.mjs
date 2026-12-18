@@ -53,10 +53,11 @@ export function speechHeaders(preferences, previous) {
 
 export const delayMinutes = (min, max) => Math.round((min + Math.random() * (max - min)) * MINUTE);
 
-// Never flush a backlog after a night away. Keep the previously drawn time
-// across reloads. A legacy visit may already have spent one or more slots.
+// One absolute deadline, never a backlog. Sleeping through the deadline
+// permits one eligibility check on return, not a new draw or a catch-up loop.
+// A legacy visit may already have spent one or more slots.
 export function nextInvitation(before, now = Date.now()) {
-  if (Number.isFinite(before?.nextAt) && before.nextAt >= now - 15 * MINUTE && before.nextAt <= now + 130 * MINUTE)
+  if (Number.isSafeInteger(before?.nextAt) && before.nextAt > 0 && before.nextAt <= now + 130 * MINUTE)
     return before.nextAt;
   const recent = Number.isFinite(before?.startedAt) && before.asked?.length && before.startedAt <= now
     && before.startedAt > now - 30 * MINUTE;

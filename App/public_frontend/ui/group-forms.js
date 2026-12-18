@@ -1,7 +1,7 @@
 // 新建群聊、改成员、发起小聚，还有右边的群资料。
 import { h, icon, sheet, toast, menu, segmented, loadStyles, fullTime } from "/ui/dom.js";
 import { box, face, photo, row, toggle } from "/ui/parts.js";
-import { newGroup } from "/modules/group-protocol.mjs";
+import { newGroup, editedMembers } from "/modules/group-protocol.mjs";
 import { artFor } from "/ui/scene.js";
 
 const styles = () => Promise.all([loadStyles("/ui/forms.css"), loadStyles("/ui/panels.css")]);
@@ -28,18 +28,21 @@ export async function openEditor(context, item = null, seed = []) {
   const note = h("p.note", { role: "status" }), save = h("button.btn.primary", { type: "submit" }, group ? "保存" : "创建群聊");
   const changed = () => {
     save.disabled = chosen.size < 2 || !host.isWriter();
-    if (context.ui.state.config?.offline_preview) {
+    const { simulated, voice } = context.chargeNotice(chosen);
+    if (simulated) {
       note.textContent = chosen.size < 2 ? "至少选两位。" : `已选 ${chosen.size} 位。回复由本机模拟，不计费。`;
       return;
     }
-    note.replaceChildren(...(chosen.size < 2 ? ["至少选两位。"] : [`已选 ${chosen.size} 位。每轮最多调用 `, h("b", {}, `${chosen.size + 2} 次`), "：每位回复 1 次，选人 1 次，需要时修正 1 次。", chosen.size > 5 ? "超过 5 位时费用会明显增加。" : ""].filter(Boolean)));
+    note.replaceChildren(...(chosen.size < 2 ? ["至少选两位。"] : [`已选 ${chosen.size} 位。每轮最多调用 `, h("b", {}, `${chosen.size + 2} 次`), "：每位回复 1 次，选人 1 次，需要时修正 1 次。", chosen.size > 5 ? "超过 5 位时费用会明显增加。" : "", voice].filter(Boolean)));
   };
   const form = h("form.stack", { id: "group-editor", onsubmit: event => {
     event.preventDefault();
     if (save.disabled) return;
     save.disabled = true;
     void attempt(async () => {
-      const ids = [...chosen], saved = group ? await client.store.edit(group.groupId, ids, title.value) : await client.store.create(newGroup(ids, nameOf, title.value));
+      const ids = [...chosen], next = group ? editedMembers(group, ids) : newGroup(ids, nameOf, title.value);
+      if (!await context.confirmRoster(next) || !dialog.dialog.open) return;
+      const saved = group ? await client.store.edit(group.groupId, ids, title.value) : await client.store.create(next);
       // Publish the saved roster before dismissing the editor. The new room
       // can then own the very first visible frame and keystroke.
       await client.refresh();
@@ -58,7 +61,8 @@ export async function openInvitation(context, item = null, seed = []) {
   const local = ui.hasActivities?.();
   const members = group ? group.members : host.characters().map(character => character.character_id);
   const chosen = new Set(gathering?.participants || (group ? members.slice(0, members.length > 4 ? 3 : members.length) : seed));
-  const here = gathering?.location || host.here(), places = [...new Set([here, ...ui.movementCatalog().map(place => place.display_name || place.name || place.location_name)])].filter(place => place && !/她的房间/.test(place));
+  const here = gathering?.location || host.here(), places = context.meetingPlaces(here);
+  if (!places.length) return toast("暂时没有可用的公共场所。");
   let place = places[0] || "";
   // One page, one scroll: the chosen place as a picture on top, every place as a choice under it, then who comes.
   const banner = h("div.gather-banner", { "aria-hidden": "true" }, h("span.shot"), h("b"), h("small"));
@@ -91,9 +95,11 @@ export async function openInvitation(context, item = null, seed = []) {
       const participants = [...chosen], from = group ? "" : seed[0] || "";
       if (local && !gathering && !ui.configured()) { await ui.openConnect(); return; }
       const separate = local && !gathering;
-      const saved = group && !separate ? group : await client.store.create({
+      const next = group && !separate ? group : {
         ...newGroup(participants, nameOf, separate ? "小聚 · " + (place || "基地") : ""), createdFromGathering: true
-      });
+      };
+      if (!await context.confirmRoster(next, participants) || !dialog.dialog.open) return;
+      const saved = next === group ? group : await client.store.create(next);
       if (decision) await context.chooseDay(saved.groupId, decision);
       dialog.close();
       await client.refresh();
@@ -102,7 +108,7 @@ export async function openInvitation(context, item = null, seed = []) {
     }).finally(() => { submitting = false; if (dialog.dialog.open) changed(); });
   } }, gathering ? "就这样" : "开始小聚");
   const count = h("small.count");
-  const warning = h("p.note.gather-warning", { role: "status", hidden: true }, "建议最多邀请 3 位。人多会消耗更多额度，回复也更容易中断。");
+  const warning = h("p.note.gather-warning", { role: "status", hidden: true }), costs = h("p.note");
   const changed = () => {
     clearTimeout(retryTimer);
     const ready = chosen.size >= 2 && !submitting;
@@ -111,6 +117,11 @@ export async function openInvitation(context, item = null, seed = []) {
     const label = chosen.size < 2 ? `已选 ${chosen.size} 位，至少两位` : `已选 ${chosen.size} 位`;
     if (count.textContent !== label) count.textContent = label;
     warning.hidden = chosen.size <= 3;
+    const { simulated, voice } = context.chargeNotice(chosen);
+    warning.textContent = simulated ? "建议最多邀请 3 位。多人发言时，真实线路的模型用量可能增加。" :
+      "建议最多邀请 3 位。人多会消耗更多额度，回复也更容易中断。";
+    if (simulated) costs.textContent = "回复由本机模拟，不计费。";
+    else costs.replaceChildren(local ? "开场和后续每轮最多调用 " : "每轮最多调用 ", h("b", {}, "4 次"), "。" + voice);
     // A background turn can finish while the picker is open. Recheck only while blocked.
     if (ready && blocked && dialog.dialog.open) retryTimer = setTimeout(changed, 180);
   };
@@ -120,8 +131,7 @@ export async function openInvitation(context, item = null, seed = []) {
   const dialog = sheet({ title: gathering ? "换地方或换人" : "发起小聚", note: "大家到同一个地方，面对面聊。每轮最多 3 位说话。", className: "wide gather", body: [
     banner, h("h3.step", {}, "在哪里"), cards, h("h3.step", {}, "谁来", count), people(context, members, chosen, { locked: group ? [] : seed, changed }), day,
     local && !gathering && h("p.note", {}, "开始后她们会先打招呼。结束后可在「基地日常 → 小聚回忆」回看。"),
-    ui.state.config?.offline_preview || ui.state.credential === ui.constants.LOCAL_DEMO_SESSION ? h("p.note", {}, "回复由本机模拟，不计费。") :
-      h("p.note", {}, local ? "开场和后续每轮最多调用 " : "每轮最多调用 ", h("b", {}, "4 次"), "。已授权的自动朗读会使用百炼额度。")].filter(Boolean),
+    costs].filter(Boolean),
   foot: [warning, h("button.btn", { onclick: () => dialog.close() }, "取消"), start],
     onclose: () => clearTimeout(retryTimer) });
   changed();
