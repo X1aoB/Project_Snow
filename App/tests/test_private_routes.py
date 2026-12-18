@@ -114,7 +114,7 @@ def test_rendered_private_policy_never_includes_local_preview_authorization(tmp_
 def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, monkeypatch):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
     owner = "__Host-snow-owner=" + SAMPLE
-    paths = ("/official/", "/official/index.html", "/official/main.js",
+    paths = ("/official/", *("/official/" + name for name in SITE),
              "/downloads/android/current.json", "/downloads/android/Xiaoji-2.0.0-9.apk")
     files = {tmp_path / "private" / uri[1:] for uri in paths[1:]}
 
@@ -145,12 +145,20 @@ def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, 
                 for method in ("GET", "HEAD"):
                     status, headers, body = request(port, uri, owner, method=method)
                     assert status == 200 and body == (b"reviewed" if method == "GET" else b"")
+                    assert headers.get_all("Accept-Ranges") == ["none"] and not headers["Content-Range"]
                     private_headers(headers)
-                client.request("GET", uri, headers={"Host": HOST, "Cookie": owner, "Range": "bytes=0-2"})
-                response = client.getresponse()
-                assert response.status == 206 and response.read() == b"rev"
-                assert response.headers["Content-Range"] == "bytes 0-2/8"
-                private_headers(response.headers)
+                assert headers["ETag"]
+                ranged = {"Host": HOST, "Cookie": owner, "Range": "bytes=0-2"}
+                for method, extra in (("GET", {}), ("GET", {"If-Range": headers["ETag"]}), ("HEAD", {})):
+                    client.request(method, uri, headers={**ranged, **extra})
+                    response = client.getresponse()
+                    assert response.status == 200
+                    assert response.read() == (b"reviewed" if method == "GET" else b"")
+                    assert response.getheader("Content-Length") == "8"
+                    assert response.getheader("Content-Range") is None
+                    assert response.headers.get_all("Accept-Ranges") == ["none"]
+                    assert response.getheader("Content-Security-Policy") == headers["Content-Security-Policy"]
+                    private_headers(response.headers)
         for file in files:
             file.unlink()
         check_missing()
@@ -159,3 +167,32 @@ def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, 
             file.mkdir()
             (file / "index.html").write_bytes(b"not a reviewed file")
         check_missing()
+
+
+def test_range_headers_still_reach_an_unrelated_upstream_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
+    observed = []
+
+    def download(handler):
+        observed.append((handler.headers.get("Range"), handler.headers.get("If-Range")))
+        handler.send_response(206)
+        handler.send_header("Accept-Ranges", "bytes")
+        handler.send_header("Content-Range", "bytes 0-2/8")
+        handler.send_header("Content-Length", "3")
+        handler.end_headers()
+        handler.wfile.write(b"rev")
+
+    # The existing synthetic upstream only dispatches test callbacks under /_owner/.
+    with gateway(tmp_path, handoff=download) as (port, calls):
+        with closing(HTTPConnection("localhost", port, timeout=3)) as client:
+            headers = {"Host": HOST, "Range": "bytes=0-2", "If-Range": '"other"'}
+            client.request("GET", "/downloads/android/current.json", headers=headers)
+            denied = client.getresponse()
+            assert denied.status == 503 and b"site_waiting" in denied.read() and not calls
+            headers["Cookie"] = "__Host-snow-owner=" + SAMPLE
+            client.request("GET", "/_owner/test-download", headers=headers)
+            response = client.getresponse()
+            assert response.status == 206 and response.read() == b"rev"
+            assert response.headers.get_all("Accept-Ranges") == ["bytes"]
+            assert response.getheader("Content-Range") == "bytes 0-2/8"
+            assert observed == [("bytes=0-2", '"other"')]
