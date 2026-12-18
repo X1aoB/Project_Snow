@@ -59,6 +59,8 @@ function steps(host) {
 
 export async function showTour(host, automatic = false) {
   const session = host.state.account?.session_id, hash = location.hash;
+  const launch = "#home-surface .welcome .xiaoji";
+  const opener = !automatic && document.querySelector(launch + ":focus");
   const [, view, detail] = /^#(page|home)(?:\/([^/]*))?$/.exec(hash) || [];
   const module = await import("/ui/tour-anchor.js");
   await loadStyles("/ui/xiaoji.css");
@@ -72,6 +74,10 @@ export async function showTour(host, automatic = false) {
     offRoute();
     if (view === "page" && location.hash === "#home" && session === host.state.account?.session_id)
       host.go("page", detail, { replace: true });
+    // Native dialog focus restoration cannot reach a launcher replaced by a home refresh.
+    else if (opener && !opener.isConnected && location.hash === hash && session === host.state.account?.session_id &&
+        !host.state.changingAccount && available() && document.hasFocus() && document.activeElement === document.body)
+      document.querySelector(launch)?.focus({ preventScroll: true });
   });
   const offAccount = host.on("account-changed", () => { if (session !== host.state.account?.session_id) stop(); });
   const offRoute = host.on("route-changed", ({ view }) => { if (view !== "home") stop(); });

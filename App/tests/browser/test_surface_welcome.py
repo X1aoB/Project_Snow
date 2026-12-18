@@ -114,6 +114,9 @@ def test_live_anchor_follows_scroll_rotation_replacement_and_cleanup(visitor, si
     me = visitor(phone=True, viewport={"width": 320, "height": 568}, reduced_motion="no-preference")
     me.scene_settled()
     p = me.page
+    # This case labels a specific button before rotating. Wait for the first
+    # feed render, which can replace the whole cover independently of rotation.
+    p.locator("#home-surface .today-card.update").wait_for()
     me.run("""document.documentElement.style.setProperty('--safe-t','26px');
         document.documentElement.style.setProperty('--safe-b','18px');
         document.documentElement.style.setProperty('--fs','1.27');
@@ -153,6 +156,63 @@ def test_live_anchor_follows_scroll_rotation_replacement_and_cleanup(visitor, si
     assert not p.locator('[data-tour-active], .tour-arrow').count()
     assert me.run("""return document.getElementById('home-surface').scrollTop === 0 &&
         document.activeElement.matches('.welcome .xiaoji')""")
+    assert not site.spent
+
+
+@pytest.mark.parametrize("exit_to", ["launcher", "other", "changed-session"])
+def test_late_home_feed_restores_only_the_replaced_tour_launcher(visitor, site, exit_to):
+    me = visitor(phone=True, viewport={"width": 320, "height": 568}, reduced_motion="no-preference")
+    me.scene_settled()
+    p, held = me.page, []
+    p.route("**/announcements.json", lambda route: held.append(route), times=1)
+    try:
+        with p.expect_request("**/announcements.json"):
+            p.reload(wait_until="domcontentloaded")
+        me.scene_settled()
+        me.until("return !!document.querySelector('[data-tour=line]')")
+        assert len(held) == 1 and not me.run("return !!host.state.update")
+        me.run("""const home = document.querySelector('#home-surface');
+            const line = home.querySelector('[data-tour=line]');
+            line.setAttribute('aria-describedby', 'original-label');
+            window.beforeFeed = {line, launcher:home.querySelector('.xiaoji'), scroll:home.scrollTop,
+                style:line.getAttribute('style'), clicks:0};
+            home.addEventListener('click', e => {
+                if (e.target.closest('[data-tour=line]')) beforeFeed.clicks++;
+            });""")
+        p.get_by_role("button", name="和小吉打招呼").press("Enter")
+        p.get_by_role("button", name="小吉教程", exact=True).press("Enter")
+        dialog = tour(me)
+        anchor(me, 1)
+        assert me.run("""return beforeFeed.line.getAttribute('aria-describedby')
+            === 'original-label xiaoji-tour-copy'""")
+    finally:
+        for route in held:
+            route.fallback()
+
+    p.locator("#home-surface .today-card.update").wait_for()
+    anchor(me, 1)
+    assert me.run("""const line = document.querySelector('[data-tour=line]');
+        return !beforeFeed.line.isConnected && !beforeFeed.launcher.isConnected &&
+            !beforeFeed.line.hasAttribute('data-tour-active') &&
+            beforeFeed.line.getAttribute('aria-describedby') === 'original-label' &&
+            line.getAttribute('aria-describedby') === 'xiaoji-tour-copy'""")
+    if exit_to == "other":
+        me.run("""document.addEventListener('close', () =>
+            document.querySelector('.today-card.update').focus({preventScroll:true}),
+            {capture:true, once:true});""")
+    elif exit_to == "changed-session":
+        me.run("host.state.account = {...host.state.account, session_id:'other-synthetic-session'}")
+    p.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    assert me.run("""return beforeFeed.line.getAttribute('aria-describedby') === 'original-label' &&
+        beforeFeed.line.getAttribute('style') === beforeFeed.style &&
+        document.querySelector('[data-tour=line]').getAttribute('style') === beforeFeed.style &&
+        !document.querySelector('[data-tour=line]').hasAttribute('aria-describedby') &&
+        !document.querySelector('[data-tour-active], .tour-arrow, [aria-describedby~=xiaoji-tour-copy]') &&
+        document.querySelector('#home-surface').scrollTop === beforeFeed.scroll && !beforeFeed.clicks""")
+    assert me.run("return document.activeElement.matches('.welcome .xiaoji')") == (exit_to == "launcher")
+    if exit_to == "other":
+        assert me.run("return document.activeElement.matches('.today-card.update')")
     assert not site.spent
 
 
