@@ -143,6 +143,10 @@ handle @private_files {
 		respond @unlisted 404
 		@document path /official/
 		rewrite @document /official/index.html
+		# Only a file can satisfy a listed URL, never a directory's index.
+		root * /etc/project-snow-routing/private
+		@missing not file {path}
+		respond @missing 404
 		@apk path *.apk
 		header @apk {
 			Content-Type application/vnd.android.package-archive
@@ -157,8 +161,10 @@ handle @private_files {
 		@feed path /downloads/android/current.json
 		header @feed Content-Type application/json
 		file_server {
-			root /etc/project-snow-routing/private
 			disable_canonical_uris
+			pass_thru
 		}
+		# A withdrawal between the check and open must keep deferred cache headers.
+		respond 404
 	}
 }

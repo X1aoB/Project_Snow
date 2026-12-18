@@ -109,3 +109,53 @@ def test_rendered_private_policy_never_includes_local_preview_authorization(tmp_
                 assert not response.getheader("Location") and "no-store" in response.getheader("Cache-Control")
                 response.read()
         assert not calls
+
+
+def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, monkeypatch):
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
+    owner = "__Host-snow-owner=" + SAMPLE
+    paths = ("/official/", "/official/index.html", "/official/main.js",
+             "/downloads/android/current.json", "/downloads/android/Xiaoji-2.0.0-9.apk")
+    files = {tmp_path / "private" / uri[1:] for uri in paths[1:]}
+
+    def private_headers(headers):
+        assert headers.get_all("Cache-Control") == ["private, no-store, max-age=0"]
+        assert headers["CDN-Cache-Control"] == headers["Cloudflare-CDN-Cache-Control"] == "no-store"
+        assert "Cookie" in headers.get_all("Vary", [])
+        assert not headers["Location"] and not headers["Set-Cookie"]
+
+    def check_missing():
+        for uri in paths:
+            for method in ("GET", "HEAD"):
+                status, headers, body = request(port, uri, owner, method=method)
+                assert (status, body) == (404, b"")
+                private_headers(headers)
+                status, headers, _ = request(port, uri, method=method)
+                assert status == 503
+                private_headers(headers)
+        assert not calls
+
+    with gateway(tmp_path) as (port, calls):
+        check_missing()
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"reviewed")
+        with closing(HTTPConnection("localhost", port, timeout=3)) as client:
+            for uri in paths:
+                for method in ("GET", "HEAD"):
+                    status, headers, body = request(port, uri, owner, method=method)
+                    assert status == 200 and body == (b"reviewed" if method == "GET" else b"")
+                    private_headers(headers)
+                client.request("GET", uri, headers={"Host": HOST, "Cookie": owner, "Range": "bytes=0-2"})
+                response = client.getresponse()
+                assert response.status == 206 and response.read() == b"rev"
+                assert response.headers["Content-Range"] == "bytes 0-2/8"
+                private_headers(response.headers)
+        for file in files:
+            file.unlink()
+        check_missing()
+        # An unexpected directory at the exact file path must not expose its own index.
+        for file in files:
+            file.mkdir()
+            (file / "index.html").write_bytes(b"not a reviewed file")
+        check_missing()
