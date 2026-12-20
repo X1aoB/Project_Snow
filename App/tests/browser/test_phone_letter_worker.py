@@ -52,6 +52,9 @@ def request_for(plan, *, recoverable=True):
 
 def prepared(visitor, *, persistent=True, duration="2h"):
     me = app(visitor, bridge=BRIDGE, letters=True)
+    # Sample the schedule-day offset once per synthetic device. Recomputing
+    # it in a cold page after 22:00 HK rewinds time to before consent.
+    me.letter_base = me.run("return lettersProbe.base")
     me.scene_settled()
     fill_in(me, "alarmcheck" + str(next(NAMES)), new=True, sync=False)
     me.until("""return host.state.account?.signed_in && !host.state.changingAccount &&
@@ -92,7 +95,8 @@ def cold_start(me, plan, *, expected=True, due=False):
     page = me.page = me.context.new_page()
     calls = []
     jump = f"probe.delta = {plan['at'] + 1} - clock();" if due else ""
-    page.add_init_script(BRIDGE + jump + """
+    resume = f"probe.base = probe.delta = {me.letter_base};"
+    page.add_init_script(BRIDGE + resume + jump + """
         SnowPhone.letterWorker = true;
         Object.defineProperty(document,'hidden',{value:true});
         window.requestAnimationFrame = () => 0;  // paused WebView: no frames
@@ -271,7 +275,7 @@ def test_cold_document_never_takes_another_writers_lock(visitor, site):
     me.page.unroute_all(behavior="wait")
 
 
-@pytest.mark.parametrize("reason", ["tab", "revoked", "changed-line", "clearing", "expired-consent"])
+@pytest.mark.parametrize("reason", ["tab", "revoked", "changed-line", "clearing", "expired-consent", "clock-rewind"])
 def test_no_cold_permission_repair(visitor, site, reason):
     me, plan = prepared(visitor, persistent=reason != "tab")
     if reason == "revoked":
@@ -284,7 +288,12 @@ def test_no_cold_permission_repair(visitor, site, reason):
     if reason == "expired-consent":
         me.run("""const k="project-snow-public:proactive-consent:v1", old=JSON.parse(host.localPreferences.getItem(k));
             old.consent.expires_at=new Date(0).toISOString(); host.localPreferences.setItem(k,JSON.stringify(old))""")
+    if reason == "clock-rewind":
+        me.letter_base -= 60000
     calls = cold_start(me, plan, expected=False)
+    if reason == "clock-rewind":
+        assert me.run("""const saved=JSON.parse(host.localPreferences.getItem("project-snow-public:proactive-consent:v1"));
+            return saved.confirmed_at > Date.now() && !lettersProbe.plans.some(p => p.planId)""")
     assert not me.run("return lettersProbe.ask(value)", plan)
     assert not me.run("return !!lettersProbe.messages.length || !!host.state.selected || !!document.querySelector('dialog[open]')")
     assert set(calls) <= {"/public/v1/config", "/public/v1/characters", "/public/v2/account"}
