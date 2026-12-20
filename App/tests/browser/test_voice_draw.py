@@ -404,9 +404,13 @@ def test_slow_preview_cannot_interrupt_a_new_choice_or_start_after_cancellation(
 def test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt(visitor, site):
     me = visitor(phone=True)
     me.until("return !!host.state.update")
-    assert me.run("return host.state.update.requires") == "voice_draw"
+    assert me.run("return host.state.update.id") == "snow-2-0-0-release"
     me.run("host.go('page', 'about')")
-    me.page.locator(".pbody details[open]").filter(has_text="声音复刻").first.wait_for()
+    me.page.locator(".pbody details[open]").filter(has_text="自己的百炼").wait_for()
+    voice = me.page.locator(".pbody details").filter(has_text="给她挑个声音")
+    assert voice.count() == 1 and not voice.evaluate("el => el.open")
+    voice.locator("summary").click()
+    voice.get_by_text("声音复刻", exact=False).first.wait_for()
     assert me.run("""const {loadFeed, unreadUpdate, markUpdateRead} = await import('/ui/feed.js');
         const original = await loadFeed(host.state.config);
         const off = await loadFeed({});
@@ -414,7 +418,12 @@ def test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt(visit
         const selected = original.updates.filter(item => item.requires === 'voice_draw');
         if (!selected.length || off.updates.some(item => selected.includes(item)) ||
             empty.updates.some(item => selected.includes(item))) return false;
-        markUpdateRead(off, host.localPreferences);
+        // Replay the preceding release, when this optional notice was the newest.
+        const preceding = feed => ({...feed, updates: feed.updates.filter(item => item.id !== 'snow-2-0-0-release')});
+        if (unreadUpdate(preceding(original), host.localPreferences)?.requires !== 'voice_draw') return false;
+        markUpdateRead(preceding(original), host.localPreferences);
+        markUpdateRead(preceding(off), host.localPreferences);
         return !!off.updates.length && off.birthdays.length === 22 &&
+            !unreadUpdate(preceding(original), host.localPreferences) && !unreadUpdate(preceding(off), host.localPreferences) &&
             !unreadUpdate(original, host.localPreferences) && !unreadUpdate(off, host.localPreferences);""")
     assert not site.spent

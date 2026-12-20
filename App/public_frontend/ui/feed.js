@@ -6,7 +6,11 @@ let pending = null;
 
 function readFeed(payload) {
   if (payload?.schema_version !== 1 || payload.timezone !== "Asia/Shanghai" || !Array.isArray(payload.updates) || !Array.isArray(payload.birthdays)) throw new Error("invalid_announcement_feed");
-  const updates = payload.updates.filter(item => item?.id && typeof item.title === "string" && Array.isArray(item.items) && Number.isFinite(Date.parse(item.published_at)))
+  // Older cached feeds used the title for the version. Keep connector versions
+  // inside a notice independent of the app's retired 1.x release history.
+  const updates = payload.updates.filter(item => item?.id && typeof item.title === "string"
+    && !/^v?1\.\d+\.\d+\b/i.test(item.version || item.title.trim())
+    && Array.isArray(item.items) && Number.isFinite(Date.parse(item.published_at)))
     .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
   const birthdays = payload.birthdays.filter(item => {
     const date = new Date(Date.UTC(2024, item?.month - 1, item?.day)); // 2024 has a 29 February.

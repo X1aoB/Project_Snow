@@ -89,6 +89,11 @@ a.sr.door { color: inherit; text-decoration: none; } .sr.door > span { display: 
 .local-mail { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .local-mail p { margin: 0; }
 .local-mail .link { padding: 5px 0; font-size: 13px; }
+.grp .release-note summary { line-height: 1.6; overflow-wrap: anywhere; }
+.grp .release-note[open] summary { color: var(--sky-ink); }
+.grp .release-note p, .grp .release-note li { line-height: 1.75; overflow-wrap: anywhere; }
+.grp .release-note li + li { margin-top: 7px; }
+.grp .release-note li::marker { color: var(--sky-ink); }
 .local-mail summary { cursor: pointer; }
 .local-mail[open] > p:not(:empty) { margin: 6px 0 0; }
 .local-mail[open] > [role=status] { color: var(--ink-2); }

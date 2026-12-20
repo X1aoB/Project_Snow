@@ -1,0 +1,105 @@
+"""Upgrade receipts and the actual settings panel, without a connected model."""
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.browser.test_pages import PROBLEMS
+
+
+CATALOG = Path(__file__).resolve().parents[2] / "public_frontend" / "announcements.json"
+READ = "project-snow-public:announcements:read:v1"
+RELEASE = "snow-2-0-0-release"
+CARD = "#home-surface .today-card.update"
+
+
+@pytest.mark.parametrize("width", [320, 390, 820, 1280])
+def test_formal_notice_is_independent_and_persists_across_upgrade(visitor, site, width):
+    me = visitor(phone=width < 820, viewport={"width": width, "height": 840})
+    page = me.page
+    me.scene_settled()
+    me.run("host.localPreferences.setItem(value, JSON.stringify(['update:2026-12-19-snow-2-0-0-inbox:2026-12-19T03:09:32+08:00']))", READ)
+    page.route("**/public/v1/build-info*", lambda route: route.fulfill(
+        json={"app_version": "2.0.0", "revision": "12345678" * 5}))
+    page.reload()
+    me.started()
+    page.locator(CARD).click()
+    page.get_by_role("heading", name="更新了什么").wait_for()
+    notes = page.locator(".pbody details.release-note")
+    assert notes.evaluate_all("nodes => nodes.map(node => node.open)") == [True, False, False]
+    assert "2.0.0 · 小吉终端正式发布" in notes.first.inner_text()
+    assert "22 位角色" in notes.first.inner_text()
+    assert "给她挑个声音" not in page.locator(".pbody").text_content()
+    assert "百炼" not in notes.first.inner_text()
+    assert page.locator(".pbody .sr").filter(has_text="版本").locator("small").inner_text() == "2.0.0"
+    assert "12345678" not in page.locator(".pbody").text_content()
+    assert not me.run(PROBLEMS)
+    archive = page.get_by_role("heading", name="过往更新").locator("..")
+    archive.locator("summary").first.click()
+    assert "消息气泡" in archive.inner_text()
+    assert not me.run(PROBLEMS)
+    assert me.run("return JSON.parse(host.localPreferences.getItem(value))", READ).count(
+        "update:snow-2-0-0-release:2026-12-20T20:00:00+08:00") == 1
+    page.goto(site.origin + "/#home")
+    page.reload()
+    me.started()
+    me.until("return host.state.birthdayCalendar?.length === 22")
+    assert not me.run("return !!host.state.update")
+    assert page.locator(CARD).count() == 0
+    me.run("host.go('page', 'about')")
+    archive.wait_for()
+    assert notes.evaluate_all("nodes => nodes.map(node => node.open)") == [True, False, False]
+    assert not site.spent
+
+
+def test_early_exit_does_not_acknowledge_a_late_panel(visitor, site):
+    me = visitor(phone=True)
+    me.scene_settled()
+    page, held = me.page, []
+    page.locator(CARD).wait_for()
+    page.route("**/public/v1/build-info*", lambda route: held.append(route), times=1)
+    try:
+        with page.expect_request("**/public/v1/build-info*"):
+            page.locator(CARD).click()
+        me.until("return !!document.querySelector('.pbody .loader')")
+        assert len(held) == 1
+        me.run("host.go('home')")
+        page.locator(CARD).wait_for()
+    finally:
+        for route in held:
+            route.fulfill(json={"app_version": "2.0.0"})
+    page.wait_for_load_state("networkidle")
+    assert me.run("return host.state.update?.id") == RELEASE
+    assert not me.run("return host.localPreferences.getItem(value)", READ)
+    page.locator(CARD).click()
+    page.locator(".pbody details.release-note[open]").wait_for()
+    assert me.run("return host.state.update === null")
+    assert not site.spent
+
+
+def test_older_cached_feed_and_next_semantic_version(visitor, site):
+    me = visitor()
+    p = me.page
+    me.scene_settled()
+    p.locator(CARD).click()
+    p.locator(".pbody details.release-note[open]").wait_for()
+    payload = json.loads(CATALOG.read_text(encoding="utf-8"))
+    notice = payload["updates"][0]
+    payload["updates"].extend([
+        dict(notice, id="snow-2-0-1", version="2.0.1", published_at="2026-12-20T20:01:00+08:00",
+             title="2.0.1 · 后续示例"),
+        {"id": "archive", "title": "1.4.1：旧公告", "items": ["历史记录"], "published_at": "2026-11-01T01:00:00Z"},
+        dict(notice, id="future", published_at="2099-12-31T10:00:00Z", title="尚未发布"),
+    ])
+    p.route("**/announcements.json", lambda route: route.fulfill(json=payload))
+    p.goto(site.origin + "/#home")
+    p.reload()
+    me.started()
+    p.locator(CARD).click()
+    current = p.locator(".pbody details.release-note[open]")
+    current.wait_for()
+    assert "2.0.1 · 后续示例" in current.inner_text()
+    body = p.locator(".pbody").text_content()
+    assert "旧公告" not in body and "尚未发布" not in body
+    assert "2.0.0 · 小吉终端正式发布" in body
+    assert not site.spent

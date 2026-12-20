@@ -4,7 +4,7 @@ const COPY = {
   zh: {
     title: "允许访问统计吗？", allow: "允许访问统计", decline: "暂不允许", withdraw: "关闭访问统计", close: "收起说明",
     settings: "访问统计设置", on: "访问统计已开启", off: "访问统计已关闭", detail: "查看隐私说明",
-    web: "允许后，仅记录允许页面的访问和试玩入口点击，用于改进本站。不会读取工具输入、聊天内容或密钥。",
+    web: "允许后，仅记录允许页面的访问和游玩入口点击，用于改进本站。不会读取工具输入、聊天内容或密钥。",
     snow: "记录页面访问、角色选择和请求编号，帮助改进体验。不收集聊天内容或密钥。",
     quality: "另行统计已记录生成请求的结果和耗时，不含聊天内容，不受此开关影响。",
     retention: "可随时在“设置 → 隐私与关于”中关闭；拒绝不影响聊天。",
@@ -13,7 +13,7 @@ const COPY = {
   en: {
     title: "Optional visit analytics — your choice", allow: "Allow visit analytics", decline: "Not now", withdraw: "Turn off visit analytics", close: "Close notice",
     settings: "Visit analytics settings", on: "Visit analytics is on", off: "Visit analytics is off", detail: "Full data and privacy notice",
-    web: "If allowed, we record visits to approved pages and clicks to try Xiaoji Terminal to improve this site. Tool input, chat content and API keys are not read.",
+    web: "If allowed, we record visits to approved pages and clicks to open Xiaoji Terminal to improve this site. Tool input, chat content and API keys are not read.",
     snow: "If allowed, we record page visits, public character selections and request IDs to understand usage and entry conversion. Chat content, API keys, feedback and the chat database are not read.",
     quality: "Separate service quality statistics: Xiaoji Terminal's existing filtered generation-completion logs provide recorded request counts, outcomes and duration, without visit analytics identifiers. This visit analytics choice does not control that processing.",
     retention: "Each site uses its own analytics identifiers and consent preference for up to 30 days. Withdrawal stops future visit analytics and removes this site's identifiers. Already accepted events follow a 7-day retention target, identifier support records up to 30 days and daily aggregates up to 90 days. Only delayed aggregates are public, with small-count protection.",
