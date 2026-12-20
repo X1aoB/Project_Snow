@@ -94,10 +94,13 @@ def install_art(me, *, hold=None, broken=False):
     (True, 3, False, False), (True, 3, True, False), (True, 3, False, True), (False, 1, False, False),
 ])
 def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, broken):
-    me = visitor(phone=phone, device_scale_factor=dpr)
+    me = visitor(phone=phone, device_scale_factor=dpr, timezone_id="UTC")
+    me.page.clock.set_fixed_time("2026-12-19T11:00:00Z")
     if save:
         me.page.add_init_script("Object.defineProperty(navigator, 'connection', {value:{saveData:true}})")
     hits = install_art(me, broken=broken)
+    me.until("return host.state.birthdayCalendar?.length === 22")
+    assert me.run("return !host.state.birthdaysToday.length")
     result = me.run("""const img=document.querySelector('.spot-art.drawn img');
         return [img.closest('.spotlight').dataset.snowCharacter, img.naturalHeight,
                 Math.ceil(img.getBoundingClientRect().height * devicePixelRatio)]""")
@@ -107,6 +110,30 @@ def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, br
     assert set(hits) == ({f"{cid}.webp"} if phone and not save else set())
     assert me.run("""return (await host.homePortrait(host.characterById(value), {thumbnail:true}))
                      === host.wardrobe().neutralImage(value,'thumbnail')""", cid)
+
+
+def test_late_birthday_feed_replaces_only_the_daily_portrait(visitor):
+    me = visitor(phone=True, device_scale_factor=3, timezone_id="UTC")
+    p = me.page
+    me.until("return host.state.birthdayCalendar?.length === 22")
+    p.clock.set_fixed_time("2026-12-20T11:00:00Z")
+    pending = []
+    p.route("**/announcements.json*", lambda route: pending.append(route))
+    with p.expect_request("**/announcements.json*"):
+        hits = install_art(me)
+    hero = p.locator(".spotlight")
+    daily = hero.get_attribute("data-snow-character")
+    assert hero.locator(".spot-tag").inner_text() == "今天轮到她"
+    assert hits == [f"{daily}.webp"]
+    assert len(pending) == 1
+    pending[0].continue_()
+    birthday = NAMES["安卡希雅"]
+    assert daily != birthday
+    p.locator(f'.spotlight[data-snow-character="{birthday}"] .spot-art.drawn img').wait_for()
+    assert hero.locator(".spot-tag").inner_text() == "今天是她的生日"
+    assert hero.locator(".spot-art img").evaluate("img => img.naturalHeight") == 1024
+    assert hits == [f"{daily}.webp", f"{birthday}.webp"]
+    assert not me.site.spent
 
 
 # Only substitute the GPU and its assets. Exercise the production mount, first

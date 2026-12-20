@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from backend.snow_app.public_service import PublicChatService
-from tests.browser.site import FENNI, LIFU
+from tests.browser.site import FENNI, LIFU, NAMES
 
 
 @pytest.fixture
@@ -112,14 +112,23 @@ def test_new_home_visit_even_if_the_stage_was_left_open(visitor, model, phone):
     assert_greeted(me, model, 2)
 
 
-@pytest.mark.parametrize("entry", ["letter", "home", "channel"])
+@pytest.mark.parametrize("entry", ["letter", "home", "channel", "birthday"])
 def test_unanswered_letter_survives_greeting_and_first_question(visitor, model, site, entry):
-    me = visitor(phone=entry != "home")
+    me = visitor(phone=entry != "home", timezone_id="UTC")
     p = me.page
     home(me)
+    if entry in ("home", "birthday"):
+        me.until("return host.state.birthdayCalendar?.length === 22")
+        day = 20 if entry == "birthday" else 19
+        p.clock.set_fixed_time(f"2026-12-{day}T11:00:00Z")
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        assert me.run("return host.state.birthdaysToday.length") == int(entry == "birthday")
+    me.until("return host.state.characters.some(c => host.presenceOf(c.character_id).location !== host.here())")
     owner = me.run("""return host.state.characters.find(c =>
-        host.presenceOf(c.character_id).location !== host.here()).character_id""")
-    if entry != "home":
+        host.presenceOf(c.character_id).location !== host.here() && c.character_id !== value)?.character_id""",
+                   NAMES["安卡希雅"] if entry == "birthday" else None)
+    assert owner
+    if entry not in ("home", "birthday"):
         assert me.run("return host.openCharacter(value)", owner)
     p.unroute("**/public/v2/letters")
     me.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}}, true);
@@ -135,6 +144,15 @@ def test_unanswered_letter_survives_greeting_and_first_question(visitor, model, 
         p.get_by_role("menuitem", name="去找她").click()
     elif entry == "home":
         p.locator(f'.spotlight[data-snow-character="{owner}"] [data-tour=visit]').click()
+    elif entry == "birthday":
+        assert p.locator(".spotlight").get_attribute("data-snow-character") == NAMES["安卡希雅"]
+        assert p.locator(".spot-tag").inner_text() == "今天是她的生日"
+        name = me.run("return host.characterById(value).display_name", owner)
+        p.locator(".waiting-list").get_by_role("button", name=f"{name}发来了消息，去回复", exact=True).click()
+        communicator(me)
+        assert me.run("return host.state.selected === value", owner)
+        assert not model and site.count("letter") == 1
+        p.locator("#go-in-person").click()
     else:
         p.locator("#go-in-person").click()
     assert_greeted(me, model, 1)

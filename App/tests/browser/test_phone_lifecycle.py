@@ -45,13 +45,20 @@ def phone_visitor(visitor):
 
     def open_one(*args, **options):
         me = visitor(*args, **options)
-        pages.append(me.page)
+        pages.append((me.page, me.site.origin))
         return me
 
     yield open_one
-    # Context.close disposes the request context used by route.fetch and
-    # route.fulfill. Drain the page first, keeping Visitor's loopback guard.
-    for page in pages:
+    for page, loopback in pages:
+        # Retire the virtual document before dropping its routes. Otherwise
+        # late loads fall through to Visitor's deny rule during Context.close.
+        # Keep a real loopback origin for the storage init scripts.
+        if not page.is_closed() and not page.url.startswith(loopback + "/"):
+            blank = loopback + "/__phone_done__"
+            page.route(blank, lambda route: route.fulfill(
+                content_type="text/html", body="<!doctype html><title>Done</title>"))
+            page.goto(blank, wait_until="load")
+            assert page.url == blank
         page.unroute_all(behavior="wait")
 
 
