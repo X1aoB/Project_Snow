@@ -78,8 +78,7 @@ function spotlight(view, item) {
   const key = location && view.art && view.sceneVisualKey(location);
   const backdrop = key && view.art.places?.[key]?.periods?.includes(view.period) ? h("img.spot-place", { alt: "", decoding: "async", fetchPriority: "low", hidden: true }) : null;
   const art = h("div.spot-art", { "aria-hidden": "true" }, face(view, character, { className: "xl", priority: true }));
-  // Her picture from the stage comes in once the page has settled (it must not hold up what starting the page asks the
-  // server); the round face holds the place until then.
+  // Keep the avatar until the portrait decodes.
   const reveal = () => {
     if (!art.isConnected) return;
     if (document.hidden) { document.addEventListener("visibilitychange", reveal, { once: true }); return; }
@@ -284,7 +283,7 @@ export function renderHome(root, view) {
     unread, view.letters.map(item => [item.character.character_id, item.at]), view.places.map(([place, list]) => [place, list.map(item => item.character_id)])]);
   if (signature === shown && root.childElementCount) return;
   shown = signature;
-  const scroll = root.scrollTop;
+  const scroll = root.scrollTop, mapFocused = root.querySelector(".map-key:focus");
   const line = people.length ? `${names(people)}给你发来了消息。` : "";
   const status = view.offline ? "本机前瞻 · 模拟回复" :
     view.connected ? view.demo ? "本机模拟回复" : view.ready ? "已接入 API" : "未接通" : "";
@@ -307,4 +306,6 @@ export function renderHome(root, view) {
   prepareHome(root);
   view.bindImages(root);
   root.scrollTop = scroll;
+  if (mapFocused && document.hasFocus() && document.activeElement === document.body)
+    root.querySelector(".map-key")?.focus({ preventScroll: true });
 }

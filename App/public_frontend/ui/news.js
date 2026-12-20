@@ -218,7 +218,7 @@ export function startHomeServices(host) {
   window.addEventListener("online", voice);
   voice();
 
-  void loadFeed().then(feed => {
+  void loadFeed(host.state.config).then(feed => {
     const look = () => {
       const now = Date.now();
       const calendar = feed.birthdays.flatMap(item => {

@@ -15,12 +15,18 @@ function readFeed(payload) {
   return { updates, birthdays };
 }
 /** Read once per visit; a failed read may be tried again. */
-export function loadFeed() {
+export function loadFeed(config) {
   pending ||= fetch("/announcements.json", { credentials: "same-origin" }).then(response => {
     if (!response.ok) throw new Error("announcements_unavailable");
     return response.json();
   }).then(readFeed).catch(error => { pending = null; throw error; });
-  return pending;
+  // The same cached feed serves the home card and the full update history.
+  // Only show an invitation to draw a voice when this server actually offers it.
+  return pending.then(feed => {
+    const updates = feed.updates.filter(item => !item.requires ||
+      (item.requires === "voice_draw" && config?.voice_draw?.characters?.length));
+    return { ...feed, updates, allUpdates: feed.updates };
+  });
 }
 export const published = (feed, now = Date.now()) => feed.updates.filter(item => Date.parse(item.published_at) <= now);
 export function birthdaysToday(feed, now = Date.now()) {
@@ -47,6 +53,6 @@ export function unreadUpdate(feed, storage) {
 export function markUpdateRead(feed, storage) {
   const latest = published(feed)[0];
   if (!latest) return;
-  const visible = new Set(feed.updates.map(keyOf));
+  const visible = new Set((feed.allUpdates || feed.updates).map(keyOf));
   storage.setItem(READ_KEY, JSON.stringify([...new Set([...receipts(storage).filter(id => visible.has(id)), keyOf(latest)])].slice(-200)));
 }

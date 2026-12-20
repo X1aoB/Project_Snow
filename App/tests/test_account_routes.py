@@ -687,3 +687,28 @@ def test_the_switch_is_off_by_default(tmp_path):
         create_app(replace(_settings(), accounts_v1=True))
     with pytest.raises(RuntimeError, match="PUBLIC_CLOUD_OBJECT_ROOT"):
         create_app(replace(settings_for(tmp_path), cloud_object_root=None))
+
+
+def test_new_terms_do_not_auto_accept_or_end_an_existing_session(site, monkeypatch):
+    old = {"terms": "2026-12-10", "privacy": "2026-12-10"}
+    device, later = site.browser(), site.browser()
+    with monkeypatch.context() as previous:
+        for key, value in old.items():
+            previous.setitem(DOCUMENTS, key, value)
+            previous.setitem(AGREED, key, value)
+        device.sign_in("existing@example.test")
+        before = device.get()
+        assert before["accepted"]["terms"] and before["accepted"]["privacy"]
+    current = device.get()
+    assert current["signed_in"] and current["session_id"] == before["session_id"]
+    assert current["accepted"] == {"terms": False, "privacy": False, "key_hosting": False}
+    assert current["documents"]["privacy"] == current["documents"]["terms"] == "2026-12-20"
+    assert current["documents"]["key_hosting"] == "2026-12-08"
+    code = later.code("existing@example.test")
+    proof = dict(method="code", challenge_id=code["challenge_id"], code=code["preview_code"])
+    assert later.post(PREFIX + "/sign-in", 422, **proof, accepted=old) == "agreement_required"
+    assert not later.get()["signed_in"] and device.get()["accepted"] == current["accepted"]
+    # Checking the version precedes consuming the challenge. Explicit confirmation can finish the login.
+    assert later.post(PREFIX + "/sign-in", **proof, accepted=AGREED)["signed_in"]
+    assert later.get()["history_scope"] == current["history_scope"]
+    assert device.get()["accepted"] == {"terms": True, "privacy": True, "key_hosting": False}
