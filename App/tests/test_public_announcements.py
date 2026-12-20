@@ -6,6 +6,8 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest import TestCase
 
+from scripts.check_release_announcement import parse_feed
+
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,6 +63,33 @@ class PublicAnnouncementCatalogTests(TestCase):
                 self.assertIsInstance(value, str)
                 self.assertTrue(value.strip())
                 self.assertNotRegex(value, r"<[^>]+>")
+
+    def test_release_and_archive_are_separate_and_have_only_public_version_names(self):
+        updates = {row["id"]: row for row in self.feed["updates"]}
+        # Unlike json.loads, the release parser also rejects duplicate keys.
+        self.assertEqual(set(parse_feed((APP_ROOT / "public_frontend/announcements.json").read_bytes())), set(updates))
+        release = updates["snow-2-0-0-release"]
+        self.assertNotIn("requires", release)
+        self.assertEqual(release["version"], "2.0.0")
+        self.assertIn("正式发布", release["title"])
+        for previous in ("2026-12-20-snow-2-0-0-voices", "2026-12-19-snow-2-0-0-inbox", "2026-12-14-snow-2-0-0"):
+            self.assertLess(datetime.fromisoformat(updates[previous]["published_at"]),
+                            datetime.fromisoformat(release["published_at"]))
+        for row in updates.values():
+            self.assertRegex(row["version"], r"^(?:[2-9]|[1-9]\d+)\.\d+\.\d+$")
+            self.assertTrue(row["title"].startswith(row["version"] + " · "))
+            self.assertNotRegex("\n".join([row["title"], row["summary"], *row["items"]]),
+                                r"第\s*[\d一二三四五六七八九十]+\s*版|专属官网|官网仍限")
+
+    def test_public_copy_and_local_simulation_remain_distinct(self):
+        public = APP_ROOT / "public_frontend"
+        stats = (public / "statistics/bootstrap.mjs").read_text(encoding="utf-8")
+        self.assertIn("游玩入口点击", stats)
+        self.assertNotIn("试玩入口", stats)
+        connector = (public / "ui/codex.js").read_text(encoding="utf-8")
+        self.assertIn("已安装桌面连接工具的电脑", connector)
+        self.assertNotIn("有专属入口的电脑", connector)
+        self.assertIn("本机前瞻使用预写的示例回复", (public / "ui/pages.js").read_text(encoding="utf-8"))
 
     def test_notice_feed_revalidates_without_model_credentials(self):
         caddy = (APP_ROOT / "infra/Caddyfile").read_text(encoding="utf-8")

@@ -12,7 +12,7 @@ export async function openCodex(host) {
   const preference = "project-snow-public:codex-model";
   let saved = {};
   try { saved = JSON.parse(host.localPreferences.getItem(preference) || "{}") || {}; } catch {}
-  const quick = h("p.note", {}, "有专属入口的电脑，双击桌面「小吉终端-订阅连接」，生成配对码后点「粘贴并连接」。其他电脑请先看下方连接说明。");
+  const quick = h("p.note", {}, "已安装桌面连接工具的电脑，双击桌面「小吉终端-订阅连接」，生成配对码后点「粘贴并连接」。其他电脑请先看下方连接说明。");
   const notice = h("p.fine", {}, "只连接自己的电脑。对话经本站转交本机 Codex，使用你的订阅额度。聊天记录保存在本机，开启云同步后还会同步到账号。请勿分享配对码。");
   const resume = h("input", { type: "checkbox", checked: false });
   const remember = h("label.tick", { hidden: true }, resume, h("span", {}, "配对后直接使用上次的型号和强度", h("small", {}, String(saved.model || "") + " · " + (labels[saved.effort] || ""))));

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 276" width="1120" height="276" role="img" aria-labelledby="title desc">
+  <title id="title">小吉终端 · Project Snow</title>
+  <desc id="desc">雪山的晨光中，小吉正在等待分析员回家。</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".4">
+      <stop stop-color="#102d51"/><stop offset=".54" stop-color="#155588"/><stop offset="1" stop-color="#62bad0"/>
+    </linearGradient>
+    <linearGradient id="snow" x2=".4" y2="1">
+      <stop stop-color="#f2fcff"/><stop offset="1" stop-color="#8ccee8"/>
+    </linearGradient>
+    <linearGradient id="screen" x2=".2" y2="1">
+      <stop stop-color="#2289e9"/><stop offset=".65" stop-color="#44bafd"/><stop offset="1" stop-color="#5ae7ed"/>
+    </linearGradient>
+    <radialGradient id="sun">
+      <stop stop-color="#fff5d8" stop-opacity=".7"/><stop offset="1" stop-color="#fff5d8" stop-opacity="0"/>
+    </radialGradient>
+    <path id="star" d="M0-6 1.2-1.2 6 0 1.2 1.2 0 6-1.2 1.2-6 0-1.2-1.2Z" fill="#fff"/>
+    <clipPath id="panel"><rect width="1120" height="276" rx="23"/></clipPath>
+  </defs>
+  <g clip-path="url(#panel)">
+    <path fill="url(#sky)" d="M0 0h1120v276H0z"/>
+    <circle cx="898" cy="124" r="220" fill="url(#sun)"/>
+    <circle cx="898" cy="124" r="63" fill="#fff6da"/>
+    <g fill="none" stroke="#c8eeff" stroke-opacity=".28">
+      <circle cx="898" cy="124" r="80"/><circle cx="898" cy="124" r="100"/>
+      <path d="M710 124h105m169 0h110M898 4v38"/>
+      <path d="M45 240Q295 183 629 219T1160 92"/>
+    </g>
+    <path d="m527 276 123-95 26 10 86-86 46 33 32-14 97 73 105-115 21 14 57-50v230Z" fill="#74adc9"/>
+    <path d="m676 191 86-86-22 36 19-14-12 33-17-5-14 22Zm86-86 46 33 32-14 61 46-54-26 5 18-16-18-18 10-25-7Zm175 92 105-115 21 14 57-50v65l-16-15-39 44 3-20-23-10-42 50 2-25Z" fill="url(#snow)"/>
+    <path d="m551 276 119-54 31 9 89-47 65 27 106-67 23 17 25-2 111 48v69Z" fill="#427ea6"/>
+    <path d="m855 211 106-67-7 32-15-1-17 21-11-6Z" fill="#c2ebf6"/>
+    <path d="M0 258q175-42 421-12t390-14l57 7 97-33 68 9 87-52v113H0Z" fill="#143e67"/>
+    <path d="M0 261q230-41 454-5t373-19l41 5 98-32 67 8 87-50v108H0Z" fill="#153659"/>
+    <g transform="translate(144 134) rotate(-7)" fill="none">
+      <circle r="93" stroke="#c3f3ff" stroke-opacity=".22"/>
+      <circle r="79" fill="url(#screen)" stroke="#e0f7ff" stroke-width="3"/>
+      <circle r="68" stroke="#fff" stroke-width="6" stroke-dasharray="4 9.352"/>
+      <g stroke="#fff" stroke-width="15" stroke-linecap="round"><path d="M-26-14V8m52-22V8"/></g>
+      <path d="M-10 16c0 12 10 12 10 2 0 10 10 10 10-2" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+    <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" fill="white">
+      <text x="270" y="84" font-family="Segoe UI, sans-serif" font-size="17" font-weight="600" fill="#a4e7ff" letter-spacing="5">PROJECT SNOW</text>
+      <text x="266" y="154" font-size="60" letter-spacing="5" font-weight="700">小吉终端</text>
+      <text x="270" y="201" font-size="23" letter-spacing="2" fill="#dff6ff">欢迎回家，分析员。</text>
+    </g>
+    <use href="#star" x="239" y="49"/><use href="#star" x="566" y="146"/><use href="#star" x="705" y="54"/>
+    <g fill="#d7f5ff">
+      <circle cx="47" cy="76" r="1.8"/><circle cx="213" cy="226" r="2"/><circle cx="488" cy="48" r="2"/>
+      <circle cx="620" cy="96" r="2.2"/><circle cx="654" cy="33" r="1"/><circle cx="739" cy="92" r="1.7"/>
+      <circle cx="1008" cy="56" r="2"/><circle cx="1064" cy="34" r="1.4"/>
+    </g>
+  </g>
+</svg>

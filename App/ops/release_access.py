@@ -1,4 +1,4 @@
-"""Render the reviewed 2.0.0 gateway for Android 11. This module never activates a policy."""
+"""Render sealed 2.0.0 gateway policies. This module never activates a policy."""
 from __future__ import annotations
 
 from enum import Enum
@@ -20,6 +20,42 @@ BASE_GATEWAY = "bb55f10a5f7d7b5940452f577f1e34e8ec153f93cf83872b2fe23c0621a47caf
 APK = "/downloads/android/Xiaoji-2.0.0-11.apk"
 LAST_APK = "/downloads/android/Xiaoji-2.0.0-10.apk"
 OLD_APK = "/downloads/android/Xiaoji-2.0.0-9.apk"
+FORMAL_APK = "/downloads/android/Xiaoji-2.0.0-12.apk"
+FILMS = ("/official/media/film/720p.mp4", "/official/media/film/1080p.mp4")
+POSTER = "/official/media/film/poster.webp"
+
+
+def _formal(policy: str) -> str:
+    """Extend #146, retaining the live APK while the new feed is still staged."""
+    paths = " ".join(FILMS)
+    edits = (
+        (repr(APK), ", ".join(map(repr, (APK, FORMAL_APK, POSTER, *FILMS)))),
+        ("img-src 'self'; connect-src 'self';", "img-src 'self'; connect-src 'self'; media-src 'self';"),
+        ("@script path *.js *.mjs", (
+            f"@formal_apk path {FORMAL_APK}\n"
+            '\t\theader @formal_apk Content-Disposition "attachment; filename=Xiaoji-2.0.0.apk"\n'
+            "\t\t@script path *.js *.mjs"
+        )),
+        ("request_header -Range\n\t\trequest_header -If-Range\n\t\theader >Accept-Ranges none", (
+            f"@film path {paths}\n"
+            "\t\theader @film Content-Type video/mp4\n"
+            f"\t\t@whole_file not path {paths}\n"
+            "\t\trequest_header @whole_file -Range\n"
+            "\t\trequest_header @whole_file -If-Range\n"
+            "\t\theader @whole_file >Accept-Ranges none"
+        )),
+    )
+    for old, new in edits:
+        if policy.count(old) != 1:
+            raise ValueError("Unexpected formal gateway input")
+        policy = policy.replace(old, new)
+    # A denied range request receives the complete waiting page. Its local file
+    # server would otherwise apply the film's range to the HTML error body.
+    policy = policy.replace("rewrite * /waiting.html", (
+        "request_header -Range\n\t\trequest_header -If-Range\n"
+        "\t\theader >Accept-Ranges none\n\t\trewrite * /waiting.html"
+    ))
+    return policy
 
 
 def _open(policy: str) -> str:
@@ -42,10 +78,12 @@ respond @restricted 404
 """ + policy[end:]
 
 
-def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience) -> dict[str, bytes]:
-    """Produce root-only files in memory. The default #145 renderer remains restricted."""
+def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, formal: bool = False) -> dict[str, bytes]:
+    """Produce root-only files in memory. Omit formal to reproduce #146 exactly."""
     if not isinstance(audience, Audience):
         raise ValueError("Explicit audience required")
+    if type(formal) is not bool:
+        raise ValueError("Explicit release selection required")
     template = (infra / "owner-access.caddy").read_text(encoding="utf-8")
     if sha256(template.encode()).hexdigest() != BASE_POLICY:
         raise ValueError("Unreviewed base policy")
@@ -62,6 +100,8 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience) -> d
     policy = policy.replace(repr(LAST_APK), f"{LAST_APK!r}, {APK!r}")
     if audience is Audience.PUBLIC:
         policy = _open(policy)
+    if formal:
+        policy = _formal(policy)
     files["access.caddy"] = policy.encode()
     seals = json.loads(files["sealed.json"])
     seals["access.caddy"] = sha256(files["access.caddy"]).hexdigest()

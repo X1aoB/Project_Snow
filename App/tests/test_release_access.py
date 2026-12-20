@@ -8,7 +8,7 @@ import shutil
 import pytest
 
 from ops import owner_access
-from ops.release_access import APK, LAST_APK, OLD_APK, Audience, render
+from ops.release_access import APK, FILMS, FORMAL_APK, LAST_APK, OLD_APK, POSTER, Audience, render
 from scripts.open_owner_console import COOKIE
 from tests.test_owner_deployment import APP, FIXTURE, HOST, SAMPLE, gateway, request
 from tests.test_private_routes import MIME, SITE, SITE_CSP
@@ -166,3 +166,120 @@ def test_public_site_and_update_whitelist_and_rollback(tmp_path, fixtures):
         assert fetch(port, "/")[0] == 200
         assert fetch(port, "/official/")[0] == 200
         assert fetch(port, "/public/v1/config")[0] == 200
+
+
+@pytest.fixture
+def formal_files(tmp_path, fixtures):
+    assert FORMAL_APK == "/downloads/android/Xiaoji-2.0.0-12.apk"
+    assert len(SITE) + len(FILMS) + 1 == 33
+    release = {
+        INDEX: b'{"code":11}',
+        FORMAL_APK: b"new-synthetic-package",
+        POSTER: b"new-synthetic-poster",
+        **{name: name.encode() + bytes(range(256)) * 32 for name in FILMS},
+    }
+    for key, payload in release.items():
+        dest = tmp_path / "private" / key[1:]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(payload)
+    return {**fixtures, **release}
+
+
+def formal_policy(audience):
+    result = render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True)
+    original = policy(audience)
+    assert {k for k, v in result.items() if v != original[k]} == {"sealed.json", "access.caddy"}
+    assert json.loads(result["sealed.json"]) == {
+        k: sha256(v).hexdigest() for k, v in result.items() if k != "sealed.json"
+    }
+    return result
+
+
+def no_shared_caching(headers):
+    assert "no-store" in headers["Cache-Control"]
+    assert headers["CDN-Cache-Control"] == headers["Cloudflare-CDN-Cache-Control"] == "no-store"
+    assert not headers["Location"] and not headers["Set-Cookie"]
+
+
+@pytest.mark.parametrize("audience", list(Audience))
+def test_only_two_trailer_files_allow_seeking(tmp_path, formal_files, audience):
+    with gateway(tmp_path, rendered=formal_policy(audience)) as (port, calls):
+        calls.clear()
+        if audience is Audience.RESTRICTED:
+            for path in (*FILMS, POSTER, FORMAL_APK):
+                for cookie in ("", STALE):
+                    status, headers, body = fetch(port, path, cookie, Range="bytes=0-1")
+                    assert status == 503 and not headers["Content-Range"] and formal_files[path] not in body
+                    assert body == fetch(port, path, cookie)[2]
+                    no_shared_caching(headers)
+        cookies = ("", STALE, VALID) if audience is Audience.PUBLIC else (VALID,)
+        for cookie in cookies:
+            for name in FILMS:
+                expected = formal_files[name]
+                for method in ("GET", "HEAD"):
+                    status, h, data = fetch(port, name, cookie, method, **{"Accept-Encoding": "gzip, zstd"})
+                    no_shared_caching(h)
+                    assert status == 200 and data == (expected if method == "GET" else b"")
+                    assert int(h["Content-Length"]) == len(expected) and h["Accept-Ranges"] == "bytes"
+                    assert h["Content-Type"] == "video/mp4" and not h["Content-Encoding"]
+                    assert not h["Content-Disposition"] and not h["Content-Range"]
+                for value, start, stop in (("0-1", 0, 2), ("239-1803", 239, 1804),
+                                           ("-37", len(expected) - 37, len(expected)), ("7000-", 7000, len(expected))):
+                    status, h, data = fetch(port, name, cookie, Range=f"bytes={value}")
+                    no_shared_caching(h)
+                    assert status == 206 and data == expected[start:stop]
+                    assert h["Content-Type"] == "video/mp4" and h["Accept-Ranges"] == "bytes"
+                    assert int(h["Content-Length"]) == stop - start
+                    assert h["Content-Range"] == f"bytes {start}-{stop - 1}/{len(expected)}"
+                    assert not h["Content-Encoding"] and not h["Content-Disposition"]
+                status, h, data = fetch(port, name, cookie, Range=f"bytes={len(expected)}-")
+                assert status == 416 and not data.startswith(expected[:16])
+                assert h["Content-Range"] == f"bytes */{len(expected)}"
+                no_shared_caching(h)
+                status, h, data = fetch(port, name, cookie, Range="bytes=0-3", **{"If-Range": '"old-etag"'})
+                assert status == 200 and data == expected
+                assert fetch(port, name, cookie, method="POST")[0] == 405
+            for path in (FILMS[0] + "?variant=1", FILMS[0].replace("720p", "720P"), FILMS[1].replace("1080", "%31080"),
+                         POSTER + ".bak", "/official/media/film/other.mp4", "/official/media/film/",
+                         FORMAL_APK.replace("-12.", "-13."), FORMAL_APK + "?next=1"):
+                assert fetch(port, path, cookie, Range="bytes=1-2")[0] == 404
+        assert not calls
+
+
+def test_formal_manifest_swap_and_public_rollback_keep_the_old_client_working(tmp_path, formal_files):
+    with gateway(tmp_path, rendered=formal_policy(Audience.PUBLIC)) as (port, calls):
+        calls.clear()
+        current = tmp_path / "private" / INDEX[1:]
+        for path, expected in formal_files.items():
+            if path in (LAST_APK, OLD_APK):
+                assert fetch(port, path)[0] == 404
+                continue
+            if path in FILMS:
+                continue
+            status, headers, body = fetch(port, path, Range="bytes=0-1")
+            no_shared_caching(headers)
+            assert status == 200 and body == expected
+            assert headers["Accept-Ranges"] == "none" and not headers["Content-Range"]
+            assert headers["Content-Type"].split(";")[0] == MIME[path.split(".")[-1]]
+            if path.startswith("/official/"):
+                assert headers.get_all("Content-Security-Policy") == [
+                    SITE_CSP.replace("connect-src 'self';", "connect-src 'self'; media-src 'self';")]
+            if path == FORMAL_APK:
+                assert headers["Content-Disposition"] == "attachment; filename=Xiaoji-2.0.0.apk"
+            assert fetch(port, path, method="HEAD")[::2] == (200, b"")
+        # Keep 11 available until its replacement can be downloaded in full.
+        assert fetch(port, "/official/")[2] == formal_files["/official/index.html"]
+        assert not calls
+        for code in (11, 12, 11):
+            if code != 11 or json.loads(current.read_bytes())["code"] != 11:
+                staged = tmp_path / "current.next"
+                staged.write_bytes(json.dumps({"code": code}).encode())
+                staged.replace(current)
+            for cookie in ("", STALE, VALID):
+                status, headers, body = fetch(port, INDEX, cookie)
+                assert status == 200 and json.loads(body)["code"] == code
+                no_shared_caching(headers)
+                path = f"/downloads/android/Xiaoji-2.0.0-{code}.apk"
+                assert fetch(port, path, cookie)[::2] == (200, formal_files[path])
+            assert fetch(port, "/")[0] == 200
+            assert fetch(port, "/_owner/prepare")[0] == 404

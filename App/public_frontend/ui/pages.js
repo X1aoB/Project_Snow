@@ -222,17 +222,35 @@ async function viewPage(host) {
 }
 
 // ---------- 隐私与关于 ----------
+function updateGroups(host, updates) {
+  if (!updates.length) return [group("更新了什么", h("p.prose", {}, "更新内容没有读出来，过一会儿再看。"))];
+  const [latest, ...older] = updates.slice(0, 8);
+  const visible = line => {
+    if (line.startsWith("角色声音 · ")) return Boolean(host.state.config?.voice_draw?.characters?.length);
+    if (line.startsWith("手机与电脑 · ")) return Boolean(host.state.config?.accounts?.enabled);
+    return true;
+  };
+  const notice = (item, open = false) => h("details.release-note", { open },
+    h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))),
+    item.summary && h("p", {}, item.summary),
+    h("ul", {}, item.items.filter(visible).map(line => h("li", {}, line))));
+  return [group("更新了什么", notice(latest, true)),
+    older.length ? group("过往更新", older.map(item => notice(item))) : null];
+}
+
 async function aboutPage(host) {
   const offline = host.state.config?.offline_preview;
-  const [feed, build] = await Promise.all([loadFeed(host.state.config).catch(() => null), host.api("/build-info", { timeoutMs: 8000 }).catch(() => ({}))]), updates = feed ? published(feed) : [], statistics = document.getElementById("snow-statistics-settings-host");
-  if (feed) { markUpdateRead(feed, host.localPreferences); host.state.update = null; }
+  const [feed, build] = await Promise.all([loadFeed(host.state.config).catch(() => null), host.api("/build-info", { timeoutMs: 8000 }).catch(() => ({}))]);
+  const version = /^\d+\.\d+\.\d+$/.test(build?.app_version) ? build.app_version : "读取失败";
+  const statistics = document.getElementById("snow-statistics-settings-host");
   if (statistics) statistics.hidden = !statistics.childElementCount;
-  return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
-    group("更新了什么", updates.length ? updates.slice(0, 8).map((item, index) => h("details", { open: index === 0 }, h("summary", {}, item.title, h("small", {}, dayLabel(Date.parse(item.published_at)))), item.summary && h("p", {}, item.summary), h("ul", {}, item.items.filter(line => drawOffered(host) || !line.startsWith("角色声音 · ")).map(line => h("li", {}, line))))) : h("p.prose", {}, "更新内容没有读出来，过一会儿再看。")),
+  const content = [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),
+    ...updateGroups(host, feed ? published(feed) : []),
     group("说明和协议", tourEntry(host), h("a.sr.door", { href: "/privacy/" }, h("b", {}, "隐私与素材说明"), h("span", {}, icon("chev"))), host.state.config?.accounts?.enabled ? ["terms", "privacy", "key_hosting"].map(name => door(documentTitle(name), "", () => void openDocument(name))) : null),
     offline ? group("本机前瞻", door("写反馈", "仅存本机", () => void host.openFeedback())) :
       group("告诉我们", door("写反馈", "", () => void host.openFeedback())),
-    statistics, group("关于", row("版本", [build.app_version, build.revision?.slice(0, 8)].filter(Boolean).join(" · ") || "读取失败"), !offline && h("a.sr.door", { href: "https://xiaob.dev/projects/project-snow/", target: "_blank", rel: "noreferrer" }, h("b", {}, "项目介绍和源代码"), h("span", {}, icon("go"))))];
+    statistics, group("关于", row("版本", version), !offline && h("a.sr.door", { href: "https://xiaob.dev/projects/project-snow/", target: "_blank", rel: "noreferrer" }, h("b", {}, "项目介绍和源代码"), h("span", {}, icon("go"))))];
+  return { content, feed };
 }
 
 const tourEntry = host => door("小吉教程", "继续或回看", () => void loadOptionalModule("/ui/xiaoji.js")
@@ -283,10 +301,13 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
     root.setAttribute("aria-label", nameOf(host, name));
     root.replaceChildren(navigation(), body);
   } else if (root.querySelector(".pnav").dataset.drawn !== drawn) root.querySelector(".pnav").replaceWith(navigation());
-  const draw = { me: mePage, line: linePage, chat: chatPage, view: viewPage, about: aboutPage, voices: async () => (await loadOptionalModule("/ui/voices.js")).voicesPage(host), account: async () => (await loadOptionalModule("/ui/account.js")).accountPage(host, redraw),
+  const draw = { me: mePage, line: linePage, chat: chatPage, view: viewPage, voices: async () => (await loadOptionalModule("/ui/voices.js")).voicesPage(host), account: async () => (await loadOptionalModule("/ui/account.js")).accountPage(host, redraw),
     usage: async () => (await loadOptionalModule("/ui/usage.js")).usagePage(host), favorites: async () => (await loadOptionalModule("/ui/favorites.js")).favoritesPage(host, redraw) }[name];
-  let content;
-  try { content = await draw(host, redraw); }
+  let content, feed;
+  try {
+    if (name === "about") ({ content, feed } = await aboutPage(host));
+    else content = await draw(host, redraw);
+  }
   catch (error) {
     if (mine !== run) return;
     content = [h("h1", { tabIndex: -1 }, nameOf(host, name)), h("div.none", {}, h("p", {}, error?.message === "sign_in_required" ? "登录已经过期。" : "没有加载出来，请检查网络。"), h("button.btn", { onclick: async () => { if (error?.message === "sign_in_required") await host.loadAccount(); redraw(); } }, "重试"))];
@@ -297,6 +318,11 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
   // while its server preference and local storage write are still pending.
   if (typing || (same && name === 'chat' && body.querySelector('[role=switch][aria-busy]'))) return;
   body.replaceChildren(...[name === "me" || !phone ? null : h("button.ib.plain.page-back", { "aria-label": "回到我的", onclick: () => host.go("page", "me") }, icon("back")), ...content].filter(Boolean));
+  // A late response after navigation must not consume the unread notice.
+  if (feed && body.querySelector(".release-note[open]")) {
+    markUpdateRead(feed, host.localPreferences);
+    host.state.update = null;
+  }
   host.bindAvatarImages(body);
   body.scrollTop = scroll;
   // A slow settings import must not take focus away from a subsequent

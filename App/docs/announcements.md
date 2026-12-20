@@ -1,6 +1,6 @@
 # 公告与角色生日
 
-首页右侧提示还没看过的最新公告，点开是「设置 · 隐私与关于」里的「更新了什么」，列出最近 8 条。看过后不再提示。当天过生日的角色也出现在首页，按北京时间（UTC+8）算。两者都不弹窗。
+首页右侧提示还没看过的最新公告。点开后，「隐私与关于」的「更新了什么」单独展开最新一条。「过往更新」最多显示前 7 条，默认收起。手机可从「我的」进入，电脑可从「设置」进入。当天过生日的角色也出现在首页，按北京时间（UTC+8）算。两者都不弹窗。
 
 ## 发布公告
 
@@ -9,13 +9,15 @@
 公告填充与检查是每次正式上线前的必做事项，必须在准备具体候选验收回执前完成；代码已部署后再补公告属于遗漏修复，不能作为以后跳过公告的理由。
 
 - 每条公告使用唯一且稳定的 `id`。
+- `version` 填本次发布的三段数字版本号。标题以相同版本号和「 · 」开头。正式首发与之前的同版记录使用不同的 `id`。后续修订版本也新增独立公告。不要在公告中展示移动端内部构建序号或提交标识。
+- 2.0.0 之前已退役的 1.x 应用公告只在 Git 历史保留。即使读到旧格式的缓存，页面也会排除这些公告。保留已发布的 2.0.0 及以后版本的记录和生日，不用删除记录来调整展示顺序。
 - 可选字段 `requires` 指定功能前提。使用 `"voice_draw"` 时，只有服务器提供可用的角色声音列表，首页和更新记录才展示本条。其他公告、已读标记和生日照常保留。
 - `published_at` 使用带时区的 ISO 时间，例如 `2026-09-05T13:00:00+08:00`。到达发布时间后才显示，列表按发布时间倒序排列。
 - `title`、`summary` 和 `items` 都是纯文本，不支持 HTML。
 - 修订已经发布的内容并需要重新提示时，更新 `updated_at`；新公告使用新的 `id`。最新公告在更新页显示，过往公告仍可回看。
 - 公告 JSON 禁止缓存，页面每次打开读一次。
 
-已读记录只在当前浏览器内生效。
+已读记录保存在当前浏览器或应用的本地空间，沿用原有存储键。以公告标识和修订时间（没有修订时间时取发布时间）区分新旧。仅在更新页已显示本次公告时写入。在加载过程中离开，不会误标已读。卸载应用、清除本地存储或换设备后可能再次提示。
 
 ### 上线前必做检查
 
@@ -46,7 +48,8 @@ python App/scripts/check_release_announcement.py --base-sha CURRENT_FULL_SHA --c
 在 `App` 下执行：
 
 ```powershell
-.venv/Scripts/python.exe -m pytest tests/test_public_announcements.py -q
+.venv/Scripts/python.exe -m pytest tests/test_public_announcements.py tests/test_release_announcement.py -q
+.venv/Scripts/python.exe -m pytest tests/browser/test_formal_notices.py tests/browser/test_voice_draw.py::test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt tests/browser/test_phone_lifecycle.py::test_phone_reads_the_release_once_and_only_displays_the_semantic_version -q
 ```
 
 便携测试验证生日全量覆盖、来源许可记录、有效日期和公告结构；本地存在原始资料时还逐项对照生日原文。
