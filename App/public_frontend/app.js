@@ -171,6 +171,7 @@ const hasDeviceBridge = () => window.top === window && typeof window.SnowNative?
 // Neither belongs in DOM events. A notification check never starts a sync.
 let cloudReloads = 0, phoneId = 1000000, trackingRecords = false, lastPhoneScope = "";
 const phoneBridge = () => hasDeviceBridge() && window.SnowPhone;
+const letterWorker = window.SnowPhone?.letterWorker === true;
 function conversationHeaders(id, previous = null) {
   const messages = id && state.threads.get(id)?.messages;
   const last = messages && messages.findLast(m => m.role === "assistant" && m.status === "sent" && !m.partial && !m.createdAtEstimated);
@@ -208,26 +209,73 @@ function phoneCursor(cursor, session) {
   confirmedCursor = { owner: phoneOwner(), cursor, session };
   if (trackingRecords) phonePost("phoneCursor", { owner: phoneOwner(), cursor });
 }
+let inboxPaused = false, deviceBlurred = false;
+const arrivals = new Map();
+let delivery = 0;
+function readReceipt(kind, room) {
+  const session = state.account?.session_id, owner = phoneOwner(), writer = writerOwnershipGeneration;
+  const version = () => room ? arrivals.get(room) : delivery, seen = version();
+  const valid = () => session && owner && session === state.account?.session_id && owner === phoneOwner() &&
+    phonePage() && !location.search && !window.SnowPhone.letterWorker && foreground() && document.hasFocus() &&
+    !deviceBlurred && !inboxPaused && !state.changingAccount && !state.account.account?.purge_after_ms &&
+    state.writerOwned && writer === writerOwnershipGeneration && state.storageAvailable &&
+    (kind === "thread" || host.groupHistoryAvailable()) && seen === version();
+  if (valid()) return () => {
+    if (valid()) window.dispatchEvent(new CustomEvent("snow:device-event", { detail: { type: "read", kind, ...(room && { room }) } }));
+  };
+  return null;
+}
+function readingRoom(room, group = false) {
+  return foreground() && !inboxPaused && !window.SnowPhone?.letterWorker &&
+    (!phoneBridge() || !deviceBlurred && document.hasFocus()) && chatVisible() && !document.querySelector("dialog[open]") &&
+    (group ? groupsRuntime?.selectedId === room && !gatheringOpen()
+      : !groupsRuntime?.visible && state.selected === room && currentThread()?.channel === "text");
+}
+function inboxBubbles(message) {
+  if (!message || message.partial || message.imported === true) return 0;
+  if (message.role === "assistant") {
+    if (message.status !== "sent" || message.communicationChannel !== "text" ||
+        !["letter", "chat", "proactive_reminder"].includes(message.source)) return 0;
+  } else if (message.role !== "character" || message.channel !== "text") return 0;
+  const blocks = message.role === "assistant" && message.displayBlocks || message.contentBlocks;
+  if (!Array.isArray(blocks)) return 0;
+  const count = blocks.filter(b => b?.type === "sticker" || b?.type === "message" && plain(b.text).trim()).length;
+  return count && message.replyAs === "voice" ? 1 : count;
+}
+function freshReply(message) {
+  const n = inboxBubbles(message);
+  if (n && n <= 8) message.bubbles = n;
+  newDeviceReplies.add(message);
+}
 function deviceEvent(type, detail, live) {
-  if (!hasDeviceBridge()) return;
   if (type === "account-changed" && live) {
-    window.dispatchEvent(new CustomEvent("snow:device-event", { detail: { type: "account" } }));
+    if (hasDeviceBridge()) window.dispatchEvent(new CustomEvent("snow:device-event", { detail: { type: "account" } }));
     return;
   }
-  if (leavingSpace || state.changingAccount || !state.storageAvailable) return;
   const group = type === "group-spoke";
-  if (!group && (!live || detail.role !== "assistant" || detail.partial || detail.status !== "sent"
-      || detail.communicationChannel !== "text" || !newDeviceReplies.delete(detail))) return;
+  if (!group && (!live || !newDeviceReplies.delete(detail))) return;
+  notifyMessage(detail, group, Date.now(), !group && detail.source === "letter" && !detail.imported);
+}
+function notifyMessage(detail, group, at = Date.now(), letter = false) {
+  if (leavingSpace || state.changingAccount || !state.storageAvailable || group && !host.groupHistoryAvailable()
+      || state.config?.offline_preview || state.credential === LOCAL_DEMO_SESSION || state.config?.simulated_review) return;
+  const bubbles = group ? detail.bubbles : inboxBubbles(detail);
+  if (!Number.isSafeInteger(bubbles) || bubbles < 1) return;
   const sender = detail.characterId, name = characterById(sender)?.display_name;
   const room = group ? detail.groupId : sender;
   const id = group ? detail.messageId : detail.id || detail.requestId;
   if (!name || ![sender, room, id].every(value => typeof value === "string" && /^[\w:.-]{1,160}$/.test(value))) return;
   if (group && (!detail.messageId || groupsRuntime?.speech(room)?.muted)) return;
-  const reading = chatVisible() && !document.querySelector("dialog[open]") &&
-    (group ? groupsRuntime?.selectedId === room : !groupsRuntime?.visible && state.selected === room);
-  window.dispatchEvent(new CustomEvent("snow:device-event", { detail: {
-    type: "message", kind: group ? "group" : "thread", room, sender, name, id, reading, at: Date.now()
-  } }));
+  const reading = readingRoom(room, group);
+  const event = { type: "message", kind: group ? "group" : "thread", room, sender, name, id, reading,
+    at, ...(bubbles <= 8 ? { bubbles } : {}) };
+  if (letter && !group && typeof detail.requestId === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(detail.requestId))
+    event.letterPlanId = detail.requestId;
+  if (hasDeviceBridge()) {
+    arrivals.set(room, ++delivery);
+    window.dispatchEvent(new CustomEvent("snow:device-event", { detail: event }));
+  }
+  else if (!reading) featureEmit("message-arrived", event);
 }
 // The shell's compatibility scripts only cover older, fingerprinted entries.
 // New entries own their lifecycle. A delayed logo must not hold the splash up.
@@ -268,22 +316,30 @@ function installPhoneLifecycle() {
     });
   }
   window.addEventListener("snow:pause", () => {
+    if (phonePage()) inboxPaused = true;
     if (!phonePage() || phoneSuspended) return;
     phoneSuspended = true;
     cancelAnimationFrame(mouthFrame);
     flushPhoneDrafts();
     featureEmit("phone-visibility");
   });
-  window.addEventListener("snow:resume", wake);
+  window.addEventListener("snow:resume", () => {
+    if (phonePage()) inboxPaused = false;
+    wake();
+    featureEmit("inbox-visible");
+  });
+  window.addEventListener("blur", () => { deviceBlurred = true; });
+  window.addEventListener("focus", () => { deviceBlurred = false; featureEmit("inbox-visible"); });
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("snow:phone-sync", firstView);
   featureOn("route-changed", firstView);
-  firstView(); // Installed after the first route has queued its render.
-  deferUntilFirstScreenSettled(firstView); // Some older WebViews attach the shell later.
+  firstView();
+  deferUntilFirstScreenSettled(firstView);
+  return wake;
 }
 function installDeviceNavigation() {
   if (!hasDeviceBridge()) return;
-  installPhoneLifecycle();
+  const wake = installPhoneLifecycle();
   const syncStatus = phase => {
     if (!phoneBridge()) return;
     const cloud = state.cloud || {}, at = phoneEnabled() && Number.isSafeInteger(cloud.at) ? cloud.at : 0;
@@ -323,15 +379,17 @@ function installDeviceNavigation() {
   for (const type of ["account-changed", "preferences-changed", "group-changed", "group-speech-changed", "quiet-hours-changed", "cloud-changed"])
     featureOn(type, () => phoneScope());
   phoneScope();
-  let latest = 0;
+  let latest = 0, navigation = 0;
+  featureOn("route-changed", () => navigation++);
+  window.addEventListener("snow:pause", () => latest++);
   const blocked = () => document.hidden || document.body.inert || globalRequestBusy() || editingComposer()
     || document.querySelector("dialog[open], .menu") || $("chat-app").classList.contains("ui-hidden")
     || Boolean(gatheringOpen() && !gatheringOpen().replay);
   window.addEventListener("snow:open-room", async event => {
     if (!hasDeviceBridge() || leavingSpace || state.changingAccount) return;
-    const owner = phoneOwner();
+    const owner = phoneOwner(), tap = typeof window.SnowPhone?.acceptsRoom === "function";
     try {
-      if (typeof window.SnowPhone?.acceptsRoom === "function" && !window.SnowPhone.acceptsRoom(event.detail, owner)) return;
+      if (tap && window.SnowPhone.acceptsRoom(event.detail, owner) !== true) return;
     } catch { return; }
     const { kind, room, remote } = event.detail || {}, request = ++latest;
     // A pull may itself replace the view. Every other history change (including
@@ -347,6 +405,12 @@ function installDeviceNavigation() {
     };
     if (!await waitForView()) return;
     if (typeof room === "string" && /^[\w.-]{1,96}$/.test(room) && ["group", "thread"].includes(kind)) {
+      if (tap && phonePage()) {
+        const view = navigation;
+        if (await host.phoneLetters?.back?.() === false || !await waitForView() || view !== navigation) return;
+        inboxPaused = false;
+        wake();
+      }
       if (remote === true && phoneEnabled()) {
         try {
           const cloud = await loadOptionalModule("/ui/cloud.js");
@@ -518,42 +582,23 @@ async function saveProactiveMessage(result, record) {
   if (record.letter) await ensureContinuityDecision(thread);
   const segment = record.letter ? thread.conversationSegmentId : record.envelope.segment_id;
   const generation = featurePreferenceEpoch, id = thread.characterId;
-  const looking = () => chatVisible() && !groupsRuntime?.visible && state.selected === id;
-  // Commit the badge with the message and receipt. A reload must never observe
-  // a completed delivery without its unread count, or count a replay twice.
-  await queuePreferenceWrite(async () => {
-    const prefs = await storeGet("app_state", "ui_preferences");
-    if (!matches() || generation !== featurePreferenceEpoch || thread.historyEpoch !== epoch
-        || thread.conversationSegmentId !== segment) throw new Error("history_busy");
-    const appState = [record, record.usageReceipt];
-    let count = 0;
-    if (!thread.messages.some(message => message.requestId === result.request_id && message.role === "assistant")) {
-      thread.messages.push(normalizeMessage({ id: result.message_id, characterId: result.character_id, role: "assistant",
-        requestId: result.request_id, source: record.letter ? "letter" : "proactive_reminder", status: "sent", contentBlocks: result.content_blocks, voiceProof: result.voice_proof,
-        communicationChannel: "text", conversationSegmentId: segment, createdAt: record.letter ? Date.now() : record.createdAt,
-        usage: { ...result.usage, model: record.envelope.model } }));
-      newDeviceReplies.add(thread.messages.at(-1));
-      thread.historyPins.letter = result.message_id;
-      thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
-      if (!looking()) {
-        count = Number(prefs?.unread?.[id] || 0) + 1;
-        appState.push({ ...prefs, key: "ui_preferences", unread: { ...prefs?.unread, [id]: count } });
-      }
-    }
-    await dbPutThread(thread, { appState });
-    if (!state.storageAvailable) throw new Error("history_storage_required");
-    if (count && matches() && generation === featurePreferenceEpoch) {
-      const current = state.featurePreferences;
-      state.featurePreferences = { ...current, unread: { ...current?.unread, [id]: count } };
-      if (looking()) saveUnread(id, 0);
-      renderHomeSoon();
-      featureEmit("preferences-changed", {});
-    }
-  });
+  const existing = await storeGet("messages", result.message_id);
+  if (!matches() || generation !== featurePreferenceEpoch || thread.historyEpoch !== epoch
+      || thread.conversationSegmentId !== segment) throw new Error("history_busy");
+  if (!existing && !thread.messages.some(message => message.requestId === result.request_id && message.role === "assistant")) {
+    thread.messages.push(normalizeMessage({ id: result.message_id, characterId: id, role: "assistant",
+      requestId: result.request_id, source: record.letter ? "letter" : "proactive_reminder", status: "sent", contentBlocks: result.content_blocks, voiceProof: result.voice_proof,
+      communicationChannel: "text", conversationSegmentId: segment, createdAt: record.letter ? Date.now() : record.createdAt,
+      usage: { ...result.usage, model: record.envelope.model } }));
+    freshReply(thread.messages.at(-1));
+    thread.historyPins.letter = result.message_id;
+    thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
+  }
+  await dbPutThread(thread, { appState: [record, record.usageReceipt] });
+  if (!state.storageAvailable) throw new Error("history_storage_required");
   if (!matches() || generation !== featurePreferenceEpoch) return;
   if (state.selected === thread.characterId) renderAll();
   renderCharacters();
-  featureEmit("message-arrived", { characterId: thread.characterId });
 }
 async function openFeatureTranscript({ messageId } = {}) {
   if (messageId) {
@@ -880,7 +925,7 @@ function fitPublicRequestPayload(payload, { arrays = [], texts = [], targetBytes
 if (["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname)) {
   Object.defineProperty(window, "__projectSnowTest", {
     value: Object.freeze({ escapeHtml, fitPublicRequestPayload, deriveDisplayBlocks, statePackageOrder, expressionStateForMessage, normalizeExpressionState, normalizeStageMotion, expressionManifestUrlForCharacter, normalizeExpressionManifest, stagePresentationRenderer, preloadStagePresentation, clearStagePresentationCache, warmCharacterStage, updateStageCharacterArt, playStageMotion, cancelStageMotion, renderStage,
-      renderSceneWith: (sceneState) => { state.scene = sceneState; renderScene(); }, go, markUnread, get host() { return host; },
+      renderSceneWith: (sceneState) => { state.scene = sceneState; renderScene(); }, go, get host() { return host; },
       firstScreenSettled: () => firstScreenSettled }),
     configurable: false,
     writable: false,
@@ -997,7 +1042,10 @@ function route() {
 }
 function go(view, detail = "", { replace = false } = {}) {
   const hash = `#${view}${detail ? `/${detail}` : ""}`;
-  if (window.location.hash !== hash) window.history[replace ? "replaceState" : "pushState"](null, "", hash);
+  if (window.location.hash !== hash) {
+    const contacts = view === "list" && route().view === "chat" || view === "chat" && route().view === "list";
+    window.history[replace ? "replaceState" : "pushState"](contacts ? history.state : null, "", hash);
+  }
   // Enter from right, exit from left.
   $("chat-app").dataset.nav = view === "list" || view === "home" ? "back" : "forward";
   showRoute();
@@ -1118,6 +1166,7 @@ function releaseHomePress(event) {
 for (const type of ["pointerup", "pointercancel", "keyup"]) window.addEventListener(type, releaseHomePress, true);
 window.addEventListener("blur", releaseHomePress);
 function renderHomeSoon() {
+  if (letterWorker) return;
   if (homeFrame || homeRoot.hidden) return;
   homeFrame = window.requestAnimationFrame(() => {
     homeFrame = 0;
@@ -1126,7 +1175,18 @@ function renderHomeSoon() {
     renderHome(homeRoot, homeView());
   });
 }
-let wantedCharacter = "", reloadingHistory = null, roomIntent = 0;
+let wantedCharacter = "", reloadingHistory = null, roomIntent = 0, recoveringIntent = -1;
+// Contacts and Back can restore an entry, but must not rewind the last person met.
+const visitKey = "project-snow-public:last-visit";
+function returningTo(characterId) {
+  return history.state?.conversation && tabPreferences.getItem(visitKey) === history.state.conversation + ":" + characterId;
+}
+function rememberVisit(characterId) {
+  if (state.selected !== characterId || groupsRuntime?.visible || route().view !== "chat") return;
+  const conversation = history.state?.conversation || id();
+  if (!history.state?.conversation) history.replaceState({ ...history.state, conversation }, "");
+  tabPreferences.setItem(visitKey, conversation + ":" + characterId);
+}
 async function openCharacter(characterId, { input = "" } = {}) {
   showCommunicator(false, { focus: false });
   const intent = ++roomIntent;
@@ -1154,6 +1214,9 @@ async function openCharacter(characterId, { input = "" } = {}) {
   return true;
 }
 async function visitCharacter(characterId, { opener = "" } = {}) {
+  const pending = state.arrivalPending;
+  const alreadyHere = !wantedCharacter && !groupsRuntime?.visible && route().view === "chat" &&
+    state.selected === characterId && currentThread()?.channel === "in_person" && state.scene?.co_located;
   const release = prepareVisitPortrait(characterId);
   try {
     const client = groupsRuntime?.client, meeting = client?.finishingMeeting;
@@ -1169,8 +1232,10 @@ async function visitCharacter(characterId, { opener = "" } = {}) {
           state.changingAccount || leavingSpace || space !== accountSpace || state.historyEpoch !== epoch || session !== state.account?.session_id ||
           !state.writerOwned || client !== groupsRuntime?.client || client.closed || client.store.fence !== meeting.record.writerFence) return false;
     }
-    if (globalRequestBusy()) return false;
-    if (currentThread()?.channel !== "in_person" || !state.scene?.co_located) {
+    if (pending || globalRequestBusy()) return false;
+    // Selecting another thread can itself recover its last unconfirmed greeting.
+    if (recoveringIntent === intent) return currentThread()?.channel === "in_person" && Boolean(state.scene?.co_located);
+    if (!alreadyHere || currentThread()?.channel !== "in_person" || !state.scene?.co_located) {
       if (!await arriveInPerson()) return false;
     }
   } finally { release(); }
@@ -1207,24 +1272,34 @@ window.addEventListener("popstate", () => {
   showRoute();
 });
 PHONE.addEventListener("change", () => { showRoute(); updateComposerAvailability(); });
-// 她主动发来、还没点开的消息数。存在本机偏好里，跟着记录一起走。
-function unreadCount(characterId) { return Number(state.featurePreferences?.unread?.[characterId] || 0); }
-function saveUnread(characterId, count) {
+// Keep older device-local integer badges, never replay a thread to infer them.
+function unreadCount(characterId, prefs = state.featurePreferences) {
+  const n = Number(prefs?.unread?.[characterId]);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+function saveUnread(characterId, seen = unreadCount(characterId), acknowledge = readReceipt("thread", characterId)) {
   // A concurrent arrival for a different character may be ahead of this
   // action in the write queue. Apply only this character's change.
   void saveUiPreferences(prefs => {
     const unread = { ...prefs?.unread };
+    const count = unreadCount(characterId, prefs || {}) - seen;
     if (count > 0) unread[characterId] = count; else delete unread[characterId];
     return { unread };
-  }).catch(() => {});
+  }, !!acknowledge).then(() => {
+    if (!unreadCount(characterId)) acknowledge?.();
+  }).catch(() => { renderCharacters(); renderHomeSoon(); });
   renderCharacters();
   renderHomeSoon();
 }
-function markUnread(characterId) {
-  if (chatVisible() && !groupsRuntime?.visible && state.selected === characterId) return;
-  saveUnread(characterId, unreadCount(characterId) + 1);
+function markRead(characterId) {
+  if (characterId && unreadCount(characterId) && readingRoom(characterId)) saveUnread(characterId);
 }
-function markRead(characterId) { if (characterId && unreadCount(characterId) && chatVisible() && !groupsRuntime?.visible) saveUnread(characterId, 0); }
+function readOpenRoom() { if (!wantedCharacter) markRead(state.selected); }
+featureOn("phone-visibility", readOpenRoom);
+featureOn("inbox-visible", readOpenRoom);
+featureOn("surface-changed", readOpenRoom);
+document.addEventListener("visibilitychange", readOpenRoom);
+document.addEventListener("close", readOpenRoom, true);
 function worldPresence() {
   const decoded = decodeStatePackage(state.worldPackage || "");
   return decoded.presence || decoded.world?.presence || {};
@@ -1245,15 +1320,15 @@ function homeView() {
     if (location) people.set(location, [...(people.get(location) || []), character]);
   }
   const letters = state.characters.filter(character => unreadCount(character.character_id)).map(character => {
-    const rows = (state.threads.get(character.character_id)?.messages || []).filter(message => message.role === "assistant" && message.status === "sent" && message.communicationChannel === "text");
-    const last = rows.at(-1);
-    return last && { character, at: last.createdAt, where: presenceOf(character.character_id).location,
+    const last = state.threads.get(character.character_id)?.messages.findLast(inboxBubbles);
+    return last && { character, count: unreadCount(character.character_id), at: last.createdAt, where: presenceOf(character.character_id).location,
       lines: presentationBlocks(last).map(item => item.type === "sticker" ? `〔${item.caption || "表情"}〕` : item.text).filter(Boolean) };
   }).filter(Boolean).sort((a, b) => b.at - a.at);
   // Whoever spoke last, for the home's 「此刻」 when nobody is waiting for a reply.
   const recent = [...state.threads.values()].map(thread => ({ thread, last: (thread.messages || []).findLast(message => message.role === "assistant" && message.status === "sent") }))
     .filter(item => item.last && characterById(item.thread.characterId)).sort((a, b) => b.last.createdAt - a.last.createdAt)[0];
-  return { period: currentPeriod(), now: Date.now(), letters, ready: configured(), writing: proactiveWriting, loaded: Boolean(state.characters.length), offline: state.config?.offline_preview,
+  return { period: currentPeriod(), now: Date.now(), letters, groupUnread: groupsRuntime?.rows().filter(row => row.unread && !row.muted),
+    ready: configured(), writing: proactiveWriting, loaded: Boolean(state.characters.length), offline: state.config?.offline_preview,
     username: state.account?.signed_in ? state.account.account?.username : "",
     connected: state.config?.local_connected, demo: state.credential === LOCAL_DEMO_SESSION ||
       Boolean(state.config?.local_connected && state.config.simulated_review === true && isPreview(state.config)),
@@ -1279,16 +1354,17 @@ function homeView() {
       list: () => go("list"), update: () => go("page", "about") } };
 }
 /** Her standing picture for the home: the calm one from her stage set, when there is one. */
-async function homePortrait(character, { original = false, thumbnail = false } = {}) {
+async function homePortrait(character, { original = false, thumbnail = false, full = false } = {}) {
+  let small = "";
   try {
     const look = !original && wardrobe?.current(character.character_id);
     if (look) return wardrobe.image(look, thumbnail);
-    const small = wardrobe?.neutralImage(character.character_id, thumbnail ? "thumbnail" : "portrait");
-    if (small) return small;
+    small = wardrobe?.neutralImage(character.character_id, thumbnail ? "thumbnail" : "portrait") || "";
+    if (small && (!full || thumbnail)) return small;
     const manifest = await loadExpressionManifest(character);
     const presentation = manifest.expressions?.neutral?.presentation || Object.values(manifest.expressions || {})[0]?.presentation;
-    return plain(presentation?.stageAssetPath) || "";
-  } catch { return ""; }
+    return plain(presentation?.stageAssetPath) || small;
+  } catch { return small; }
 }
 let proactiveWriting = "";
 
@@ -1985,6 +2061,8 @@ function normalizeMessage(message) {
     performanceId: normalizePerformanceId(message.performanceId ?? message.performance_id, channel),
     createdAt: hasCreatedAt ? parsedCreatedAt : Date.now(),
     ...(message.voiceProof ? { voiceProof: plain(message.voiceProof).slice(0, 40) } : {}),
+    ...(role === "assistant" && Number.isInteger(message.bubbles) && message.bubbles > 0 && message.bubbles <= 8
+      ? { bubbles: message.bubbles } : {}),
     ...((message.replyAs || message.reply_as) === "voice" ? { replyAs: "voice" } : {}),
     createdAtEstimated: Boolean(message.createdAtEstimated || message.created_at_estimated || !hasCreatedAt),
     status: ["sent", "pending", "failed"].includes(message.status) ? message.status : "sent",
@@ -1998,6 +2076,7 @@ function normalizeMessage(message) {
     committedBlocks: Array.isArray(message.committedBlocks) ? message.committedBlocks : [],
     errorStage: normalizedErrorStage(message.errorStage || message.error_stage),
     source: message.source || "chat",
+    ...(role === "assistant" && message.imported === true ? { imported: true } : {}),
     ...(message.encounter ? { encounter: true } : {}),
     ...(message.dialogueLink && { dialogueLink: plain(message.dialogueLink).slice(0, 768) }),
     evidenceSources: Array.isArray(message.evidenceSources || message.evidence_sources)
@@ -2068,7 +2147,44 @@ async function dbGetThread(characterId, initialLimit = 60) {
   state.threads.set(characterId, thread);
   return thread;
 }
-async function dbPutThread(thread, { appState = [] } = {}) {
+// A settled reply and its unread bubbles share one durable commit, including
+// when the user has already left the room. Never count a provisional write.
+function dbPutThread(thread, options = {}) {
+  const fresh = message => newDeviceReplies.has(message);
+  if (!thread.messages.some(fresh)) return persistThread(thread, options);
+  const appState = [...(options.appState || [])];
+  return persistUnread(thread.characterId, () => thread.messages.filter(fresh), appState,
+    () => persistThread(thread, { appState }), thread.historyEpoch);
+}
+// A confirmed local reply and a cloud delta both commit their count with the row.
+function persistUnread(id, messages, appState, save, epoch = state.historyEpoch) {
+  const generation = featurePreferenceEpoch, session = state.account?.session_id;
+  return queuePreferenceWrite(async () => {
+    const prefs = await storeGet("app_state", "ui_preferences");
+    const current = () => generation === featurePreferenceEpoch && state.historyEpoch === epoch
+      && state.account?.session_id === session && state.writerOwned && !leavingSpace && !state.changingAccount;
+    // A replay at the server can be the very first delivery here. A cloud
+    // merge may also have saved the same final ID ahead of this queued write.
+    const incoming = [];
+    for (const message of messages()) {
+      const stored = await storeGet("messages", message.id);
+      if (stored?.status === "sent" && !stored.partial) newDeviceReplies.delete(message);
+      else incoming.push(message);
+    }
+    if (!current()) throw new Error("history_busy");
+    const added = readingRoom(id) ? 0 : incoming.reduce((n, m) => n + inboxBubbles(m), 0);
+    const count = unreadCount(id, prefs || {}) + added;
+    if (added) appState.push({ ...prefs, key: "ui_preferences", unread: { ...prefs?.unread, [id]: count } });
+    await save(incoming);
+    if (!added || !current()) return;
+    const latest = state.featurePreferences;
+    state.featurePreferences = { ...latest, unread: { ...latest?.unread, [id]: unreadCount(id, latest) + added } };
+    if (readingRoom(id)) saveUnread(id);
+    renderCharacters();
+    renderHomeSoon();
+  });
+}
+async function persistThread(thread, { appState = [] } = {}) {
   if (state.writerReady && !state.writerOwned) return;
   if (thread.historyEpoch !== state.historyEpoch) return;
   const epoch = state.historyEpoch;
@@ -3992,6 +4108,7 @@ function rowMarkup(row) {
 }
 let searchRun = 0;
 function renderCharacters() {
+  if (letterWorker) return;
   const list = $("character-list"), query = normalizedSearch($("character-search").value), rows = conversationRows();
   let shown = rows;
   if (query) {
@@ -4002,7 +4119,13 @@ function renderCharacters() {
   bindAvatarImages(list);
   syncContactPhotos();
   const dot = document.querySelector(".tab-dot");
-  if (dot) dot.hidden = !rows.some(row => row.unread && !row.muted);
+  if (dot) {
+    const total = rows.reduce((n, row) => n + (row.muted ? 0 : row.unread || 0), 0);
+    dot.hidden = !total;
+    dot.textContent = !total ? "" : total > 99 ? "99+" : String(total);
+    dot.setAttribute("aria-hidden", "true");
+    dot.parentElement.setAttribute("aria-description", total + " 条未读");
+  }
   const run = ++searchRun;
   if (query.length >= 2) window.setTimeout(() => { if (run === searchRun) void searchMessages(query, run); }, 220);
 }
@@ -4032,7 +4155,7 @@ function rowMenu(button) {
   const pinned = state.pinnedCharacters.has(characterId);
   menu(button, [
     { label: pinned ? "取消置顶" : "置顶", icon: "pinned", run: () => void togglePinned(characterId) },
-    unreadCount(characterId) ? { label: "标为已读", icon: "check", run: () => saveUnread(characterId, 0) } : null,
+    unreadCount(characterId) ? { label: "标为已读", icon: "check", run: () => saveUnread(characterId) } : null,
     { label: "资料卡", icon: "id", run: async () => { if (await openCharacter(characterId)) openDrawer("info-panel"); } },
   ]);
 }
@@ -4637,6 +4760,7 @@ async function warmCharacterStage(character, expressionState = "neutral", perfor
 }
 function hideStageCharacterArt(node) {
   if (!node) return;
+  state.stageEnterAnimation?.cancel();
   cancelStageArtTransition(node);
   node.hidden = true;
   node.removeAttribute("src");
@@ -4729,8 +4853,10 @@ function playStageEnter(node) {
   state.stageEnterAnimation = animation;
   node.dataset.stageEnter = tier;
   animation.finished.catch(() => {}).finally(() => {
-    if (state.stageEnterAnimation === animation) state.stageEnterAnimation = null;
-    delete node.dataset.stageEnter;
+    if (state.stageEnterAnimation === animation) {
+      state.stageEnterAnimation = null;
+      delete node.dataset.stageEnter;
+    }
     // fill:both leaves the final frame latched; clear it so breathing/motion own…
     try { animation.cancel(); } catch {}
   });
@@ -4859,12 +4985,14 @@ async function updateStageCharacterArt(node, character, expressionState, perform
       return false;
     }
     const previousCharacterId = plain(node.dataset.expressionCharacterId);
-    const shouldCrossfade = previousCharacterId
+    // Late stills remain decoded for a context loss, without replaying their entrance.
+    const dynamic = $("scene-stage").dataset.spineReady === "true";
+    const shouldCrossfade = !dynamic && previousCharacterId === characterId
       && node.getAttribute("src") !== loadedSurface.src
       && !node.hidden
       && Boolean(node.getAttribute("src"));
     const outgoingTransition = shouldCrossfade
-      ? crossfadeStageCharacterArt(node, previousCharacterId === characterId ? 160 : 280) : null;
+      ? crossfadeStageCharacterArt(node, 160) : null;
     const firstAppearance = !outgoingTransition && (node.hidden || !node.getAttribute("src"));
     const previousSurface = state.stageArtSurface;
     loadedRenderer.commit(node, loadedPresentation, loadedSurface);
@@ -4883,7 +5011,7 @@ async function updateStageCharacterArt(node, character, expressionState, perform
     delete node.dataset.stageArtFailedAt;
     node.hidden = false;
     if (!outgoingTransition) cancelStageArtTransition(node);
-    if (firstAppearance) playStageEnter(node);
+    if (firstAppearance && !dynamic) playStageEnter(node);
     return true;
   })();
   pending.promise = operation;
@@ -5796,13 +5924,15 @@ function renderTypewriter(text, key, animate = true) {
   state.typewriter.timer = window.setTimeout(revealNext, featureEnabled("chat_latency_v2") ? 0 : plan.initialDelay);
   syncFastForward();
 }
-/** While a line is read out the mouth follows the sound; null gives it back to the text. */
+// null returns mouth control to text.
 function setMouth(requestId, speaking) {
   if (singleSpine?.latest?.requestId !== requestId) return;
   singleSpine.externalSpeaking = speaking;
   singleSpine.syncSpeaking?.();
 }
 let singleSpine = null;
+// Ignore class mutations until the wake frame.
+featureOn("phone-visibility", () => { if (singleSpine) singleSpine.speaking = null; });
 let approachingSpine = null;
 function prepareVisitPortrait(cid) {
   if (!state.config?.group_chat?.features?.spine || state.featurePreferences.dynamicPortraits === false ||
@@ -5833,46 +5963,62 @@ function syncSingleSpine(character, message, expressionState, live) {
   const enabled = state.config?.group_chat?.features?.spine && state.featurePreferences.dynamicPortraits !== false &&
     !reducedMotion() && character && !groupsRuntime?.visible && $("chat-app").dataset.channel === "in_person";
   if (!enabled) { if (singleSpine) disposeSingleSpine(); return; }
-  if (!document.getElementById("solo-spine-styles")) {
-    const sheet=document.createElement("link");
-    sheet.id="solo-spine-styles"; sheet.rel="stylesheet"; sheet.href="/modules/character-stage/solo.css";
-    document.head.append(sheet);
-  }
   const cid = character.character_id;
   const outfit = wardrobe?.current(cid)?.id;
   if (singleSpine?.cid !== cid || singleSpine?.outfit !== outfit) {
+    if (singleSpine) cancelStageArt({ hide: true });
     disposeSingleSpine();
     const host = document.createElement("div"); host.className = "single-spine"; host.setAttribute("aria-hidden","true");
     $("scene-stage").append(host);
     const slot = singleSpine = {cid, outfit, host};
-    void import("/modules/character-stage/product.mjs").then(async module => {
+    // Load stage bounds and still visibility before drawing.
+    void Promise.all([import("/modules/character-stage/product.mjs"), loadStyles("/ui/scene.css"),
+      loadStyles("/modules/character-stage/solo.css")]).then(async ([module]) => {
       if (singleSpine !== slot) return;
       const trip = approachingSpine;
       const prepared = trip?.cid === cid && trip.epoch === state.historyEpoch ? trip.ready : null;
       const stage = await module.mountSingleStage(host,{characterId:cid, wardrobe, prepared,
         mobile:matchMedia("(max-width: 600px), (pointer: coarse)").matches,
-        onStatus: status => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = String(status.renderer === "dynamic"); }});
+        onStatus: status => {
+          if (singleSpine !== slot) return;
+          const ready = status.renderer === "dynamic";
+          if (ready) {
+            state.stageEnterAnimation?.cancel();
+            cancelStageArtTransition();
+          }
+          $("scene-stage").dataset.spineReady = String(ready);
+        }});
       if (singleSpine !== slot) { stage.dispose(); return; }
       slot.stage = stage;
-      const speaking = () => stage.setSpeaking(!document.hidden && Boolean(slot.externalSpeaking ?? (slot.live && $("stage-speech").classList.contains("is-revealing"))));
-      slot.syncSpeaking=speaking;
-      slot.observer = new MutationObserver(speaking); slot.observer.observe($("stage-speech"),{attributes:true,attributeFilter:["class"]});
-      if (slot.latest) stage.present(slot.latest); speaking();
+      const speechNode = $("stage-speech");
+      slot.syncSpeaking = changes => {
+        if (phoneSuspended || slot !== singleSpine || covered() || groupsRuntime?.visible ||
+            changes && slot.speaking === null) return;
+        const active = !document.hidden && !!(slot.externalSpeaking ?? (slot.live && speechNode.classList.contains("is-revealing")));
+        if (active === slot.speaking) return;
+        slot.speaking = active;
+        stage.setSpeaking(active);
+      };
+      slot.observer = new MutationObserver(slot.syncSpeaking);
+      slot.observer.observe(speechNode, {attributes:true, attributeFilter:["class"]});
+      if (slot.latest) stage.present(slot.latest);
+      slot.syncSpeaking();
     }).catch(() => { if (singleSpine === slot) $("scene-stage").dataset.spineReady = "false"; });
   }
-  // A saved line can render before playback. Only live presentation may claim the pending turn.
+  // Saved text must not claim a pending live cue.
   const waiting = message?.requestId && message.requestId !== singleSpine.latest?.requestId &&
     typingStateFor(cid)?.requestId === message.requestId;
   if (message?.status === "pending" || (!live && waiting)) return;
   if (message?.requestId !== singleSpine.latest?.requestId || live) singleSpine.live = Boolean(live);
-  // The notice and greeting share a request ID but need separate playback keys.
+  // A scene and its greeting may share a request ID.
   const stageId = message?.source === "scene_action" ? "scene:" + message.requestId : message?.requestId;
   const value = {requestId:stageId || "entry", utteranceIndex:0, expressionState,
     stageMotion:message?.stageMotion || "none", live:Boolean(live)};
   if (singleSpine.latest?.requestId !== value.requestId) {
+    delete singleSpine.speaking;
     singleSpine.externalSpeaking = window.projectSnowVoice?.following?.(value.requestId) ? false : null;
   }
-  // A repaint during module loading must not downgrade the live line to history.
+  // Keep live cues across repaints.
   if (!singleSpine.stage && !live && singleSpine.latest?.requestId === value.requestId &&
       singleSpine.latest.live && window.projectSnowVoice?.following?.(value.requestId)) return;
   singleSpine.latest = value; singleSpine.stage?.present(value);
@@ -6550,7 +6696,9 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
   state.replyTimingByRequest.set(requestId, metrics);
   while (state.replyTimingByRequest.size > 50) state.replyTimingByRequest.delete(state.replyTimingByRequest.keys().next().value);
   const committedReply = streamV2 ? new CommittedReply(requestId, characterId) : null;
-  let provisionalReply = thread.messages.find(message => message.role === "assistant" && message.requestId === requestId && message.committedBlocks?.length) || null;
+  const prior = thread.messages.find(m => m.role === "assistant" && m.requestId === requestId && m.source === "chat");
+  const received = prior?.status === "sent" && !prior.partial;
+  let provisionalReply = received || prior?.committedBlocks?.length ? prior : null;
   for (const event of provisionalReply?.committedBlocks || []) committedReply?.accept(event);
   if (provisionalReply && committedReply?.blocks.length) {
     metrics.replayedCount = Math.min(provisionalReply.contentBlocks.length, committedReply.blocks.length);
@@ -6574,6 +6722,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     if (!communicatorPaced && ownsVisibleRequest()) { updateTypingPhase(characterId, requestId, "streaming"); renderAll(); }
   };
   const onCommitted = () => {
+    if (received) return; // A cloud-delivered final row must not regress to a streaming prefix.
     if (!metrics.bodyReceivedAt) metrics.bodyReceivedAt = performance.now();
     const count = committedReply.blocks.length;
     const streaming = state.streamingPresentationByCharacter.get(characterId) || { requestId, visibleCount: 0 };
@@ -6668,7 +6817,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
         break;
       } catch (error) {
         lastError = error;
-        if (mayExist && error.message === "request_result_unavailable" && Date.now() - userMessage.createdAt < STILL_KNOWN_MS && !sentAgain) {
+        if (mayExist && !received && error.message === "request_result_unavailable" && Date.now() - userMessage.createdAt < STILL_KNOWN_MS && !sentAgain) {
           if (askOnly) throw new Error("request_never_arrived");
           mayExist = false;
           sentAgain = true;
@@ -6713,8 +6862,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     if (latencyV2 && !receivedPresentationCount) state.readyReplyIds.add(assistantMessage.id);
     if (provisionalReply) Object.assign(provisionalReply, completedReply);
     else { thread.messages.push(assistantMessage); thread.messageCount = Number(thread.messageCount || 0) + 1; }
-    if (!retrySnapshot && !result.idempotentReplay) newDeviceReplies.add(assistantMessage);
-    thread.turnCount += 1;
+    if (!received) { freshReply(assistantMessage); thread.turnCount += 1; }
     if (!dialogueV2 || requestSegment === thread.conversationSegmentId) thread.continuityDecision = "";
     thread.lastActiveAt = Date.now();
     if (ownsRequest() || !typingStateFor(characterId)) state.latest.set(characterId, { requestId, errorCode: "", errorStage: "", usage: result.usage });
@@ -6725,7 +6873,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       if (!result.sceneAccepted) await dbPutThread(thread);
     }
     else await dbPutThread(thread);
-    if (!retrySnapshot && !result.idempotentReplay && userMessage.replyAs === "voice" &&
+    if (!received && !retrySnapshot && !result.idempotentReplay && userMessage.replyAs === "voice" &&
         ownsRequest() && assistantMessage.communicationChannel === "text") window.projectSnowVoice?.arrived(assistantMessage);
     if (dialogueV2 && result.sceneAccepted && result.returnedChannel !== thread.channel && ownsRequest()) await setChannel(result.returnedChannel, true, thread);
     if (latencyV2) {
@@ -6773,13 +6921,13 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       userMessage.requestSnapshot = null;
       state.retrySnapshots.delete(userMessage.id);
       if (!confirmedAssistant) {
-        confirmedAssistant = normalizeMessage({ id: provisionalReply?.id || (dialogueV2 ? `reply:${requestId}` : id()), characterId, role: "assistant", contentBlocks: terminalResult.contentBlocks,
+        confirmedAssistant = normalizeMessage({ id: provisionalReply?.id || (dialogueV2 ? `reply:${requestId}` : id()), characterId, role: "assistant", replyAs: userMessage.replyAs, contentBlocks: terminalResult.contentBlocks,
           committedBlocks: committedReply?.snapshot || [], communicationChannel: dialogueV2 ? userMessage.communicationChannel : terminalResult.returnedChannel, requestId,
           expressionState: terminalResult.expressionState, stageMotion: terminalResult.stageMotion, performanceId: terminalResult.performanceId, movementStatus: terminalResult.movementStatus,
           conversationSegmentId: requestSegment, createdAt: provisionalReply?.createdAt || Date.now(), usage: { ...terminalResult.usage, model: terminalResult.usage?.model || requestSnapshot.model } });
         if (provisionalReply) Object.assign(provisionalReply, confirmedAssistant);
         else { thread.messages.push(confirmedAssistant); thread.messageCount = Number(thread.messageCount || 0) + 1; }
-        thread.turnCount += 1;
+        if (!received) { freshReply(provisionalReply || confirmedAssistant); thread.turnCount += 1; }
         if (!dialogueV2 || requestSegment === thread.conversationSegmentId) thread.continuityDecision = "";
         thread.lastActiveAt = Date.now();
       }
@@ -6815,7 +6963,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       }
     }
     cancelPresentationQueue(characterId, requestId);
-    if (committedReply?.blocks.length) {
+    if (!received && committedReply?.blocks.length) {
       materializeCommitted();
       provisionalReply.partial = true;
       provisionalReply.status = "failed";
@@ -7159,6 +7307,7 @@ async function performSceneAction(action, characterId = state.selected, signal =
       thread.messageCount = Math.max(thread.messageCount, thread.messages.length);
     }
     if (await commitDialogueResult(thread, result, owns, envelope.request_id)) {
+      if (result.scene_action?.status === "joined" && visit === chatVisit) rememberVisit(characterId);
       state.sceneByCharacter.set(characterId, result.scene_state || {});
       if (characterId === state.selected && !signal?.aborted && !groupsRuntime?.visible) { state.scene = result.scene_state; renderScene(); }
     } else throw new Error("session_context_conflict");
@@ -7202,6 +7351,7 @@ async function createPresenceArrivalSnapshot(result, join, thread, encounter = f
 async function recoverPresenceArrival(characterId = state.selected) {
   const snapshot = state.dialogueByCharacter.get(characterId)?.arrivalSnapshot;
   if (!snapshot || snapshot.status === "unavailable" || globalRequestBusy()) return;
+  if (state.selected === characterId && snapshot.envelope?.segment_id === currentThread()?.conversationSegmentId) recoveringIntent = roomIntent;
   // A durable undispatched snapshot proves that no HTTP attempt began.
   await sendPresenceArrival(characterId, { recoveryOnly: Boolean(snapshot.dispatched) });
 }
@@ -7374,6 +7524,11 @@ async function arriveSceneAction(userText = "", encounter = null, back = false) 
       if (unresolved && unresolved.status !== "unavailable") {
         showBanner("她上一次的回应还没取到，先点「看看她的回应」。");
         return false;
+      }
+      // One click can reconcile the original charge or start a greeting, never both.
+      if (!userText && !signedPendingRendezvous(characterId).value) {
+        if (thread.channel === "in_person" && state.scene?.co_located) return true;
+        back = true;
       }
     }
     const hadRendezvous = Boolean(signedPendingRendezvous(characterId).value);
@@ -7721,7 +7876,10 @@ $("timeline").addEventListener("scroll", () => {
   sampleVisibleReplyPaints();
 }, { passive: true });
 $("timeline").addEventListener("click", onTimelineClick);
-$("go-in-person").onclick = () => void arriveInPerson(true);
+$("go-in-person").onclick = () => {
+  const returning = returningTo(state.selected) && !signedPendingRendezvous().value;
+  void arriveInPerson(returning);
+};
 // 面对面时，通讯器是拿出来看一眼、再收起来的东西：消息列表从旁边滑出，收起后她还在你面前。
 // 真要离开她身边、改用通讯器聊，在「更多」里。
 function communicatorOpen() { return $("chat-app").classList.contains("communicator-open"); }
@@ -7738,6 +7896,8 @@ function showCommunicator(open, { focus = true } = {}) {
 }
 async function leaveInPerson() {
   if (globalRequestBusy()) return;
+  const last = tabPreferences.getItem(visitKey);
+  if (currentThread()?.channel === "in_person" && (!last || last.endsWith(":" + state.selected))) rememberVisit(state.selected);
   showCommunicator(false);
   try { await runModeTransition((signal) => transitionPresence("text", state.selected, null, signal), "正在离开"); } catch (error) { if (error?.name !== "AbortError") showBanner(displayError(error)); }
 }
@@ -7814,6 +7974,7 @@ window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change",
   refreshAnimatedStickers();
 });
 document.addEventListener("visibilitychange", () => {
+  if (letterWorker) return;
   syncContactPhotos();
   syncMotionState();
   if (document.hidden) {
@@ -7865,10 +8026,11 @@ function waitForWriterChange(signal) {
     if (signal.aborted) finish();
   });
 }
-async function acquireWriter({ signal, wait = false } = {}) {
+async function acquireWriter({ signal, wait = false, restore } = {}) {
   if (state.writerReady && state.writerOwned) return true;
   // Without a persistent database there is no shared history to coordinate.
   const db = await openDB();
+  if (restore && (!db || !navigator.locks?.request)) return false;
   if (signal?.aborted) return false;
   if (!db) {
     state.writerOwned = true;
@@ -7883,8 +8045,10 @@ async function acquireWriter({ signal, wait = false } = {}) {
     const owned = await new Promise((resolve) => {
       // A queued, abortable request follows the actual lock release, even when
       // persistence is slow or the BroadcastChannel notification is delayed.
-      void navigator.locks.request(WRITER_LOCK_NAME, wait ? { signal } : { ifAvailable: true }, async (lock) => {
+      state.writerDone = navigator.locks.request(WRITER_LOCK_NAME, wait ? { signal } : { ifAvailable: true }, async (lock) => {
         if (!lock) { resolve(false); return; }
+        if (restore) await restore();
+        if (signal?.aborted) { resolve(false); return; }
         await new Promise((release) => { state.writerRelease = release; resolve(true); });
       }).catch(() => resolve(false));
     });
@@ -8023,6 +8187,7 @@ async function takeOverSession() {
   $("take-over-session").disabled = true;
   const timeout = window.setTimeout(() => controller.abort(), WRITER_HANDOFF_TIMEOUT_MS);
   try {
+    await host.phoneLetters?.retire?.();
     if (!await acquireWriter()) {
       state.writerChannel?.postMessage({ type: "take-over", sender: state.writerId });
       if (!await acquireWriter({ signal: controller.signal, wait: true })) {
@@ -8047,6 +8212,7 @@ async function takeOverSession() {
 
 async function deleteCharacterHistory(characterId, scope) {
   if (!state.writerOwned || globalRequestBusy()) throw new Error("history_busy");
+  const acknowledge = readReceipt("thread", characterId), seen = unreadCount(characterId);
   cancelBackgroundSummaries();
   state.historyEpoch += 1;
   for (const thread of state.threads.values()) if (thread.characterId !== characterId) thread.historyEpoch = state.historyEpoch;
@@ -8063,7 +8229,8 @@ async function deleteCharacterHistory(characterId, scope) {
   for (const key of state.drafts.keys()) if (key.startsWith(`${characterId}:`)) state.drafts.delete(key);
   await persistDrafts();
   await dbGetThread(characterId);
-  if (unreadCount(characterId)) saveUnread(characterId, 0);
+  if (seen) saveUnread(characterId, seen, acknowledge);
+  else acknowledge?.();
   if (characterId === state.selected) { restoreDraft(); renderAll(); }
   renderCharacters();
   featureEmit("history-cleared", { streams: [`thread:${characterId}`], scope });
@@ -8145,6 +8312,7 @@ function clearAllHistory({ local = false, scope = historyScope() } = {}) {
   return historyClearPending;
 }
 async function performClearAllHistory(token, local, scope) {
+  const acknowledge = local ? null : readReceipt("all");
   // Retry a failed/lazy group runtime before promising a cross-database clear.
   if (!await ensureGroupSupport()) throw new Error("group_storage_failed");
   assertHistoryWriter(token);
@@ -8170,6 +8338,7 @@ async function performClearAllHistory(token, local, scope) {
     restoreDraft(); await resolvePresence(); assertHistoryWriter(token);
   }
   featureEmit("history-cleared", { all: true, local, scope });
+  acknowledge?.();
   featureEmit("history-changed");
   broadcastHistoryChange();
   renderAll();
@@ -8199,6 +8368,8 @@ async function backupMessageIds() {
   if (!ready()) throw Error("history_busy");
   return { single, group };
 }
+// Read state is local even when an older backup includes another device's badges.
+const portableSettings = rows => rows.map(({ unread, ...row }) => row);
 async function exportHistory() {
   await saveDraftNow();
   return portableCopy({
@@ -8206,7 +8377,7 @@ async function exportHistory() {
     threads: await storeAll("threads"), messages: (await storeAll("messages")).map(message => ({ ...message,
       ...(message.requestSnapshot?.envelope && message.status !== "sent" ? { errorCode: "request_result_unavailable", status: "failed" } : {}),
       requestSnapshot: message.requestSnapshot?.envelope ? null : message.requestSnapshot })),
-    appState: (await featureModule()).portableFeatureState(await storeAll("app_state"), localPreferences),
+    appState: portableSettings((await featureModule()).portableFeatureState(await storeAll("app_state"), localPreferences)),
   });
 }
 async function importHistory(backup) {
@@ -8217,7 +8388,8 @@ async function importHistory(backup) {
     const db = await openDB();
     if (!db) throw new Error("history_storage_required");
     const features = await featureModule();
-    await mergeHistoryDatabase(db, { ...backup, messages: backup.messages.map(message => ({ ...message,
+    await mergeHistoryDatabase(db, { ...backup, appState: portableSettings(backup.appState),
+      messages: backup.messages.map(message => ({ ...message, imported: true,
       ...((message.requestSnapshot?.envelope || plain(message.id).startsWith("user:")) && message.status !== "sent" ? { errorCode: "request_result_unavailable", status: "failed" } : {}),
       requestSnapshot: message.requestSnapshot?.envelope ? null : message.requestSnapshot })) }, normalizeMessage, {
         mergeUiPreferences: features.mergeFeaturePreferences,
@@ -8258,7 +8430,7 @@ $("apply-build-update").onclick = async () => {
   await Promise.all([...state.threads.values()].map(dbPutThread));
   window.location.reload();
 };
-window.addEventListener("focus", () => { void checkBuildUpdate(); });
+if (!letterWorker) window.addEventListener("focus", () => { void checkBuildUpdate(); });
 window.addEventListener("pagehide", event => {
   // A frozen document resumes its original channels, UI and Web Lock.
   if (event.persisted) return;
@@ -8273,7 +8445,16 @@ window.addEventListener("pagehide", event => {
 const WELCOME_KEY = "project-snow-public:welcome:2";
 // 按需加载的页面只通过这个对象使用引擎。
 const host = {
-  foreground,
+  foreground, inboxBubbles, readingRoom, persistUnread, notifyMessage, readReceipt,
+  phoneLetters: phonePage() && !location.search && typeof window.SnowPhone.letterAllowed === "function" ? {
+    scope: phoneScope, commit: saveProactiveMessage, account: readAccount,
+    acquireWriter, openDB,
+    idle: () => !writerReleasePending && !reloadingHistory && !composingFields.size,
+    writes: () => [draftWriteQueue, featurePreferenceWrite],
+    current: () => !leavingSpace && !writerTakeover && !state.changingAccount && !state.staleProactiveWorld &&
+      statePackageOrder(state.worldPackage).scheduleDate === localDayKey(),
+    effort: () => subscriptionReasoningPayload().reasoning_effort
+  } : null,
   wardrobe: () => wardrobe, openWardrobe, homePortrait, hasActivities, openActivities, operationReceipt,
   activityBook: () => activityJournal?.readBook(host),
   clearActivities: streams => activityJournal?.clearActivities(host, streams),
@@ -8290,12 +8471,18 @@ const host = {
   groupHistoryAvailable: () => Boolean(state.config && !groupSupportNotice && !groupsRuntime?.client.store.memory),
   takeOverSession, backupMessageIds,
   exportHistory, importHistory, clearAllHistory, writeHistoryRows, reloadHistory, broadcastHistoryChange, saveWorldPackage, featureModule, messagesOf: characterId => loadMessagePage(characterId, { limit: Number.MAX_SAFE_INTEGER }), deleteCharacterHistory: confirmDeleteCharacter, pruneExpiredMessages, storageBytes, saveDraftNow, cancelBackgroundSummaries,
-  authorizeProactive: authorizeDefaultProactive, setProactiveWriting(name) { proactiveWriting = name; renderHomeSoon(); }, markUnread, unread: unreadCount, here: analystLocation, groupContext, groupDay, renderHome: renderHomeSoon,
+  authorizeProactive: authorizeDefaultProactive, setProactiveWriting(name) { proactiveWriting = name; renderHomeSoon(); }, unread: unreadCount, here: analystLocation, groupContext, groupDay, renderHome: renderHomeSoon,
   subscription: { enabled: subscriptionEnabled, refresh: refreshSubscriptionStatus, forget: forgetSubscription, supported: subscriptionCombinationSupported, create: createSubscriptionState, store: storeSubscriptionCredential },
   constants: { SUBSCRIPTION_PROVIDER, RELAY_PROVIDER, LOCAL_DEMO_SESSION, WELCOME_KEY, ACCOUNT_LINE, SUBSCRIPTION_EFFORT_LABELS },
 };
 
 async function boot() {
+  if (letterWorker) {
+    if (!host.phoneLetters || location.hash) return;
+    const { startLetterWorker } = await import("/modules/phone-letters.mjs");
+    return startLetterWorker(host, { takeBootRequest, writer: WRITER_LOCK_NAME, database: dbName,
+      setSpace: (space, db) => { accountSpace = space; dbPromise = Promise.resolve(db); }, sessionKey: sessionKey() });
+  }
   syncInterfaceTone.start();
   showRoute();
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
@@ -8401,4 +8588,4 @@ async function boot() {
   void checkBuildUpdate();
   window.setInterval(() => { void checkBuildUpdate(); }, 300000);
 }
-boot().catch((error) => showBanner(displayError(error)));
+boot().catch(error => { if (!letterWorker) showBanner(displayError(error)); });

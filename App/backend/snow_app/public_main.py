@@ -771,13 +771,15 @@ def create_app(
         if not public_settings.account_keys or store.engine is None:
             raise RuntimeError("PUBLIC_ACCOUNTS_V1 needs PUBLIC_ACCOUNT_KEYS and the public database")
         from .accounts.keys import KeyRing
+        from .hosted_letters import invalidate_account, revoke as revoke_phone_letters
         from .accounts.routes import AccountGate, install_account_routes
         from .accounts.runtime import AccountRuntime
         from .accounts.store import AccountStore
 
         account_runtime = AccountRuntime(async_store, public_settings.database_url)
         account_keys = KeyRing(public_settings.account_keys)
-        account_gate = AccountGate(public_settings, AccountStore(account_runtime.engine, account_keys), account_runtime)
+        account_gate = AccountGate(public_settings, AccountStore(account_runtime.engine, account_keys,
+                                   invalidate_letters=invalidate_account), account_runtime)
     app.state.account_gate = account_gate
 
     async def open_request_credential(request: Request, token: str, expected_provider: str):
@@ -1044,7 +1046,7 @@ def create_app(
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"
         if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
-                            "/public/v2/account", "/public/v2/records")):
+                            "/public/v2/account", "/public/v2/records", "/public/v2/letters/hosted")):
             response.headers["Cache-Control"] = "no-store"
         if session_ended:
             account_gate.forget(response)
@@ -1433,6 +1435,9 @@ def create_app(
                       "expires_at": datetime.fromtimestamp(line["expires_ms"] / 1000, UTC).isoformat(),
                       "retention": payload.retention}
             return {**result, "relay_host": relay_host} if spec.provider_id == "relay" else result
+        if payload.purpose == "chat" and getattr(request.state, "account", None) is not None:
+            # A switch to a device-only model line must also retire the phone lease.
+            await account_runtime.run(revoke_phone_letters, account_gate.accounts, request.state.account)
         credential_kwargs = {"retention": payload.retention}
         if payload.retention == "tab":
             # Preserve the pre-retention deployment knob for the legacy

@@ -121,7 +121,6 @@ export async function installGroups(host) {
     await client.store.updateLocal(group.groupId, target => {
       target.muted = setting.muted;
       target.quiet = !setting.enabled;
-      if (Object.hasOwn(changes, "muted")) target.lastReadSeq = target.nextSeq - 1;
       if (!account?.signed_in) {
         target.speechMinutes = setting.minutes;
         target.speechChanged = setting.changed_ms;
@@ -157,6 +156,7 @@ export async function installGroups(host) {
   const round = h("div.round", { role: "status", hidden: true }, roundText, skipButton, stopButton);
   const announcer = h("p.sr-only", { role: "status", "aria-live": "polite", "aria-atomic": "true" });
   const surface = h("section.group-surface", { "aria-label": "群聊", hidden: true }, header, h("div.timeline-wrap", {}, timeline, newer), round, actions);
+  const draftWrites = new WeakMap();
   const composer = mountGroupComposer(ui, { feature, nameOf,
     send: (blocks, selection, trigger) => send(blocks, selection, trigger),
     edited: (id, channel) => {
@@ -167,7 +167,8 @@ export async function installGroups(host) {
       if (!host.isWriter() || submitting(groupId, channel)) return;
       const group = byGroup.get(groupId)?.group;
       if (group) (group.drafts ||= {})[channel] = draft;
-      void client.store.saveDraft(groupId, channel, draft).catch(() => {});
+      // Only the outcome for the current draft can gate a background handoff.
+      draftWrites.set(draft, client.store.saveDraft(groupId, channel, draft).then(() => true, () => false));
     } });
   composer.form.hidden = true;
   $("text-surface").after(surface);
@@ -553,23 +554,43 @@ export async function installGroups(host) {
     if (!scope) return;
     await attempt(async () => {
       if (client.active?.record.groupId === groupId || item.records.some(pending)) throw Error("subject_generation_busy");
+      const acknowledge = ui.readReceipt("group", groupId);
       await (remove ? client.store.remove(groupId) : client.store.clear(groupId));
       if (groupId === selected) { await endGathering(); composer.reset(); if (remove) leave(); }
       await client.refresh();
       await host.clearGroupMemory(groupId);
       await ui.clearActivities?.([`group:${groupId}`]);
       ui.emit("history-cleared", { streams: [`group:${groupId}`], scope });
+      if (ui.groupHistoryAvailable() && !byGroup.get(groupId)?.messages.length) acknowledge?.();
       ui.emit("history-changed");
     });
   }
 
   // ---------- 进出 ----------
+  const reading = new Set();
   async function readVisible() {
     const item = current(), last = item?.messages.findLast(m => !concealed.has(m.id))?.seq || 0;
-    if (!item || !host.isWriter() || !visible || document.hidden || location.hash !== "#chat" || last <= (item.group.lastReadSeq || 0)) return;
-    item.group.lastReadSeq = last;
-    await client.store.markRead(item.group.groupId, last).catch(() => {});
-    host.listChanged();
+    if (!item || !host.isWriter() || !visible || !ui.readingRoom(selected, true) ||
+        location.hash !== "#chat" || !last || reading.has(selected) ||
+        last <= (item.group.lastReadSeq || 0) && !item.group.drafts?.unreadCarry) return;
+    const id = item.group.groupId;
+    const seen = unreadMessages(item.group, item.messages).filter(m => inChat(m) && !concealed.has(m.id) && ui.inboxBubbles(m));
+    const acknowledge = seen.length && ui.groupHistoryAvailable() ? ui.readReceipt("group", id) : null;
+    reading.add(id);
+    try {
+      const saved = await client.store.markRead(id, last, seen.map(m => m.id));
+      const latest = byGroup.get(id);
+      if (!latest) return;
+      latest.group.lastReadSeq = Math.max(latest.group.lastReadSeq || 0, saved.lastReadSeq);
+      const pending = new Set([...(saved.drafts?.unreadCarry || []), ...(latest.group.drafts?.unreadCarry || [])]);
+      for (const message of seen) pending.delete(message.id);
+      if (pending.size) (latest.group.drafts ||= {}).unreadCarry = [...pending];
+      else if (latest.group.drafts) delete latest.group.drafts.unreadCarry;
+      if (!pending.size && saved.nextSeq <= last + 1 && latest.group.nextSeq <= last + 1) acknowledge?.();
+      host.listChanged();
+    } catch { return; }
+    finally { reading.delete(id); }
+    if (visible && selected === id && current() !== item) void readVisible();
   }
   function changed(sameRoom = false) {
     surface.hidden = !visible || Boolean(gathering);
@@ -603,7 +624,7 @@ export async function installGroups(host) {
     selected = id;
     visible = true;
     origin = "";
-    firstUnread = unreadMessages(item.group, item.messages.filter(inChat))[0]?.id || "";
+    firstUnread = unreadMessages(item.group, item.messages).find(m => inChat(m) && ui.inboxBubbles(m))?.id || "";
     composer.open(item.group, "text", item.group.members);
     changed(sameRoom);
     render({ end: true });
@@ -844,9 +865,14 @@ export async function installGroups(host) {
         else if (!stage && chatOf(value.record)?.communication_channel === "text") pace(value);
       }
       prepareReply(value);
-      if (value.live && (!local() || chatOf(value.record)?.communication_channel !== "in_person")) ui.emit("group-spoke", {
+      // GroupStore.commit emits only newly appended IDs, including a first
+      // successful recovery. Keep playback and synthesis under the live gate.
+      if (chatOf(value.record)?.communication_channel === "text") ui.emit("group-spoke", {
         groupId: value.record.groupId, characterId: value.utterance.character_id,
-        messageId: chatOf(value.record)?.communication_channel === "text" ? `${value.record.requestId}:${value.utterance.utterance_index}` : "",
+        bubbles: ui.inboxBubbles({ role: "character", channel: chatOf(value.record)?.communication_channel,
+          contentBlocks: value.utterance.content_blocks, replyAs: value.utterance.voice_proof &&
+            value.record.voiceMembers?.includes(value.utterance.character_id) ? "voice" : "" }),
+        messageId: `${value.record.requestId}:${value.utterance.utterance_index}`,
         trigger: chatOf(value.record)?.trigger || "user" });
     } else if (type === "failure") {
       if (value.record.groupId === selected && value.retryAfterSeconds && chatOf(value.record)?.trigger !== "proactive") toast(`太快了，${value.retryAfterSeconds} 秒后再试。`);
@@ -859,15 +885,23 @@ export async function installGroups(host) {
   });
   const wake = () => { if (!document.hidden) void readVisible(); };
   document.addEventListener("visibilitychange", wake);
+  document.addEventListener("close", wake, true);
   addEventListener("popstate", wake);
   cleanups.push(() => { document.removeEventListener("visibilitychange", wake); removeEventListener("popstate", wake); },
+    () => document.removeEventListener("close", wake, true), ui.on("phone-visibility", wake), ui.on("inbox-visible", wake),
     ui.on("group-speech-changed", () => { host.listChanged(); if (visible) render(); }),
     ui.on("activities-changed", () => { if (visible && !gathering) render(); }),
     ui.on("line-changed", () => render()), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
   accept(await client.store.state());
 
   return { client, openGroup, composeGroup, leave, endGathering, memories, activityRoom, startActivityRoom, confirmRoster,
-    flushDraft() { if (visible) composer.flushPending(); },
+    flushDraft() {
+      if (!visible) return true;
+      composer.flushPending();
+      const current = () => byGroup.get(selected)?.group.drafts?.[gathering ? "in_person" : "text"];
+      const draft = current(), saved = draftWrites.get(draft);
+      return saved?.then(ok => current() === draft ? ok : draftWrites.get(current()) ?? true) ?? true;
+    },
     get visible() { return visible; }, get selectedId() { return visible ? selected : ""; }, get gathering() { return gathering; },
     get unresolved() { return client.unresolved; }, get busy() { return Boolean(client.active); }, get typing() { return visible && (Boolean(composer.form.dataset.play) || composer.dirty()); },
     canCreate: () => caps().text, canGather: () => caps().gathering && feature("invite"),
@@ -875,7 +909,8 @@ export async function installGroups(host) {
       messages = visibleChat(messages);
       const last = messages.findLast(message => message.contentBlocks.length);
       return { id: group.groupId, name: group.title, members: group.members, at: Date.parse(last?.createdAt || group.createdAt) || 0, pinned: Boolean(group.pinned), muted: plan(group).muted,
-        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${last.replyAs === "voice" ? "〔语音消息〕" : messageText(last.role === "user" ? last : { ...last, contentBlocks: last.contentBlocks.slice(-1) }).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`, unread: unreadMessages(group, messages).length };
+        text: last ? `${last.role === "user" ? "我" : nameOf(last.characterId)}：${last.replyAs === "voice" ? "〔语音消息〕" : messageText(last.role === "user" ? last : { ...last, contentBlocks: last.contentBlocks.slice(-1) }).replace(/\s+/g, " ").slice(0, 60)}` : `${group.members.length} 位成员`,
+        unread: plan(group).muted ? 0 : unreadMessages(group, messages).reduce((n, m) => n + ui.inboxBubbles(m), 0) };
     }),
     rowMenu(id, anchor) {
       const group = byGroup.get(id)?.group, change = edit => attempt(async () => { await client.store.updateLocal(id, edit); await client.refresh(); });

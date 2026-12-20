@@ -120,8 +120,13 @@ export function createCharacterStage(options) {
         renderer = candidate; pending = null;
         // First frame succeeds before hiding the still-usable fallback.
         renderer.draw(0, model.snapshot(), win.devicePixelRatio || 1);
-        element.style.transition = 'opacity 200ms'; element.style.opacity = '1';
-        staticLayer.style.transition = 'opacity 200ms'; staticLayer.style.opacity = '0'; report('ready'); start(); prefetch();
+        if (!current()) return;
+        // A single actor's real still lives outside this component. Its host
+        // switches it off in onStatus, in the same paint as the opaque canvas.
+        const transition = options.externalStill ? 'none' : 'opacity 200ms';
+        element.style.transition = staticLayer.style.transition = transition;
+        element.style.opacity = '1'; staticLayer.style.opacity = '0';
+        report('ready'); start(); prefetch();
       } catch (error) {
         if (current()) fallback(failureReason(error));
         else { candidate?.dispose(); element?.remove(); }

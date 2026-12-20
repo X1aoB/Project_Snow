@@ -1,7 +1,7 @@
 // 设置、用量和收藏夹的外框，以及几页简单的设置。重一点的页面各有自己的文件，点到才加载。
 import { h, icon, loadOptionalModule, ask, sheet, toast, segmented, loadStyles, dayLabel } from "/ui/dom.js";
 import { door, face, group, row, toggle } from "/ui/parts.js";
-import { closeLine, providerName, useModel } from "/ui/line.js";
+import { closeLine, hostedPhone, KEEP, phoneLetters, providerName, useModel } from "/ui/line.js";
 import { loadFeed, markUpdateRead, published } from "/ui/feed.js";
 import { documentTitle, openDocument } from "/ui/legal.js";
 import { groupWritingOn, notificationsOn, notificationsReady, setGroupWriting, setNotifications, setWriting, writingOn } from "/ui/news.js";
@@ -15,6 +15,87 @@ const save = action => async next => { try { return await action(next) !== false
 const left = time => { const hours = (time - Date.now()) / 3600000; return hours > 36 ? `还剩 ${Math.round(hours / 24)} 天` : hours > 1 ? `还剩 ${Math.round(hours)} 小时` : "快到期了"; };
 
 // ---------- 通讯线路 ----------
+const expiryText = time => new Date(time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+let hostedExpiry;
+
+function hostedControl(host) {
+  const title = h("b", {}, "账号托管 · 正在核对"), note = h("small", { role: "status" }, "后台使用默认关闭。");
+  const action = h("button.btn.sm", { disabled: true }, "查看状态");
+  const control = h("div.sr", {}, h("div", {}, title, note), action);
+  let busy = false;
+  const confirm = async () => control.isConnected && await ask({ title: "允许后台使用托管线路？",
+    note: "最长 2 小时，不自动续期。仅限这台手机本次登录的当前托管线路。每封来信调用一次模型，费用由你的厂商收取。仍需单独开启手机的后台主动来信。可在这里随时停止。",
+    action: "确认费用并允许", cancel: "先不开" }) && control.isConnected;
+  function paint(label, detail, button, operation) {
+    title.textContent = label;
+    note.textContent = detail;
+    action.textContent = button;
+    action.disabled = false;
+    action.onclick = () => void update(operation);
+  }
+  async function update(operation) {
+    if (busy) return;
+    clearTimeout(hostedExpiry);
+    busy = action.disabled = true;
+    action.setAttribute("aria-busy", "true");
+    try {
+      const api = await loadOptionalModule("/modules/hosted-phone.mjs");
+      if (operation && !control.isConnected) return;
+      if (operation === "stop") {
+        await api.stopHosted(host);
+        paint("账号托管 · 已停止", "已停止后台恢复这条线路。前台主动消息可在「聊天」里关闭。", "允许 2 小时", "start");
+        return;
+      }
+      const status = await api.hostedStatus(host, operation === "start" ? confirm : null);
+      if (!control.isConnected) return;
+      if (status.expires) {
+        paint("账号托管 · 本次已允许", "最晚到 " + expiryText(status.expires) + "，不自动续期。每封调用一次模型，可能产生费用。", "停止授权", "stop");
+        hostedExpiry = setTimeout(() => {
+          if (control.isConnected && !busy)
+            paint("账号托管 · 许可已到期", "需要继续时请手动确认。", "查看状态", null);
+        }, Math.max(0, status.expires - Date.now()));
+      } else if (status.reason) {
+        paint("账号托管 · 后台使用未开启", "请检查本机存储、托管型号和「她们主动发消息」开关，再查看状态。", "查看状态", null);
+      } else {
+        paint("账号托管 · 后台使用未开启", "仅本机本次登录可用。每封调用一次模型，可能产生费用。到期需手动确认。", "允许 2 小时", "start");
+      }
+    } catch (error) {
+      const reason = error.message === "record_session_changed" ? "登录、线路或免打扰设置已变化，请重新检查。"
+        : error.message === "expired" ? "确认已过期，请重新检查。"
+        : error.message === "time_zone" ? "未能确认本机时区，请检查手机设置。"
+        : "未确认服务器状态，请检查网络后重查。";
+      paint("账号托管 · 状态待确认", reason + "暂不想收到来信可先关闭手机的后台开关。", "重新检查", null);
+    } finally {
+      busy = false;
+      action.removeAttribute("aria-busy");
+    }
+  }
+  void update();
+  return control;
+}
+
+// Native permission is per plan. Never infer its state from the line grant.
+function letterAccess(host, ready, hosted, codex, permit) {
+  const { state } = host, term = KEEP.find(([id]) => id === state.credentialRetention && id !== "tab")?.[1];
+  const local = ready && !hosted && !codex && term;
+  const expiry = Math.min(state.credentialExpiresAt, Date.parse(permit?.expiresAt));
+  const status = !signedIn(host) ? "请先登录" : !ready ? "还没有接通线路"
+    : hosted ? "账号托管，后台任务无法恢复" : codex ? "Codex 订阅，后台任务无法恢复"
+    : !local ? "只这一次，后台任务无法恢复" : "本机线路 · 保存 " + term;
+  const help = !signedIn(host) ? "在「设置 → 账号与记录」登录，无需开启云记录。"
+    : !local ? "要在锁屏后继续尝试来信，接通时请勾选「记住」，取消「加密存到我的账号」。保存时限可在「高级」调整。"
+    : !state.storageAvailable ? "本机存储不可用，后台任务无法恢复。"
+    : !writingOn(host) ? "「她们主动发消息」已关闭。"
+    : permit?.enabled && permit.duration !== "tab" && expiry > Date.now()
+      ? "本次来信许可最晚到 " + expiryText(expiry) + "。每次最长 7 天，后台不会续期。"
+      : "暂无可恢复的来信许可。请在前台检查「她们主动发消息」，线路到期后需自行重新接通。";
+  return group("后台主动来信", ready && hosted && signedIn(host) && hostedPhone(host) ? hostedControl(host) : row(status, help),
+    signedIn(host) ? door("她们主动发消息", writingOn(host) ? "开 · 聊天设置" : "关 · 聊天设置", () => host.go("page", "chat"))
+      : door("账号与记录", "去登录", () => host.go("page", "account")),
+    row("我的 → 手机通知与应用更新", "先检查「常驻后台提醒」，开启后再看「后台主动来信」。需单独确认费用，也可选「关闭后台主动来信」。计划、免打扰、网络和系统限制都会影响送达。"),
+    door("去我的", "", () => host.go("page", "me")));
+}
+
 async function openModels(host, redraw) {
   const { pickModel } = await import("/ui/model-picker.js");
   await pickModel(host, async model => {
@@ -23,22 +104,28 @@ async function openModels(host, redraw) {
     redraw();
   });
 }
-function linePage(host, redraw) {
+async function linePage(host, redraw) {
   if (host.state.config?.offline_preview) return [
     h("h1", { tabIndex: -1 }, "通讯线路"),
     group("本机前瞻", row("已接通演示线路", "回复由本机模拟，无需填写 Key，不会产生模型费用。"),
       row("记录留在这台电脑", "登录、验证码和云端记录都在独立的本机环境里演示。请使用虚构的邮箱和测试密码。"))];
+  const phone = phoneLetters(host), logic = phone && await host.logic();
   const { state } = host, ready = host.configured(), demo = state.credential === host.constants.LOCAL_DEMO_SESSION, hosted = state.credential.startsWith(host.constants.ACCOUNT_LINE), codex = state.provider === host.constants.SUBSCRIPTION_PROVIDER;
+  const unfinished = !ready && state.credential && !demo && !codex && !state.model;
   const name = demo ? "本机演示" : state.provider === host.constants.RELAY_PROVIDER ? `中转站 ${state.relayHost}` : providerName(host, state.provider), relay = state.config.providers.some(item => item.provider_id === host.constants.RELAY_PROVIDER);
   const where = hosted ? ["加密存在你的账号里", `换设备登录就能用，${left(state.credentialExpiresAt)}，到期自动删除。`] : state.credentialRetention === "tab" ? ["只在这个标签页", "关掉标签页就断开，服务器不存。"] : ["加密凭证存在这个浏览器里", `${left(state.credentialExpiresAt)}，服务器不存。`];
   return [h("h1", { tabIndex: -1 }, "通讯线路"), h("p", {}, "角色的回复经由你自己的 AI 厂商账户生成，费用由厂商直接向你收取。"),
     h("section.grp.card", {}, icon("line"), h("div", {}, h("b", {}, ready ? name : "线路还没有接通"), h("small", {}, demo ? "聊天使用模拟回复。接入自己的 API 后切换为真实模型。" : ready ? `已接通，${left(state.credentialExpiresAt)} · ${state.model}` : "两步就好")),
       h(ready && !demo ? "button.btn.sm" : "button.btn.primary", { onclick: () => void host.openConnect() }, demo ? "接入 API" : ready ? "换一条线路" : "接通线路"),
-      ready && !demo ? h("button.btn.sm.danger", { onclick: async () => {
-        if (!await ask({ title: "断开线路？", note: "断开后不能聊天，聊天记录不受影响。", action: "断开", danger: true })) return;
+      (ready && !demo) || unfinished ? h("button.btn.sm.danger", { onclick: async () => {
+        const session = state.account?.session_id, line = state.credential;
+        if (!await ask({ title: "断开线路？", note: hosted ? "同时删除账号里托管的 Key，其他设备也无法再用它。聊天记录不受影响。" : "断开后不能聊天，聊天记录不受影响。", action: "断开", danger: true })) return;
+        if (state.changingAccount || session !== state.account?.session_id || line !== state.credential) return;
         try { toast(await closeLine(host)); } catch { toast("没有断开，请再试一次。"); }
         redraw();
       } }, "断开") : null),
+    unfinished ? group("还没有选择型号", row(where[0], "已按接通时的选择保留线路。可点「断开」撤销。")) : null,
+    phone && !demo ? letterAccess(host, ready, hosted, codex, logic.proactive?.preferences()) : null,
     ready && !demo && !codex ? group("型号", row(state.model, "仅显示可用的对话模型，随时可以切换。", h("button.btn.sm", { onclick: () => void openModels(host, redraw) }, "换一个"))) : null,
     ready && !demo && !codex ? group("API Key 存在哪里", row(where[0], where[1]), hosted || !host.state.config.accounts?.enabled ? null : row("想换设备不用重填？", signedIn(host) ? "重新接通一次，勾选「加密存到我的账号」。" : "登录后重新接通一次，就能加密存到你的账号。", h("button.btn.sm", { onclick: () => signedIn(host) ? void host.openConnect() : host.go("page", "account") }, signedIn(host) ? "重新接通" : "去登录"))) : null,
     relay || host.subscription.enabled() ? group("其他接入方式", relay ? door("中转站", "", () => void host.openConnect({ relay: true })) : null, host.subscription.enabled() ? door("Codex 订阅", codex && ready ? "正在使用" : "", () => void import("/ui/codex.js").then(module => module.openCodex(host))) : null) : null];
@@ -93,6 +180,7 @@ async function chatPage(host, redraw) {
     group("日期", row("新的一天怎么聊", "单聊、群聊和小聚都适用，按香港时间 0 点换天。记忆、关系和约定一直保留。", segmented("新的一天怎么聊", [["start_today", "从今天开始"], ["continue_previous", "接着昨天聊"]], state.dayContinuityPreference, save(async next => { state.dayContinuityPreference = next; await host.saveConversationPreferences(); host.renderTimeline({ preserveScroll: true }); })))),
     group("主动发消息",
       proactive ? row("她们主动发消息", `空闲时，任意两小时内最多 3 位不同的角色来找你，至少相隔 30 分钟。${state.config?.accounts?.enabled ? "登录后各设备共用次数。" : ""}${offline ? "这里使用本机模拟。" : "每条调用一次线路。"}`, toggle("她们主动发消息", writingOn(host), save(next => setWriting(host, next)))) : null,
+      phoneLetters(host) ? row("后台主动来信", (hostedPhone(host) ? "登录后可为托管线路单独授权 2 小时，或使用本机有时限的线路。" : "需要登录并使用本机有时限的线路。") + "在「手机通知与应用更新」单独确认费用或关闭。只允许通知或开启「来信到时提醒」不会开启后台调用。", h("button.btn.sm", { onclick: () => host.go("page", "line") }, "查看线路")) : null,
       groups && state.config?.group_chat?.features?.proactive ? row("群里主动说话", "空闲时她们会自己找话题聊。在群资料里单独设间隔。所有群每天合计最多 2 轮，至少相隔 30 分钟。每轮最多 3 人发言，最多调用 4 次聊天线路，可能产生费用。", toggle("群里主动说话", speaking, save(next => setGroupWriting(host, next)))) : null,
       proactive || state.config?.group_chat?.features?.proactive ? row("主动消息免打扰", quietSummary(host),
         h("button.btn.sm", { onclick: () => editQuietHours(host, redraw) }, "调整时段")) : null,
@@ -129,7 +217,8 @@ async function viewPage(host) {
       row("动态效果", "系统开启「减少动态」时自动减弱。", segmented("动态效果", [["auto", "完整"], ["light", "轻量"], ["off", "关闭"]], motion, next => { host.localPreferences.setItem("project-snow-public:motion", next); host.applyMotionPreference(); }))),
     group("通知",
       drawOffered(host) ? door("角色声音", privateVoice(host) ? "已导入的百炼音色" : "百炼 Key、给她抽声音", () => host.go("page", "voices")) : null,
-      row("系统通知", notificationsReady() ? "页面在后台时，她来消息或约定到点会通知你，只显示是谁，不显示内容。" : "这个浏览器不支持系统通知。", toggle("系统通知", notificationsOn(host), save(next => setNotifications(host, next)), { disabled: !notificationsReady() })))];
+      phoneLetters(host) ? row("手机通知与应用更新", "在手机应用的同名入口管理通知和后台主动来信。允许通知不会自动开启后台调用。", h("button.btn.sm", { onclick: () => host.go("page", "chat") }, "聊天设置")) : null,
+      phoneLetters(host) && !notificationsReady() ? null : row("系统通知", notificationsReady() ? "页面在后台时，她来消息或约定到点会通知你，只显示是谁，不显示内容。" : "这个浏览器不支持系统通知。", toggle("系统通知", notificationsOn(host), save(next => setNotifications(host, next)), { disabled: !notificationsReady() })))];
 }
 
 // ---------- 隐私与关于 ----------
@@ -179,6 +268,9 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
   if (!listening) {
     listening = true;
     for (const type of ["account-changed", "line-changed", "cloud-changed", "voices-changed"]) host.on(type, () => { if (REDRAWN_BY[shown.name]?.includes(type)) shown.redraw(); });
+    host.on("proactive-changed", () => {
+      if (shown.name === "line" && phoneLetters(host) && !host.state.credential.startsWith(host.constants.ACCOUNT_LINE)) shown.redraw();
+    });
   }
   const statistics = document.getElementById("snow-statistics-settings-host"), item = id => h("button", { "aria-current": id === name ? "page" : null, onclick: () => host.go("page", id, { replace: true }) }, icon(PAGES[id][0]), nameOf(host, id));
   // Signing in, or the first answer of the server, can add a page.

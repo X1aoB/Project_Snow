@@ -8,6 +8,17 @@ export const KEEP = [["tab", "只这一次"], ["2h", "2 小时"], ["24h", "1 天
 export const initialTerm = (policy, signedIn) => signedIn && policy?.options.includes("30d") ? "30d" : policy?.options.includes("7d") ? "7d" : "tab";
 export const providerName = (host, id) => NAMES[id] || host.state.config?.providers?.find(item => item.provider_id === id)?.display_name || id;
 
+export function phoneLetters(host) {
+  const config = host.state.config;
+  return host.phoneLetters && window.top === window && window.SnowPhone?.letterWorker !== true &&
+    config?.accounts?.enabled && config.proactive_messages?.enabled && config.proactive_messages.letters?.enabled &&
+    !config.offline_preview && !config.local_connected && !config.simulated_review;
+}
+export function hostedPhone(host) {
+  const feature = host.state.config?.proactive_messages?.letters?.hosted;
+  return phoneLetters(host) && feature?.enabled === true && feature.notice_version === "phone-letter-cost-1" && feature.duration === "2h";
+}
+
 /** The model list of the line in use. Nothing here is billed. */
 export async function listModels(host, signal) {
   const { provider, credential } = host.state;
@@ -29,6 +40,16 @@ export function validChatModel(name) {
 export async function openLine(host, { provider, key, base = "", retention = "tab", account = false, hosting = "" }, { signal, container }) {
   const { state } = host, replacing = state.credentialRetention !== "tab" && !account, policy = host.retentionPolicy();
   const keep = policy?.options.includes(retention) ? retention : "tab";
+  if (!account && state.credential.startsWith(host.constants.ACCOUNT_LINE) && hostedPhone(host)) {
+    const session = state.account?.session_id, previous = state.credential;
+    const { stopHosted } = await import("/modules/hosted-phone.mjs");
+    signal.throwIfAborted();
+    if (session !== state.account?.session_id || previous !== state.credential) throw Error("record_session_changed");
+    try { await stopHosted(host); }
+    catch { throw Error("hosted_stop_failed"); }
+    signal.throwIfAborted();
+    if (session !== state.account?.session_id || previous !== state.credential) throw Error("record_session_changed");
+  }
   // Revoking ends every kept credential of this visitor, so it has to happen before a new one exists.
   if (replacing) host.clearCredential();
   if (replacing || host.localPreferences.getItem("project-snow-public:byok-revoke")) await revokeBeforeIssue(host.api, host.localPreferences, keep !== "tab", replacing);

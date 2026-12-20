@@ -138,7 +138,7 @@ handle @private_files {
 			'/official/media/stage/fenny.json', '/official/media/stage/fenny.webp',
 			'/official/media/stage/mia.json', '/official/media/stage/mia.webp',
 			'/official/media/stage/tess.json', '/official/media/stage/tess.webp',
-			'/downloads/android/current.json', '/downloads/android/Xiaoji-2.0.0-9.apk'
+			'/downloads/android/current.json', '/downloads/android/Xiaoji-2.0.0-9.apk', '/downloads/android/Xiaoji-2.0.0-10.apk'
 		]`
 		respond @unlisted 404
 		@document path /official/
@@ -160,6 +160,9 @@ handle @private_files {
 		header @webp Content-Type image/webp
 		@feed path /downloads/android/current.json
 		header @feed Content-Type application/json
+		request_header -Range
+		request_header -If-Range
+		header >Accept-Ranges none
 		file_server {
 			disable_canonical_uris
 			pass_thru

@@ -23,7 +23,7 @@ from .voice_marks import speaking
 from .public_contracts import (LetterRequest, ProactiveConsentRequest, ProactiveMessageRequest,
                                ProactivePreferenceRequest, StatePayload)
 from .public_knowledge import CharacterIdentityCatalog
-from . import speech_time
+from . import hosted_letters, speech_time
 from .public_providers import ProviderRequestError, provider_spec, relay_provider_spec, simple_completion
 from .public_security import PublicSecurityError, verify_state
 from .proactive_store import LETTER_GAP, LETTER_LIMIT, VISIT
@@ -48,7 +48,8 @@ def proactive_config(settings):
             "recovery_only": True,
             "letters": {"enabled": enabled, "notice_version": LETTER_NOTICE_VERSION, "max_per_visit": LETTER_LIMIT,
                         "minimum_gap_minutes": LETTER_GAP // timedelta(minutes=1),
-                        "hours_between_visits": VISIT // timedelta(hours=1)}}
+                        "hours_between_visits": VISIT // timedelta(hours=1),
+                        **({"hosted": hosted_letters.config(settings)} if settings.accounts_v1 else {})}}
 
 
 def _error(code, status=422):
@@ -193,9 +194,12 @@ class ProactiveMessageService:
         # excerpt, including when that persona is absent or still under review.
         return json.dumps(address, ensure_ascii=False) + "\n" + profile
 
-    async def generate(self, payload, brief, spec, api_key, *, on_publication):
+    async def generate(self, payload, brief, spec, api_key, *, on_publication, hosted=None):
         character = next(item for item in MVP_CHARACTERS if item.character_id == payload.character_id)
         profile = await asyncio.to_thread(self._tone_reference, payload.character_id)
+        if hosted and not await hosted.valid():
+            return {"status": "failed", "content_blocks": [], "model_called": False,
+                    "usage": {"provider_calls": 0, "total_tokens": None}, "terminal_error": "invalid_proactive_authorization"}
         if isinstance(payload, LetterRequest) and speech_time.quiet_now():
             return {"status": "failed", "content_blocks": [], "model_called": False,
                     "usage": {"provider_calls": 0, "total_tokens": None}, "terminal_error": "proactive_quiet"}
@@ -239,6 +243,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                              active_leases, open_credential):
     service = ProactiveMessageService(settings, chat_service, get_dialogue_service, provider_http)
     app.state.proactive_message_service = service
+    hosted_letters.install(app, settings, async_store)
 
     async def session(payload, request):
         spec = provider_spec(payload.provider, settings.enabled_providers)
@@ -266,7 +271,9 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
 
     @app.post("/public/v2/proactive/preference")
     async def proactive_preference(request: Request, payload: ProactivePreferenceRequest):
-        await async_store.call("set_proactive_preference", request.state.subject_hash, payload.channel, payload.enabled)
+        account = getattr(request.state, "account", None)
+        await async_store.call("set_proactive_preference", request.state.subject_hash, payload.channel, payload.enabled,
+                               account_id=account.account_id if account else None)
         return {"channel": payload.channel, "enabled": payload.enabled}
 
     async def require_enabled(subject, *channels):
@@ -280,10 +287,11 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             day=pending.schedule_date, rendezvous_id=payload.rendezvous_id,
             character_id=payload.character_id, expires=_retention(pending.schedule_date))
 
-    async def claim_letter(cache_id, subject, digest, payload, _presence):
+    async def claim_letter(cache_id, subject, digest, payload, _presence, *, hosted=None):
         day = _day()
         return await async_store.call("claim_letter", cache_id, subject, digest, day=day,
-            character_id=payload.character_id, expires=_retention(day))
+            character_id=payload.character_id, expires=_retention(day),
+            check_hosted=hosted.check if hosted else None)
 
     reminder = Kind("proactive_reminder", "single", service.prepare, claim_reminder, service.reminder_brief)
     letter = Kind("letter", "letter", service.prepare_letter, claim_letter, service.letter_brief, background=True)
@@ -365,16 +373,25 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             raise _error("request_result_unavailable", 410)
         if not proactive_config(settings)["enabled"]:
             raise _error("proactive_messages_disabled", 503)
+        hosted = None
+        credentials = payload
         try:
-            spec, claims, effort = await session(payload, request)
-            raw = _verify(settings, payload.consent_token, _CONSENT_DOMAIN, 2048)
-            scope = consent_scope(payload, subject)
-            if (raw.get("schema_version") != "public-proactive-consent-1"
-                    or raw.get("effective_effort") != effort
-                    or any(not hmac.compare_digest(json.dumps(raw.get(key), sort_keys=True), json.dumps(value, sort_keys=True))
-                           for key, value in scope.items())
-                    or type(raw.get("expires_at")) is not int or raw["expires_at"] <= int(datetime.now(UTC).timestamp())):
-                raise PublicSecurityError("Proactive consent scope mismatch")
+            if payload.consent_token.startswith(hosted_letters.PREFIX):
+                if kind is not letter or not app.state.account_gate:
+                    raise PublicSecurityError("Wrong consent purpose")
+                hosted = hosted_letters.HostedLetters(settings, app.state.account_gate, request)
+                credentials = await hosted.open(payload)
+                spec, claims, effort = await session(credentials, request)
+            else:
+                spec, claims, effort = await session(payload, request)
+                raw = _verify(settings, payload.consent_token, _CONSENT_DOMAIN, 2048)
+                scope = consent_scope(payload, subject)
+                if (raw.get("schema_version") != "public-proactive-consent-1"
+                        or raw.get("effective_effort") != effort
+                        or any(not hmac.compare_digest(json.dumps(raw.get(key), sort_keys=True), json.dumps(value, sort_keys=True))
+                               for key, value in scope.items())
+                        or type(raw.get("expires_at")) is not int or raw["expires_at"] <= int(datetime.now(UTC).timestamp())):
+                    raise PublicSecurityError("Proactive consent scope mismatch")
             prepared = kind.prepare(payload, subject)
         except (PublicSecurityError, ValueError) as exc:
             raise _error("invalid_proactive_authorization") from exc
@@ -388,8 +405,11 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             # Queueing can cross midnight or credential/consent expiry. Check
             # the exact same signed scope again immediately before admission.
             try:
-                spec, claims, effort = await session(payload, request)
-                if raw["expires_at"] <= int(datetime.now(UTC).timestamp()) or raw.get("effective_effort") != effort:
+                spec, claims, effort = await session(credentials, request)
+                if hosted:
+                    if not await hosted.valid():
+                        raise PublicSecurityError("Phone consent expired while queued")
+                elif raw["expires_at"] <= int(datetime.now(UTC).timestamp()) or raw.get("effective_effort") != effort:
                     raise PublicSecurityError("Proactive consent expired while queued")
                 prepared = kind.prepare(payload, subject)
             except (PublicSecurityError, ValueError) as exc:
@@ -397,7 +417,8 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
             await require_enabled(subject, kind.channel)
             if kind.background and speech_time.quiet_now():
                 raise _error("proactive_quiet", 409)
-            status, _ = await kind.claim(cache_id, subject, digest, payload, prepared)
+            options = {"hosted": hosted} if hosted else {}
+            status, _ = await kind.claim(cache_id, subject, digest, payload, prepared, **options)
             if status == "existing":
                 existing = await lookup()
                 if existing is not None:
@@ -414,7 +435,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
                 publication_started = True
             try:
                 generated = await service.generate(payload.model_copy(update={"reasoning_effort": effort}),
-                    lambda: kind.brief(payload, prepared), spec, str(claims["api_key"]), on_publication=mark_publication)
+                    lambda: kind.brief(payload, prepared), spec, str(claims["api_key"]), on_publication=mark_publication, **options)
             except SubscriptionError as exc:
                 generated = {"status": "unknown" if exc.submitted else "failed", "content_blocks": [],
                     "usage": {"provider_calls": 1 if exc.submitted else 0, "total_tokens": None},

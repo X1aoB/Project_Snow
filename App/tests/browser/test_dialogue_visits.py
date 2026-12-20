@@ -73,7 +73,7 @@ def test_reloading_an_inflight_visit_only_recovers_the_original_request(visitor)
     assert len(calls) == 2
 
 
-def test_letter_or_a_new_day_cannot_turn_a_channel_switch_into_a_visit(visitor, site):
+def test_return_after_another_visit_and_explicit_letter_visit_each_greet_but_a_new_day_does_not(visitor, site):
     me = visitor(phone=True)
     page = preview(me)
     calls, _ = arrivals(me)
@@ -99,7 +99,7 @@ def test_letter_or_a_new_day_cannot_turn_a_channel_switch_into_a_visit(visitor, 
         host.currentThread().messages.some(m=>m.source==='letter')""", FENNI)
     assert site.count("letter") == 1
     change(me, "in_person")
-    assert len(calls) == 2
+    assert len(calls) == 3  # The previous face-to-face visit was with someone else.
     change(me, "text")
     page.reload()
     me.started()
@@ -109,13 +109,14 @@ def test_letter_or_a_new_day_cannot_turn_a_channel_switch_into_a_visit(visitor, 
     page.locator(f'#timeline [data-message-menu="{menu}"]').click()
     page.get_by_role("menuitem", name="去找她").click()
     me.until("return !host.busy() && host.currentThread().channel === 'in_person'")
-    assert len(calls) == 3
+    assert len(calls) == 4
     change(me, "text")
     me.run("""const t = host.currentThread(); t.localDayKey = '2001-01-01';
         host.state.dayContinuityPreference = 'start_today'; window.oldSegment = t.conversationSegmentId""")
     change(me, "in_person")
     assert me.run("return oldSegment !== host.currentThread().conversationSegmentId")
-    assert len(calls) == 3
+    assert len(calls) == 4
+    assert len({request_id for request_id, _ in calls}) == 4
 
 
 @pytest.mark.parametrize("kind,finished,owner,remain", [

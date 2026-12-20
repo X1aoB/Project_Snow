@@ -38,8 +38,6 @@
     <link rel="modulepreload" href="/modules/character-stage/framing.mjs" />
     <link rel="modulepreload" href="/ui/account-space.js" />
     <link rel="modulepreload" href="/modules/character-stage/wardrobe-source.mjs" />
-    <link rel="preload" href="/public/v1/config" as="fetch" crossorigin="anonymous" />
-    <link rel="preload" href="/public/v1/characters" as="fetch" crossorigin="anonymous" />
     <script type="module" async src="/modules/first-screen.mjs"></script>
   </head>
   <body>
@@ -153,7 +151,7 @@
       </main>
 
       <div class="banners">
-        <div id="tab-session-banner" class="banner" role="status" hidden><span>另一个标签页正在使用，这里只能看。</span><button id="take-over-session" class="btn sm" type="button">在这里继续</button></div>
+        <div id="tab-session-banner" class="banner" role="status" hidden><span>暂时只读，正在恢复或另一个标签页正在使用。</span><button id="take-over-session" class="btn sm" type="button">在这里继续</button></div>
         <div id="build-update-banner" class="banner" role="status" hidden><span id="build-update-copy">有新版本，更新前会先保存草稿。</span><button id="apply-build-update" class="btn sm primary" type="button">更新</button><button id="dismiss-build-update" class="ib plain" type="button" aria-label="稍后更新"><svg class="i" aria-hidden="true"><use href="#i-x" /></svg></button></div>
         <div id="system-banner" class="banner" role="status" hidden></div>
       </div>

@@ -235,6 +235,12 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
       draw(dt, snapshot, dpr = globalThis.devicePixelRatio || 1) {
         if (disposed) return;
         if(gl.isContextLost?.())throw Error('stage_context_lost');
+        // Loading can span a resize. Sample layout once at handoff, never in the frame loop.
+        const firstPortrait = !surface && !gathering && !reviewClock && framing;
+        if (firstPortrait) {
+          cssWidth = canvas.clientWidth; cssHeight = canvas.clientHeight;
+          if (!cssWidth || !cssHeight || !actors.size) throw Error('stage_surface_unavailable');
+        }
         surface = plan(dpr); memory = surface.memory;
         if (canvas.width !== surface.width || canvas.height !== surface.height) { canvas.width = surface.width; canvas.height = surface.height; }
         const [width, height] = cssSize();
@@ -323,6 +329,8 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
               if(oldBones)reactionModule.restoreReactionBones(oldBones);
             }
         }
+        if (firstPortrait && (gl.isContextLost() || !gl.drawingBufferWidth || !gl.drawingBufferHeight ||
+            gl.getError() !== gl.NO_ERROR)) throw Error('stage_draw_failed');
       },
       setTrackAnimation(characterId, track, name, loop = true) {
         const actor = actors.get(characterId);

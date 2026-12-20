@@ -625,7 +625,17 @@ class PublicAPITests(TestCase):
         waiting_state = verify_state(self.settings, state_event["state_package"])
         self.assertIn(character.character_id, waiting_state["pending_rendezvous"])
 
-        with patch("backend.snow_app.public_service.secrets.randbelow", return_value=1):
+        # Both arrivals are noticed under the default policy. They are separate
+        # model turns from the text invitation above.
+        welcome = {
+            "answer": "你来了。",
+            "content_blocks": [{"type": "speech", "text": "你来了。"}],
+            "response_adjustments": [],
+            "usage": {"total_tokens": 3},
+        }
+        with patch("backend.snow_app.public_service.secrets.randbelow", return_value=1), patch.object(
+            service.mvp, "chat", return_value=welcome.copy()
+        ) as greet:
             arrived = self.client.post(
                 "/public/v1/presence/arrival",
                 headers={"Origin": "http://testserver"},
@@ -639,6 +649,8 @@ class PublicAPITests(TestCase):
                 },
             )
         self.assertEqual(arrived.status_code, 200)
+        self.assertEqual(greet.call_count, 1)
+        self.assertTrue(arrived.json()["reaction"])
         self.assertEqual(arrived.json()["movement_status"]["status"], "joined")
         self.assertIsNone(arrived.json()["pending_rendezvous"])
         joined_state = verify_state(self.settings, arrived.json()["state_package"])
@@ -662,7 +674,9 @@ class PublicAPITests(TestCase):
         self.assertEqual(transitioned.status_code, 200)
         self.assertEqual(transitioned.json()["movement_status"]["status"], "joined")
         self.assertIsNone(transitioned.json()["pending_rendezvous"])
-        with patch("backend.snow_app.public_service.secrets.randbelow", return_value=1):
+        with patch("backend.snow_app.public_service.secrets.randbelow", return_value=1), patch.object(
+            service.mvp, "chat", return_value=welcome.copy()
+        ) as greet:
             reacted = self.client.post(
                 "/public/v1/presence/arrival",
                 headers={"Origin": "http://testserver"},
@@ -676,6 +690,8 @@ class PublicAPITests(TestCase):
                 },
             )
         self.assertEqual(reacted.status_code, 200)
+        self.assertEqual(greet.call_count, 1)
+        self.assertTrue(reacted.json()["reaction"])
         self.assertTrue(reacted.json()["scene_state"]["co_located"])
         self.assertEqual(
             reacted.json()["movement_status"]["status"],

@@ -4,6 +4,7 @@ import { daysUntil, loadFeed, unreadUpdate } from "/ui/feed.js";
 import { allowGroupSpeech, groupSpeechAllowed, saveSpeechChoice, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
 
 import { installPhoneInvitation } from "/modules/phone-invitation.mjs";
+import { freeToWrite, whoMightWrite, letterHistory } from "/modules/letter-choices.mjs";
 import { invitationWake } from "/modules/invitation-wake.mjs";
 import { MINUTE, delayMinutes, invitationTime, nextInvitation } from "/modules/proactive-clock.mjs";
 
@@ -53,31 +54,19 @@ export async function setNotifications(host, on) {
   await host.saveUiPreferences({ viewPreferences: { ...host.state.featurePreferences?.viewPreferences, notify: on } });
   return true;
 }
-function notify(host, text, open) {
+function notify(host, text, open, tag = text) {
   if (!document.hidden || !notificationsOn(host) || quiet(host)) return;
   try {
-    const note = new Notification("小吉终端", { body: text, tag: text, icon: "/shared/brand/xiaoji-icon-192.png" });
-    note.onclick = () => { window.focus(); note.close(); open(); };
+    const session = host.state.account?.session_id;
+    const note = new Notification("小吉终端", { body: text, tag, icon: "/shared/brand/xiaoji-icon-192.png" });
+    note.onclick = () => {
+      note.close();
+      if (session === host.state.account?.session_id && !host.state.changingAccount) { window.focus(); open(); }
+    };
   } catch { /* Some phones only allow notifications from an installed app. */ }
 }
 
 // ---------- 有空时，偶尔来找你 ----------
-function freeToWrite(host, id, now = Date.now(), presence = host.worldPresence(), here = host.here()) {
-  // They may move or start chatting while we are looking up the shared schedule.
-  const location = presence[id]?.location;
-  const last = host.state.threads.get(id)?.messages.at(-1)?.createdAt || 0;
-  return Boolean(location && location !== here && !host.signedPendingRendezvous(id).value &&
-    !host.unread(id) && now - last > 2 * 3600000);
-}
-/** Whoever has been talking to the visitor lately is likelier to write; anybody may. */
-function whoMightWrite(host, now = Date.now()) {
-  const here = host.here(), presence = host.worldPresence();
-  return host.state.characters.map(({ character_id: id }) => {
-    const last = host.state.threads.get(id)?.messages.at(-1)?.createdAt || 0, days = last ? (now - last) / 86400000 : Infinity;
-    const free = freeToWrite(host, id, now, presence, here);
-    return { id, order: free ? Math.random() ** (1 / (days < 3 ? 6 : days < 14 ? 3 : last ? 1.5 : 1)) : -1 };
-  }).filter(item => item.order >= 0).sort((a, b) => b.order - a.order).map(item => item.id);
-}
 let writing = false, recovered = null;
 
 // Check only while the user can receive it. The native background reader never calls this.
@@ -97,7 +86,8 @@ export async function letters(host, proactive, reserve) {
   const current = () => !host.state.changingAccount && !host.state.staleProactiveWorld
     && account?.session_id === host.state.account?.session_id && historyEpoch === host.state.historyEpoch
     && credential === host.state.credential && writingOn(host) && host.configured() && host.state.writerOwned;
-  const active = () => current() && foreground(host) && navigator.onLine !== false && !quiet(host) && !interrupted(host);
+  const active = () => current() && foreground(host) && (!host.phoneLetters || document.hasFocus()) &&
+    navigator.onLine !== false && !quiet(host) && !interrupted(host);
   if (writing || activeChecks.has(host) || !limits?.enabled || !active()) return;
   writing = true;
   const planned = nextAt => { if (current()) host.emit("letter-planned", { nextAt }); };
@@ -114,6 +104,21 @@ export async function letters(host, proactive, reserve) {
     }
     const before = await host.storeGet("app_state", VISIT), nextAt = nextInvitation(before);
     if (!active()) return;
+    // A worker may have closed after the paid claim but before receiving its receipt.
+    // Never turn the same overdue deadline into a second foreground generation.
+    if (before?.phone?.planId && before.phone.at === before.nextAt) {
+      const key = "letter_request_v1:" + before.phone.planId;
+      const attempted = await host.storeGet("app_state", key);
+      if (!active()) return;
+      if (attempted?.letter) {
+        if (["pending", "unknown"].includes(attempted.status)) {
+          await proactive.recoverLetters();
+          if (!active() || ["pending", "unknown"].includes((await host.storeGet("app_state", key))?.status)) return;
+        }
+        if (active()) await plan(Date.now() + delayMinutes(6, 12));
+        return;
+      }
+    }
     if (nextAt > Date.now()) {
       if (nextAt !== before?.nextAt) await plan(nextAt);
       else planned(nextAt);
@@ -139,8 +144,7 @@ export async function letters(host, proactive, reserve) {
     const id = candidates.find(item => !schedule.recent.includes(item) && freeToWrite(host, item));
     if (!id || !schedule.remaining) return;
     const thread = await host.dbGetThread(id);
-    const history = thread.messages.filter(message => message.status === "sent" && !message.partial).slice(-6).map(message => ({
-      role: message.role, communication_channel: message.communicationChannel, content_blocks: host.wireBlocks(message.contentBlocks), created_at: new Date(message.createdAt).toISOString() }));
+    const history = letterHistory(host, thread);
     const stillEligible = () => active() && freeToWrite(host, id);
     if (!stillEligible()) return;
     const gap = Math.max(30, limits.minimum_gap_minutes || 0);
@@ -270,6 +274,16 @@ export async function startNews(host) {
     if (!host.state.account?.group_speech?.all) void groupWritingOn(host).then(on => on ? null : tell(host, "group", false)).catch(() => {});
   }
   installPhoneInvitation(host, proactive, VISIT);
+  if (host.phoneLetters) void import("/modules/phone-letters.mjs").then(({ installPhoneLetters }) =>
+    installPhoneLetters(host, {
+      busy: () => activeChecks.has(host) || interrupted(host),
+      idle: () => !writing && !activeChecks.has(host),
+      async run(check) {
+        if (writing || activeChecks.has(host)) return "busy";
+        writing = true;
+        try { return await check(); } finally { writing = false; }
+      }
+    })).catch(() => {});
   const wake = invitationWake({
     visible: () => foreground(host) && navigator.onLine !== false,
     checkLetter: reserve => letters(host, proactive, reserve),
@@ -283,13 +297,12 @@ export async function startNews(host) {
     void reminderCard(host, logic, reminder);
     notify(host, `约定到点了：和${host.characterById(reminder.characterId)?.display_name || "她"}`, () => void host.openCharacter(reminder.characterId));
   });
-  host.on("message-arrived", ({ characterId }) => notify(host, `${host.characterById(characterId)?.display_name || "她"}发来一条消息`, () => void host.openCharacter(characterId)));
-  host.on("message-saved", message => {
-    if (message.role === "assistant" && message.source === "chat" && message.status === "sent" && Date.now() - message.createdAt < 60000) notify(host, `${host.characterById(message.characterId)?.display_name || "她"}回复了你`, () => void host.openCharacter(message.characterId));
-  });
-  host.on("group-spoke", ({ groupId, characterId }) => {
-    if (!host.groups()?.speech(groupId)?.muted) notify(host,
-      `${host.characterById(characterId)?.display_name || "群友"}在「${host.groups()?.group(groupId)?.title || "群聊"}」发来一条消息`,
-      () => void host.openGroup(groupId));
+  const tags = new Map();
+  host.on("account-changed", () => tags.clear());
+  host.on("message-arrived", ({ kind, room }) => {
+    if (!document.hidden || !notificationsOn(host)) return;
+    if (!tags.has(room)) tags.set(room, crypto.randomUUID());
+    notify(host, "你有新消息，点击查看。", () => kind === "group" ? host.openGroup(room) : host.openCharacter(room),
+      tags.get(room));
   });
 }

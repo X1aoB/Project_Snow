@@ -53,7 +53,8 @@ def test_device_notices_only_for_fresh_commits_and_existing_destinations(visitor
     me = shell(visitor)
     talk(me, LIFU, "去散步好吗")
     single, = me.run("return deviceEvents")
-    assert set(single) == {"kind", "type", "id", "room", "sender", "name", "at", "reading"}
+    assert set(single) == {"kind", "type", "id", "room", "sender", "name", "at", "reading", "bubbles"}
+    assert type(single["bubbles"]) is int and single["bubbles"] == 1
     assert single["reading"] is True
     assert single["id"] == me.run("return (await host.messagesOf(value)).at(-1).id", LIFU)
     assert single["room"] == single["sender"] == LIFU and single["kind"] == "thread"
@@ -69,6 +70,7 @@ def test_device_notices_only_for_fresh_commits_and_existing_destinations(visitor
     notices = me.until("return deviceEvents.length > 1 && deviceEvents.slice(1)")
     assert len(notices) == len([row for row in saved if row["role"] == "character"])
     assert all(set(event) == set(single) and event["kind"] == "group" for event in notices)
+    assert all(type(event["bubbles"]) is int and event["bubbles"] == 1 for event in notices)
     ids = me.run("return (await host.groups().client.store.state()).messages.map(m => m.id)")
     assert all(event["id"] in ids for event in notices)
     assert me.run(BACK)

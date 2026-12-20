@@ -22,7 +22,9 @@ export function searchGroups(data, query, {groupId, favorites=false, nameOf=id=>
 
 export function unreadMessages(group, messages) {
   if(group.muted) return [];
-  return messages.filter(message=>message.groupId===group.groupId && message.role==='character' && message.seq>(group.lastReadSeq||0));
+  const earlier=new Set(group.drafts?.unreadCarry);
+  return messages.filter(message=>message.groupId===group.groupId && message.role==='character' &&
+    (message.seq>(group.lastReadSeq||0)||earlier.has(message.id)));
 }
 
 // Keep offsets in the original string (including emoji) for chips, editing and history.

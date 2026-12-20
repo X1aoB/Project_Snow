@@ -105,6 +105,11 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/letter-choices.mjs",
+      "public_url": "/modules/letter-choices.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/model-guide.js",
       "public_url": "/modules/model-guide.js",
       "required_html": false
@@ -134,11 +139,6 @@
     {
       "source": "public_frontend/modules/snow-pager.js",
       "public_url": "/modules/snow-pager.js",
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/snow-proactive-client.js",
-      "public_url": "/modules/snow-proactive-client.js",
       "required_html": false
     },
     {
@@ -334,20 +334,19 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/hosted-phone.mjs",
+      "public_url": "/modules/hosted-phone.mjs",
+      "dependencies": [
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/snow-feature-logic.js",
       "public_url": "/modules/snow-feature-logic.js",
       "dependencies": [
         "/modules/snow-reading-logic.js",
         "/modules/snow-reminder-logic.js"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/snow-feature-runtime.js",
-      "public_url": "/modules/snow-feature-runtime.js",
-      "dependencies": [
-        "/modules/proactive-clock.mjs",
-        "/modules/snow-proactive-client.js"
       ],
       "required_html": false
     },
@@ -404,6 +403,14 @@
       "dependencies": [
         "/modules/group-backup.mjs",
         "/modules/group-protocol.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/snow-proactive-client.js",
+      "public_url": "/modules/snow-proactive-client.js",
+      "dependencies": [
+        "/modules/hosted-phone.mjs"
       ],
       "required_html": false
     },
@@ -549,6 +556,25 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/phone-letters.mjs",
+      "public_url": "/modules/phone-letters.mjs",
+      "dependencies": [
+        "/modules/letter-choices.mjs",
+        "/modules/proactive-clock.mjs",
+        "/modules/snow-proactive-client.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/snow-feature-runtime.js",
+      "public_url": "/modules/snow-feature-runtime.js",
+      "dependencies": [
+        "/modules/proactive-clock.mjs",
+        "/modules/snow-proactive-client.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/privacy/privacy.js",
       "public_url": "/privacy/privacy.js",
       "dependencies": [
@@ -632,6 +658,7 @@
       "public_url": "/ui/line.js",
       "dependencies": [
         "/modules/credential-retention.js",
+        "/modules/hosted-phone.mjs",
         "/ui/turnstile.js"
       ],
       "required_html": false
@@ -907,7 +934,9 @@
       "dependencies": [
         "/modules/group-proactive.mjs",
         "/modules/invitation-wake.mjs",
+        "/modules/letter-choices.mjs",
         "/modules/phone-invitation.mjs",
+        "/modules/phone-letters.mjs",
         "/modules/proactive-clock.mjs",
         "/shared/brand/xiaoji-icon-192.png",
         "/ui/cloud.js",
@@ -933,6 +962,7 @@
       "source": "public_frontend/ui/pages.js",
       "public_url": "/ui/pages.js",
       "dependencies": [
+        "/modules/hosted-phone.mjs",
         "/modules/proactive-clock.mjs",
         "/ui/account.js",
         "/ui/codex.js",
@@ -1034,6 +1064,7 @@
         "/modules/group-client.mjs",
         "/modules/group-history.mjs",
         "/modules/group-proactive.mjs",
+        "/modules/phone-letters.mjs",
         "/modules/proactive-clock.mjs",
         "/modules/reply-pace.mjs",
         "/modules/runtime.js",

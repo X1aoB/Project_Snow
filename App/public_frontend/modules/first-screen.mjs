@@ -7,7 +7,8 @@ import { loadOptionalModule, loadStyles } from "/ui/dom.js";
 export const apiRoot = "/public/v1";
 export const publicHttp = createHttpClient(apiRoot);
 const initial = new Map();
-const read = path => publicHttp.request(path, { headers: {} });
+// An HTML fetch preload would follow a redirect before this policy runs.
+const read = path => publicHttp.request(path, { redirect: "error" });
 for (const path of ["/config", "/characters"]) {
   const task = read(path);
   task.catch(() => {}); // The consumer still handles the original error.
@@ -21,6 +22,7 @@ export function takeBootRequest(path) {
 }
 
 initial.get("/config").then(config => {
+  if (globalThis.SnowPhone?.letterWorker === true) return;
   if (config.wardrobe) {
     void loadOptionalModule("/modules/character-stage/wardrobe-source.mjs")
       .then(module => module.warmWardrobe(config)).catch(() => {});

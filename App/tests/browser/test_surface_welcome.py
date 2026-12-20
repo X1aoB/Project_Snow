@@ -1,10 +1,13 @@
 """Device tutorial, local-day home and opt-in website navigation. Synthetic visitors only."""
+from urllib.parse import urlsplit
+
 import pytest
 
 from tests.browser.site import LIFU
 from tests.browser.test_account import fill_in, register
 from tests.browser.test_device_navigation import BACK, SHELL
 from tests.browser.test_pages import PROBLEMS
+from tests.browser.test_phone_lifecycle import PHONE, app
 from tests.browser.test_preview_feedback import shot
 
 
@@ -326,11 +329,12 @@ def test_local_greeting_and_explicit_same_tab_website(visitor, site, width, app)
     assert visits == ["GET"] and not site.spent
 
 
-@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "America/Los_Angeles"])
-def test_midnight_removes_yesterdays_unread_home_preview_only(visitor, site, zone):
-    me = visitor(phone=True, timezone_id=zone)
+MIDNIGHT_ZONES = ["Pacific/Kiritimati", "America/Los_Angeles"]
+
+
+def before_midnight(me):
     me.scene_settled()
-    me.run("""const key = value, at = +new Date(2026, 1, 2, 23, 59, 50);
+    me.run("""const at = +new Date(2026, 1, 2, 23, 59, 50);
         const RealDate = Date;
         let time = at;
         window.Date = class extends RealDate {
@@ -338,25 +342,112 @@ def test_midnight_removes_yesterdays_unread_home_preview_only(visitor, site, zon
             static now(){ return time; }
         };
         document.dispatchEvent(new Event("visibilitychange"));
-        host.state.birthdayCalendar = [];
-        host.state.birthdaysToday = [];
-        const thread = await host.dbGetThread(key);
-        thread.messages = [{id:"local", role:"assistant", characterId:key, status:"sent",
-          communicationChannel:"text", createdAt:at, contentBlocks:[{type:"message",text:"synthetic-unread"}]}];
-        host.state.threads.set(key, thread);
-        host.state.featurePreferences.unread = {[key]:1};
-        host.renderHome();
         window.advance = () => {
           time += 12000;
           document.dispatchEvent(new Event("visibilitychange"));
-        };""", LIFU)
-    me.page.locator(".spot-line").wait_for()
-    assert me.page.locator(".hello p").is_visible()
+        };""")
+
+
+def stored_inbox(me):
+    # Check the actual v4 stores, not the page's in-memory fallback or normalized view.
+    return me.run("""const read = request => new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const db = await read(indexedDB.open(host.storageName("project-snow-public"), 4));
+        try {
+          const tx = db.transaction(["messages", "app_state"], "readonly");
+          const [rows, prefs] = await Promise.all([read(tx.objectStore("messages").getAll()),
+            read(tx.objectStore("app_state").get("ui_preferences"))]);
+          return [rows.filter(row => row.characterId === value), prefs?.unread?.[value] ?? 0];
+        } finally { db.close(); }""", LIFU)
+
+
+def check_midnight(me, parts):
+    p = me.page
+    posts = []
+    p.on("request", lambda r: posts.append(urlsplit(r.url).path) if r.method == "POST" else None)
+    me.run("""host.state.birthdayCalendar = [];
+        host.state.birthdaysToday = [];
+        host.renderHome();""")
+    p.locator(".spot-line").wait_for()
+    assert p.locator(".hello p").is_visible()
+    assert parts[0] in p.locator(".spot-line").inner_text()
+    assert p.locator(".hello time").inner_text() == "23:59"
+    dot = p.locator('[data-tab="list"] .tab-dot')
+    assert dot.is_visible() and dot.inner_text() == str(len(parts))
+    rows, unread = stored_inbox(me)
+    assert len(rows) == 1 and unread == len(parts)
+    assert [b["text"] for b in rows[0]["contentBlocks"]] == parts
     me.run("advance()")
     me.until("""return !document.querySelector('.hello p, .spot-line, .waiting')
         && !document.querySelector('#home-surface').textContent.includes('在等你回复')""")
-    assert me.run("""return host.unread(value) === 1 && host.state.threads.get(value).messages.length === 1""", LIFU)
+    assert p.locator(".hello time").inner_text() == "00:00"
+    assert me.run("""return host.unread(value.id) === value.n &&
+        host.state.threads.get(value.id).messages.length === 1""", {"id": LIFU, "n": len(parts)})
+    assert stored_inbox(me) == [rows, unread]
+    assert dot.is_visible() and dot.inner_text() == str(unread)
+    p.locator('[data-tab="list"]').click()
+    row = p.locator(f'#character-list [data-character="{LIFU}"]')
+    badge = row.locator(".badge")
+    badge.wait_for()
+    assert badge.inner_text() == dot.inner_text() == str(unread)
+    assert not posts
+    row.click()
+    me.scene_settled()
+    bubbles = p.locator("#timeline .assistant .content-message:visible")
+    bubbles.last.wait_for()
+    assert bubbles.all_inner_texts() == parts
+    me.until("""return !host.unread(value) &&
+        !(await host.storeGet("app_state", "ui_preferences"))?.unread?.[value]""", LIFU)
+    assert stored_inbox(me) == [rows, 0]
+    p.locator("#open-contacts").click()
+    row.wait_for()
+    assert not badge.count() and dot.is_hidden()
+    # Entering the chat may resolve its scene, never request another message.
+    assert set(posts) <= {"/public/v1/presence/resolve", "/public/v2/scene/action"}
+
+
+@pytest.mark.parametrize("zone", MIDNIGHT_ZONES)
+def test_midnight_removes_yesterdays_unread_home_preview_only(visitor, site, zone):
+    me = visitor(phone=True, timezone_id=zone)
+    before_midnight(me)
+    # Pre-source records come through the IDB reader, which defaults their source to chat.
+    me.run("""const thread = await host.dbGetThread(value);
+        await host.dbPutThread(thread);
+        await host.storePut("messages", {id:"local", role:"assistant", characterId:value, status:"sent",
+          conversationSegmentId:thread.conversationSegmentId, communicationChannel:"text",
+          createdAt:Date.now(), contentBlocks:[{type:"message",text:"synthetic-unread"}]});
+        await host.saveUiPreferences({unread:{[value]:1}}, true);""", LIFU)
+    assert "source" not in stored_inbox(me)[0][0]
+    me.run("await host.reloadHistory()")
+    assert me.run("return host.state.threads.get(value).messages[0].source", LIFU) == "chat"
+    check_midnight(me, ["synthetic-unread"])
     assert not site.spent
+
+
+@pytest.mark.parametrize("zone", MIDNIGHT_ZONES)
+def test_midnight_keeps_split_letter_badges_until_read(visitor, site, zone):
+    # Use the same post-response commit as a delivered letter. No line, permission or model call.
+    me = app(lambda **options: visitor(timezone_id=zone, **options),
+             bridge=PHONE + "SnowPhone.letterAllowed = () => false;")
+    try:
+        before_midnight(me)
+        parts = ["合成信件甲", "合成信件乙", "合成信件丙"]
+        me.run("""const request_id = crypto.randomUUID(), character_id = value.id;
+            const receipt = {key:"proactive_usage_v1:" + request_id, requestId:request_id,
+              characterId:character_id, createdAt:Date.now(), status:"completed", modelCalled:false};
+            await host.phoneLetters.commit({request_id, character_id, source:"letter", status:"completed",
+              message_id:"letter:" + request_id, content_blocks:value.parts.map(text => ({type:"message", text}))},
+              {key:"letter_request_v1:" + request_id, letter:true, status:"completed", createdAt:Date.now(),
+               envelope:{request_id, character_id, model:"synthetic"}, usageReceipt:receipt});""",
+               {"id": LIFU, "parts": parts})
+        assert me.run("""const [m] = host.state.threads.get(value).messages;
+            return [m.source, m.bubbles]""", LIFU) == ["letter", 3]
+        check_midnight(me, parts)
+        assert not site.spent
+    finally:
+        me.page.unroute_all(behavior="wait")
 
 
 @pytest.mark.parametrize("simulated,phone", [(True, True), (True, False), (False, True)])

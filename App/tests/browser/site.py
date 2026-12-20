@@ -73,7 +73,18 @@ class Site:
         app.user_middleware.append(Middleware(BaseHTTPMiddleware, dispatch=self._in_front))
         if settings.accounts_v1:
             create_local_schema(app.state.account_gate.accounts.engine)
-        app.state.chat_service.chat = self._chat
+        service = app.state.chat_service
+        service.chat = self._chat
+        # Presence uses the synchronous MVP, not chat() or the async provider pool.
+        # Keep the subscription adapter and any explicit test overrides in charge.
+        self.unexpected_service = False
+        sync = service.mvp._model_http_client
+        sync.upstream.close()
+        sync.upstream = httpx.Client(transport=httpx.MockTransport(self._arrival), trust_env=False)
+        repository = service.repository
+        repository._embed_query = lambda _query: None  # synthetic registry, lexical retrieval only
+        repository._http_client.close()
+        repository._http_client = httpx.Client(transport=httpx.MockTransport(self._reject), trust_env=False)
         sources = Sources()
         sources.registry = lambda known=GroupSources(None).registry(): known
         sources.available_ids = set(sources.registry())
@@ -117,6 +128,40 @@ class Site:
             await send(raw)
         connection.send = counted
         return connection
+
+    def _reject(self, _request):
+        # A service can convert transport errors into a terminal receipt or a degraded result.
+        self.unexpected_service = True
+        raise AssertionError("Unexpected synchronous service call from the synthetic site")
+
+    def _arrival(self, request):
+        if (request.method != "POST" or not request.url.path.endswith("/chat/completions")
+                or request.headers.get("authorization") != f"Bearer {KEY}"):
+            return self._reject(request)
+        try:
+            payload = json.loads(request.content)
+            last = payload["messages"][-1]
+            prompt = json.loads(last["content"])
+            event = prompt["arrival_event"]
+            if (last["role"] != "user" or prompt["user_message"] != "" or prompt["analyst_content_blocks"]
+                    or event["source"] != "verified_scene_join"
+                    or event["type"] not in {"in_person_arrival", "chance_encounter"}):
+                return self._reject(request)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return self._reject(request)
+        self.spent.append(("arrival", event["type"]))
+        text = "看见你了。"
+        output = json.dumps({"answer": text, "content_blocks": [{"type": "speech", "text": text}],
+                             "state_updates": [], "used_document_ids": [], "used_relation_candidate_ids": [],
+                             "interaction_decision": None, "memory_candidates": [], "confidence": "medium"})
+        usage = {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60}
+        if payload.get("stream"):
+            chunks = [{"choices": [{"index": 0, "delta": {"content": output}, "finish_reason": None}]},
+                      {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage}]
+            events = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=events)
+        return httpx.Response(200, json={"choices": [{"message": {"content": output}, "finish_reason": "stop"}],
+                                         "usage": usage})
 
     def _model(self, request):
         if request.url.path.endswith("/customization"):
@@ -172,6 +217,7 @@ class Site:
             # handle before a short-lived test directory is removed on Windows.
             self.app.state.public_store.engine.dispose()
             self.test_database.dispose()
+            assert not self.unexpected_service, "The synthetic site tried an unhandled synchronous service"
 
 
 class Visitor:

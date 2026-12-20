@@ -72,17 +72,41 @@ def test_visit_stops_a_communicator_note_without_interrupting_the_greeting(room)
 
 
 def test_old_decode_cannot_start_after_a_channel_round_trip(room):
+    from tests.browser.test_dialogue_visits import arrivals
+
     me = room
     bubble = note(me, False)
+    calls, _ = arrivals(me)  # No playback proof; the only possible source is the held note.
     me.run("probe.hold = true")
     bubble.click()
     me.until("return !!probe.release")
     change(me, "in_person")
     change(me, "text")
     me.run("probe.release(); await wait(200)")
+    assert len(calls) == 1
     assert me.run("return !probe.starts.length")
     bubble.click()
     me.until("return probe.starts.length === 1")
+
+
+def test_held_note_cannot_interrupt_the_first_spoken_greeting(room, site):
+    me = room
+    bubble = note(me, False)
+    me.run("probe.hold = true")
+    bubble.click()
+    me.until("return !!probe.release")
+    assert me.run("return !probe.starts.length") and site.count("voice") == 1
+    change(me, "in_person")
+    me.until("return probe.starts.length === 1 && probe.mouths.at(-1)")
+    assert me.run("return host.currentThread().messages.some(m => m.source === 'presence_arrival' && !!m.voiceProof)")
+    assert site.count("arrival") == 1 and site.count("voice") == 2
+    assert me.run("""probe.release(); await wait(200);
+        return probe.starts.length === 1 && !probe.starts[0].stopped && probe.mouths.at(-1)""")
+    change(me, "text")
+    assert me.run(STOPPED)
+    bubble.click()
+    me.until("return probe.starts.length === 2")
+    assert site.count("arrival") == 1 and site.count("voice") == 2
 
 
 def saved_face_line(me):

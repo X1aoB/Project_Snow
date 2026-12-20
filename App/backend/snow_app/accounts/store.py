@@ -119,7 +119,9 @@ def _sha256(value: str) -> str:
 
 
 class AccountStore:
-    def __init__(self, engine: Engine, keys: KeyRing, *, clock: Callable[[], datetime] | None = None):
+    def __init__(self, engine: Engine, keys: KeyRing, *, clock: Callable[[], datetime] | None = None,
+                 invalidate_letters: Callable[[Connection, str], None] | None = None):
+        self._invalidate_letters = invalidate_letters
         self.engine = engine
         self.keys = keys
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -539,7 +541,10 @@ class AccountStore:
 
     def choose_model(self, account_id: str, model: str) -> None:
         with self._begin() as db:
-            self._rows(db, "UPDATE acct_line SET model=:m WHERE account_id=:a", a=account_id, m=model)
+            changed = db.execute(text("UPDATE acct_line SET model=:m WHERE account_id=:a AND model<>:m"),
+                                 {"a": account_id, "m": model})
+            if changed.rowcount and self._invalidate_letters:
+                self._invalidate_letters(db, account_id)
 
     def open_line(self, account_id: str, line_id: str) -> dict:
         with self._begin() as db:
@@ -752,6 +757,8 @@ class AccountStore:
             row = self._rows(db, "UPDATE acct_account SET status='closing',purge_after_ms=COALESCE(purge_after_ms,:after) "
                                  "WHERE account_id=:a RETURNING purge_after_ms",
                              a=account_id, after=self.now_ms() + CLOSE_GRACE_MS).first()
+            if row and self._invalidate_letters:
+                self._invalidate_letters(db, account_id)
         if row is None:
             raise AccountError("account_missing")
         return row["purge_after_ms"]
