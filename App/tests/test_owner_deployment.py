@@ -18,7 +18,7 @@ import time
 import pytest
 
 from infra import public_smoke
-from ops import owner_access
+from ops import owner_access, release_access, smoke_audience
 
 APP = Path(__file__).resolve().parents[1]
 FIXTURE = b"synthetic sticker"
@@ -68,7 +68,7 @@ def request(port, path, cookie="", method="GET", host=HOST):
 
 
 @contextmanager
-def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None):
+def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None, responses=None):
     binary = os.getenv("SNOW_TEST_CADDY_BIN") or shutil.which("caddy")
     if not binary:
         pytest.skip("use SNOW_TEST_CADDY_BIN to run the isolated gateway test")
@@ -87,7 +87,7 @@ def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None):
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"status":"ok","version":"2.0.0"}')
+            self.wfile.write((responses or {}).get(self.path, b'{"status":"ok","version":"2.0.0"}'))
 
         do_POST = do_GET
 
@@ -132,6 +132,80 @@ def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None):
                 process.wait(timeout=10)
                 server.shutdown()
                 worker.join(timeout=3)
+
+
+def smoke_arguments(tmp_path, expected, observed, overlay="true", legacy=0, fail=0):
+    """Exercise the real promotion branch, replacing the container call only."""
+    shell = shutil.which("sh")
+    if not shell:
+        pytest.skip("post-switch dispatch requires a POSIX shell")
+    script = (APP / "ops/promote.sh").read_text(encoding="utf-8")
+    section = script[script.index("post_switch_smoke_ok=1"):script.index('if [ "$post_switch_smoke_ok"')]
+    command = """
+set -eu
+service=synthetic
+smoke_script=/dev/null
+expected_audience=$1
+edge_owner_only=$3
+legacy_rollback_compat=$4
+observed=$2
+fail=$5
+smoke_audience() { printf '%s' "$observed"; }
+compose() { printf '%s' "$*"; return "$fail"; }
+""" + section + '\n[ "$post_switch_smoke_ok" = 1 ]\n'
+    return subprocess.run([shell, "-c", command, "smoke", expected, observed, overlay, str(legacy), str(fail)],
+                          cwd=tmp_path, text=True, capture_output=True, timeout=10)
+
+
+@pytest.mark.parametrize("formal", [False, True])
+@pytest.mark.parametrize("audience", list(release_access.Audience))
+def test_overlay_promotion_checks_the_actual_audience(tmp_path, monkeypatch, formal, audience):
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
+    files = release_access.render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=formal)
+    mode = smoke_audience.identify(files)
+    assert mode == audience.value
+    result = smoke_arguments(tmp_path, mode, mode, legacy=1)
+    restricted = audience is release_access.Audience.RESTRICTED
+    assert result.returncode == 0
+    assert result.stdout == ("exec -T synthetic python - http://caddy:8080 --mode public" +
+                             (" --owner-only" if restricted else ""))
+    responses = {"/public/v1/config": b'{"history_policy":"browser_indexeddb_plaintext"}',
+                 "/public/v1/characters": b'{"count":22}'}
+    with gateway(tmp_path, rendered=files, responses=responses) as (port, calls):
+        calls.clear()
+        base = f"http://127.0.0.1:{port}"
+        public_smoke.run(base=base, mode="public", owner_only="--owner-only" in result.stdout)
+        assert [path for path, _ in calls] == (["/public/v1/health/live"] if restricted else [
+            "/public/v1/health/live", "/public/v1/config", "/public/v1/characters"])
+        with pytest.raises(public_smoke.SmokeFailure):
+            public_smoke.run(base=base, mode="public", owner_only=not restricted)
+
+
+def test_unknown_or_mismatched_overlay_and_failed_smoke_block_promotion(tmp_path, monkeypatch):
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
+    files = owner_access.render(APP / "infra", FIXTURE, SAMPLE)
+    assert smoke_audience.identify(files) == "restricted"
+    for name, data in (("access.caddy", files["access.caddy"] + b"\n"),
+                       ("access.caddy", files["access.caddy"].replace(SAMPLE.encode(), b"0" * 64, 1)),
+                       ("page/waiting.html", files["page/waiting.html"] + b"\n")):
+        other = dict(files)
+        other[name] = data
+        hashes = json.loads(files["sealed.json"])
+        hashes[name] = sha256(data).hexdigest()
+        other["sealed.json"] = (json.dumps(hashes, sort_keys=True) + "\n").encode()
+        with pytest.raises(ValueError) as error:
+            smoke_audience.identify(other)
+        assert SAMPLE not in str(error.value)
+    for expected, actual, overlay in (("public", "restricted", "true"), ("public", "public", "false"),
+                                      ("unknown", "unknown", "true"), ("plain", "plain", "true")):
+        result = smoke_arguments(tmp_path, expected, actual, overlay)
+        assert result.returncode != 0 and not result.stdout
+    for mode in ("public", "restricted"):
+        assert smoke_arguments(tmp_path, mode, mode, fail=1).returncode != 0
+    for legacy in (0, 1):
+        result = smoke_arguments(tmp_path, "plain", "plain", "false", legacy)
+        assert result.returncode == 0 and "--mode public" in result.stdout
+        assert ("--allow-private-health" in result.stdout) == bool(legacy)
 
 
 def test_guest_owner_cache_and_smoke(tmp_path, monkeypatch):
