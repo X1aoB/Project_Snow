@@ -75,12 +75,22 @@ def note(me, group):
     return bubble
 
 
+def quiet_visit(me, actor):
+    # These probes follow the reply, not the welcome. Use the same successful
+    # greeting without a playback proof as the visual stage fixture.
+    from tests.browser.test_dialogue_visits import arrivals
+
+    calls, _ = arrivals(me)
+    assert me.run("return host.visitCharacter(value)", actor)
+    me.page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return !host.busy()")
+    assert len(calls) == 1 and me.run("return !probe.starts.length")
+
+
 def face(me):
     choose(me)
     listen(me)
-    assert me.run("return host.visitCharacter(value)", FENNI)
-    me.page.locator("#arrival-curtain").wait_for(state="hidden")
-    me.until("return !host.busy()")
+    quiet_visit(me, FENNI)
 
 
 STOPPED = "return probe.starts[0].stopped && probe.starts[0].disconnected && probe.other.state === 'running'"
@@ -162,6 +172,33 @@ def test_late_face_reply_is_saved_without_speaking_after_immediate_reentry(room,
     assert site.count("voice") == 1
 
 
+def test_spoken_welcome_stops_and_late_reply_cannot_charge_again(room, site):
+    me = room
+    choose(me)
+    listen(me)
+    assert me.run("return host.visitCharacter(value)", FENNI)
+    me.until("return !host.busy() && probe.starts.length === 1 && probe.mouths.at(-1)")
+    assert me.run("return host.currentThread().messages.some(m => m.source === 'presence_arrival' && !!m.voiceProof)")
+    assert site.count("arrival") == site.count("voice") == 1
+    before = len(me.messages(FENNI))
+    site.hold.clear()
+    try:
+        me.say("稍后")
+        me.until("return host.state.chatRequestByCharacter.size === 1 && host.state.typingByCharacter.size === 1")
+        assert me.run(BACK)
+        assert me.run(STOPPED)
+        me.run("await host.openCharacter(value)", FENNI)
+    finally:
+        site.hold.set()
+    me.until("return !host.busy() && !host.state.typingByCharacter.size && host.currentThread().messages.at(-1).status === 'sent'")
+    assert len(me.messages(FENNI)) == before + 2
+    assert me.run("return probe.starts.length === 1 && !probe.mouths.at(-1)")
+    assert site.count("arrival") == site.count("chat") == site.count("voice") == 1
+    me.say("现在")
+    me.until("return probe.starts.length === 2 && probe.mouths.at(-1)")
+    assert site.count("arrival") == 1 and site.count("chat") == site.count("voice") == 2
+
+
 def test_gathering_drops_queued_speakers_on_page_switch(room, site):
     me = room
     two_voices(me)
@@ -194,9 +231,7 @@ def test_old_meeting_mount_cannot_dispose_a_new_face_or_its_speech(room, site):
         };""")
     invite(me)
     me.until("return !!probe.finishMount")
-    assert me.run("return host.visitCharacter(value)", FENNI)
-    me.page.locator("#arrival-curtain").wait_for(state="hidden")
-    me.until("return !host.busy()")
+    quiet_visit(me, FENNI)
     me.say("测试")
     me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
     me.run("probe.finishMount(); await wait(300)")
@@ -215,9 +250,7 @@ def test_old_meeting_decode_does_not_overwrite_the_next_speaker(room, site):
     me.until("return !!probe.release")
     assert me.run(BACK)
     me.page.locator(".meeting-memories[open]").get_by_role("button", name="看完了").click()
-    assert me.run("return host.visitCharacter(value)", LIFU)
-    me.page.locator("#arrival-curtain").wait_for(state="hidden")
-    me.until("return !host.busy()")
+    quiet_visit(me, LIFU)
     me.say("新会话")
     me.until("return probe.starts.length === 1 && probe.mouths.includes(true)")
     me.run("probe.release(); await wait(300)")

@@ -186,7 +186,11 @@ def test_gallery_link_previews_an_opener_without_taking_the_other_tab(visitor, s
 
 @pytest.mark.parametrize("width", [320, 1280])
 def test_a_quiet_stage_restores_focus_and_resets_on_leaving(visitor, site, width):
+    from tests.browser.test_dialogue_visits import arrivals
+
     me = visitor(phone=width < 700)
+    # Opening the guide does not replace the connected line with the offline model.
+    greetings, _ = arrivals(me)
     page = me.page
     page.set_viewport_size({"width": width, "height": 720})
     me.run("await host.openCharacter(value)", MIYA)
@@ -196,6 +200,9 @@ def test_a_quiet_stage_restores_focus_and_resets_on_leaving(visitor, site, width
     sheet.get_by_role("combobox", name="选择角色").select_option(value=MIYA)
     sheet.get_by_role("button", name="去见她").click()
     page.locator("#stage-dialogue").wait_for()
+    me.until("""return !host.busy() && host.state.selected === value && host.currentThread().channel === 'in_person'
+        && host.currentThread().messages.some(m => m.source === 'presence_arrival' && m.status === 'sent')""", MIYA)
+    assert len(greetings) == 1 and greetings[0][1] is None
     assert me.run("""const box = id => document.getElementById(id).getBoundingClientRect();
         return Math.abs(box('open-stage-contacts').top - box('open-communicator').top) < 1
           && box('stage-more').right <= innerWidth""")
@@ -217,6 +224,12 @@ def test_a_quiet_stage_restores_focus_and_resets_on_leaving(visitor, site, width
     assert restore.is_visible()
     me.run("host.go('home'); host.go('chat')")
     assert not restore.is_visible() and page.locator("#stage-dialogue").is_visible()
+    assert me.run("""const t = host.currentThread(), arrivals = t.messages.filter(m => m.source === 'presence_arrival');
+        return host.state.selected === value.actor && t.channel === 'in_person' &&
+            arrivals.length === 1 && arrivals[0].requestId === value.request""",
+                  {"actor": MIYA, "request": greetings[0][0]})
+    assert page.locator("#message-input").input_value() == "还没写完的日记"
+    assert len(greetings) == 1
     assert not site.spent
 
 
@@ -257,7 +270,10 @@ def test_opening_a_stage_with_pending_styles_keeps_the_composer_in_sync(visitor,
 
 
 def test_missing_stage_layout_keeps_controls_hidden_until_an_explicit_retry(visitor, site):
+    from tests.browser.test_dialogue_visits import arrivals
+
     me = visitor(phone=True)
+    greetings, _ = arrivals(me)
     page = me.page
     page.set_viewport_size({"width": 320, "height": 720})
     page.route("**/ui/scene.css*", lambda route: route.abort())
@@ -278,6 +294,7 @@ def test_missing_stage_layout_keeps_controls_hidden_until_an_explicit_retry(visi
     assert me.run("""const box=id=>document.getElementById(id).getBoundingClientRect();
         return Math.abs(box("open-stage-contacts").top-box("open-communicator").top)<1
             && box("stage-more").right<=innerWidth""")
+    assert len(greetings) == 1
     assert not calls and not site.spent
 
 

@@ -45,13 +45,20 @@ def phone_visitor(visitor):
 
     def open_one(*args, **options):
         me = visitor(*args, **options)
-        pages.append(me.page)
+        pages.append((me.page, me.site.origin))
         return me
 
     yield open_one
-    # Context.close disposes the request context used by route.fetch and
-    # route.fulfill. Drain the page first, keeping Visitor's loopback guard.
-    for page in pages:
+    for page, loopback in pages:
+        # Retire the virtual document before dropping its routes. Otherwise
+        # late loads fall through to Visitor's deny rule during Context.close.
+        # Keep a real loopback origin for the storage init scripts.
+        if not page.is_closed() and not page.url.startswith(loopback + "/"):
+            blank = loopback + "/__phone_done__"
+            page.route(blank, lambda route: route.fulfill(
+                content_type="text/html", body="<!doctype html><title>Done</title>"))
+            page.goto(blank, wait_until="load")
+            assert page.url == blank
         page.unroute_all(behavior="wait")
 
 
@@ -190,6 +197,11 @@ def test_resume_refreshes_reading_time_and_only_the_current_stage(visitor):
     assert me.run("return host.visitCharacter(value)", FENNI)
     me.page.locator("#arrival-curtain").wait_for(state="hidden")
     me.until("return window.mouth?.length && !host.busy()")
+    # A successful arrival can still be revealing its last words after the
+    # network is idle. Count resume itself separately from the live case below.
+    me.until("""const line = document.querySelector('#stage-speech');
+        return host.currentThread().messages.some(m => m.source === 'presence_arrival' && m.status === 'sent')
+          && line.textContent.trim() && !line.matches('.is-typing, .is-revealing') && !host.state.typewriter.timer""")
     before = len(me.site.spent)
     me.run("""
         await __projectSnowTest.watchReading();
@@ -203,10 +215,12 @@ def test_resume_refreshes_reading_time_and_only_the_current_stage(visitor):
     """)
     assert me.run("return readingStates.length && readingStates.every(([hidden, paused]) => hidden && paused)")
     assert me.run("return document.documentElement.dataset.time") == "morning"
+    assert me.run("return mouth.length") == 0
     me.run("SnowPhone.resume(); SnowPhone.pause(); SnowPhone.resume(); SnowPhone.resume()")
     me.until("return mouth.length")
     assert me.run("return readingStates.at(-1)") == [False, False]
     assert me.run("return mouth.length") == 1
+    assert me.run("return !mouth[0]")
     assert me.run("return document.documentElement.dataset.tone") == "dark"
     assert me.run("return document.querySelector('#stage-time').textContent.trim()") == "· 夜晚"
     me.run("""
@@ -224,6 +238,70 @@ def test_resume_refreshes_reading_time_and_only_the_current_stage(visitor):
     """)
     assert me.run("return mouth.length") == 1
     assert len(me.site.spent) == before
+
+
+def test_suspended_stage_follows_only_the_current_live_line_after_wake(visitor):
+    me = app(visitor)
+    me.scene_settled()
+    me.connect()
+    me.page.route("**/modules/character-stage/product.mjs", lambda route: route.fulfill(
+        content_type="text/javascript", body="""window.stages = [];
+        export async function mountSingleStage(host, {characterId}) {
+          const slot = {characterId, calls: [], disposed: false};
+          stages.push(slot);
+          return { dispose(){ slot.disposed = true; }, present(v){ slot.id = v.requestId; },
+                   setSpeaking(active){ slot.calls.push(active); } };
+        }"""))
+    me.run("""host.state.config.group_chat.features.spine = true;
+        host.state.featurePreferences.dynamicPortraits = true;
+        window.painted = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))""")
+
+    def enter(actor):
+        assert me.run("return host.visitCharacter(value)", actor)
+        me.page.locator("#arrival-curtain").wait_for(state="hidden")
+        me.until("""return !host.busy() && window.stages?.at(-1)?.characterId === value &&
+            host.currentThread().messages.some(m => m.source === 'presence_arrival' && m.requestId === stages.at(-1).id)
+            && !document.querySelector('#stage-speech').matches('.is-typing, .is-revealing')""", actor)
+
+    enter(FENNI)
+    before = len(me.site.spent)
+    assert me.run("""const slot = stages.at(-1), speech = document.querySelector('#stage-speech');
+        window.firstStage = slot;
+        host.setMouth(slot.id, false);
+        window.start = slot.calls.length;
+        SnowPhone.pause();
+        host.setMouth(slot.id, true);
+        for (let i = 0; i < 4; ++i) {
+          speech.classList.toggle('is-revealing');
+          await Promise.resolve();
+        }
+        await painted();
+        return slot.calls.length === start""")
+    assert me.run("""SnowPhone.resume(); SnowPhone.pause(); SnowPhone.resume(); SnowPhone.resume();
+        const speech = document.querySelector('#stage-speech');
+        speech.classList.remove('is-typing');
+        await painted();
+        host.setMouth(firstStage.id, true);
+        speech.classList.remove('is-typing');
+        await painted();
+        return firstStage.calls.slice(start)""") == [True]
+    assert me.run("""host.setMouth(firstStage.id, false);
+        host.setMouth(firstStage.id, false);
+        return firstStage.calls.slice(start)""") == [True, False]
+    assert me.run("""SnowPhone.pause(); host.setMouth(firstStage.id, true);
+        SnowPhone.resume(); host.go('home'); await painted();
+        return firstStage.calls.slice(start)""") == [True, False]
+    assert len(me.site.spent) == before
+    enter(LIFU)
+    assert me.run("""const next = stages.at(-1);
+        host.setMouth(next.id, false);
+        const count = next.calls.length;
+        host.setMouth(firstStage.id, true);
+        host.setMouth(next.id, true);
+        host.setMouth(firstStage.id, false);
+        await painted();
+        return firstStage.disposed && firstStage.calls.length === start + 2 &&
+            next.calls.length === count + 1 && next.calls.at(-1)""")
 
 
 @pytest.mark.parametrize("kind", ["letter", "group"])

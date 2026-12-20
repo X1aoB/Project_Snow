@@ -509,7 +509,9 @@ dialog.sheet { width: min(440px, calc(100vw - 32px)); max-height: min(88dvh, 860
   .tabs[data-dragging] button[aria-current] { color: var(--muted); }
   .tabs[data-dragging] button[data-touching=true] { color: var(--sky-ink); }
   .tabs[data-dragging]::before { transition-property: scale, box-shadow; }
-  .tabs .tab-dot { top: 3px; }
+  .tabs .tab-dot { top: 0; left: calc(50% + 6px); width: auto; min-width: 17px; height: 17px;
+    padding: 0 4px; border-radius: 12px; font: normal 700 11px/17px system-ui;
+    text-align: center; color: white; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); }
   :root[data-motion-level=auto] .tabs:is([data-dragging],:has(button:active))::before {
     scale: 1.035 1.15; box-shadow: 0 5px 16px #26559133, inset 0 2px 2px #fff9, inset 0 -2px 3px #72a7d444;
   }

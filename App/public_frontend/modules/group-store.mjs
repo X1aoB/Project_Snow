@@ -4,6 +4,13 @@ export const GROUP_DB='project-snow-public-groups',GROUP_DB_VERSION=1;
 const STORES=['groups','group_messages','group_records','group_meta'];
 const KEYS={groups:'groupId',group_messages:'id',group_records:'requestId',group_meta:'key'};
 const initialMeta=()=>({key:'global',historyEpoch:0,writerFence:0,clearPending:false});
+const bubbleCount=blocks=>Array.isArray(blocks)?blocks.filter(b=>b?.type==='sticker'||b?.type==='message'&&typeof b.text==='string'&&b.text.trim()).length:0;
+// Keep only out-of-order exceptions beside device-local drafts. Neither the
+// cloud projection nor the backup (including older clients) copies drafts.
+function carry(group,ids) {
+  if(ids.length)(group.drafts||={}).unreadCarry=ids;
+  else if(group.drafts)delete group.drafts.unreadCarry;
+}
 
 export class GroupStore {
   constructor({indexedDB=globalThis.indexedDB,database=GROUP_DB,isWriter=()=>false,onMemory=()=>{}}={}) {
@@ -127,9 +134,12 @@ export class GroupStore {
       group.drafts = {...group.drafts, [channel]: clone(draft)};
     });
   }
-  markRead(groupId, seq) {
+  markRead(groupId, seq, seen) {
+    const visible = seen && new Set(seen);
     return this.updateLocal(groupId, group => {
       group.lastReadSeq = Math.max(group.lastReadSeq || 0, Math.min(seq, group.nextSeq - 1));
+      // A sync can append an older unread ID between rendering and this transaction.
+      carry(group, visible ? (group.drafts?.unreadCarry || []).filter(id => !visible.has(id)) : []);
     });
   }
   favorite(groupId, messageId) {
@@ -236,9 +246,11 @@ export class GroupStore {
             continue;
           }
           appended.push(u);
+          const voice=u.voice_proof&&r.voiceMembers?.includes(u.character_id);
+          const bubbles=d.communication_channel==='text'?(voice?1:bubbleCount(u.content_blocks)):0;
           await t.put('group_messages',{id,groupId:g.groupId,seq:g.nextSeq++,roundSeq:d.round_seq,channel:d.communication_channel,
             role:'character',characterId:u.character_id,contentBlocks:clone(u.content_blocks),...(u.performance?{performance:clone(u.performance)}:{}),...(u.voice_proof?{voiceProof:u.voice_proof}:{}),
-            ...(u.voice_proof&&r.voiceMembers?.includes(u.character_id)?{replyAs:'voice'}:{}),
+            ...(voice?{replyAs:'voice'}:{}),...(bubbles&&bubbles<=8?{bubbles}:{}),
           requestId:r.requestId,utteranceIndex:u.utterance_index,status:terminal?.disposition==='complete'?'final':'partial',createdAt:stamp()});
         }
         if(terminal)for(const m of await (t.byRequest?t.byRequest(r.requestId):t.all('group_messages')))if(m.requestId===r.requestId&&m.role==='character'){
@@ -269,7 +281,8 @@ export class GroupStore {
     for(const group of backup.groups){
       const known=await this.state(group.groupId),old=known.groups.some(g=>g.groupId===group.groupId),have=new Set([...known.messages.map(m=>m.id),...known.records.map(r=>r.requestId)]);
       // A round that had failed stays incomplete, whatever its saved lines say.
-      const messages=backup.messages.filter(m=>m.groupId===group.groupId&&!have.has(m.id)).map(m=>m.role==='character'&&phases.get(m.requestId)!=='committed'?{...m,status:'partial'}:m);
+      const messages=backup.messages.filter(m=>m.groupId===group.groupId&&!have.has(m.id)).map(m=>m.role!=='character'?m:
+        {...m,imported:true,...(phases.get(m.requestId)!=='committed'?{status:'partial'}:{})});
       // Restored history is never an executable operation or a charging receipt.
       const records=backup.rounds.filter(r=>r.groupId===group.groupId&&!have.has(r.requestId)).map(r=>({requestId:r.requestId,groupId:r.groupId,operation:'chat',phase:'committed',imported:true,
         importedPhase:r.phase,importedAt,createdAt:r.createdAt,updatedAt:r.updatedAt}));
@@ -279,7 +292,7 @@ export class GroupStore {
     return counts;
   }
   /** Rows from the visitor's own cloud copy. Returns them as they were stored. */
-  async applyCloud(groupId,{group=null,messages=[],records=[]}) {
+  async applyCloud(groupId,{group=null,messages=[],records=[],incoming=new Set()}) {
     return this.transaction(true,async t=>{
       const meta=await this.guard(t),old=await t.get('groups',groupId),own=(await t.all('group_messages')).filter(m=>m.groupId===groupId);
       const rows=new Map([...own,...messages].map(m=>[m.id,clone(m)])),lines=[...rows.values()];
@@ -298,11 +311,27 @@ export class GroupStore {
         for(const m of lines)await t.put('group_messages',m);
       }else for(const m of messages)await t.put('group_messages',m);
       let next=old;
+      const arrivals=[];
       if(group||old){
-        const seen=!old||(old.lastReadSeq||0)>=old.nextSeq-1;
         next={...(group?{...clone(group),drafts:old?.drafts||{}}:old)};
         next.nextSeq=Math.max(0,...lines.map(m=>m.seq))+1;next.nextRoundSeq=Math.max(0,...lines.map(m=>m.roundSeq))+1;
-        next.lastReadSeq=seen?next.nextSeq-1:Math.min(old.lastReadSeq||0,next.nextSeq-1);
+        // Sequence numbers can move during a merge. Preserve read state by ID.
+        const known=new Set(own.map(m=>m.id)),earlier=new Set(old?.drafts?.unreadCarry);
+        const unread=new Set(own.filter(m=>m.seq>(old?.lastReadSeq||0)||earlier.has(m.id)).map(m=>m.id));
+        const imported=new Set(records.filter(r=>r.imported).map(r=>r.requestId));
+        const received=lines.filter(m=>m.role==='character'&&m.channel==='text'&&bubbleCount(m.contentBlocks));
+        let readThrough=0;
+        for(const m of received){
+          if(incoming.has(m.id)&&!known.has(m.id)&&!imported.has(m.requestId)&&next.members.includes(m.characterId)
+              &&!next.createdFromGathering&&!(await t.get('group_records',m.requestId))?.imported){
+            unread.add(m.id);
+            if(!next.muted)arrivals.push(m);
+          }
+          if(!unread.has(m.id))readThrough=Math.max(readThrough,m.seq);
+        }
+        const pending=received.filter(m=>unread.has(m.id));
+        next.lastReadSeq=Math.min(next.nextSeq,...pending.filter(m=>m.seq>readThrough).map(m=>m.seq))-1;
+        carry(next,pending.filter(m=>m.seq<=next.lastReadSeq).map(m=>m.id));
         if(clash){next.summary='';next.summaryThroughSeq=0;}
         await t.put('groups',next);
       }
@@ -313,7 +342,7 @@ export class GroupStore {
         if(!mine)await t.put('group_records',{committedSequences:[],usage:null,errorCode:'',...clone(record),historyEpoch:meta.historyEpoch,writerFence:meta.writerFence});
         kept.push(mine||record);
       }
-      return {group:group?next:null,messages:messages.map(m=>rows.get(m.id)),records:kept};
+      return {group:group?next:null,messages:messages.map(m=>rows.get(m.id)),records:kept,arrivals};
     });
   }
   /** Another device cleared this group: only what is named in `keep` stays. */
@@ -324,7 +353,9 @@ export class GroupStore {
         if(row.groupId!==groupId||keep.has(prefix+row[KEYS[name]])||pending(row))continue;
         await t.delete(name,row[KEYS[name]]);gone++;
       }
-      if(!keep.has('group')&&await t.get('groups',groupId)){await t.delete('groups',groupId);gone++;}
+      const group=await t.get('groups',groupId);
+      if(!keep.has('group')&&group){await t.delete('groups',groupId);gone++;}
+      else if(group?.drafts?.unreadCarry){carry(group,group.drafts.unreadCarry.filter(id=>keep.has('m:'+id)));await t.put('groups',group);}
       return gone;
     });
   }

@@ -74,9 +74,14 @@ class ProactiveStoreMixin:
             raise ValueError("invalid proactive preference")
         return "proactive_off_" + channel
 
-    def set_proactive_preference(self, subject_hash, channel, enabled):
+    def set_proactive_preference(self, subject_hash, channel, enabled, *, account_id=None):
         # Reuse an expiring subject marker in a dedicated purpose namespace.
         # Outlive the anonymous cookie and every outstanding authorization.
+        if channel == "letter" and not enabled and account_id:
+            from .hosted_letters import disable_letters
+            with self.begin() as db:
+                disable_letters(db, account_id, subject_hash, self._optout_purpose(channel))
+            return
         self.mark_verified(subject_hash, self._optout_purpose(channel),
                            timedelta(days=38 if not enabled else 0))
 
@@ -194,7 +199,8 @@ class ProactiveStoreMixin:
         with self.begin() as connection:
             return self._letter_window(connection, subject, _now())
 
-    def claim_letter(self, request_id, subject, request_hash, *, day, character_id, expires, owner_token):
+    def claim_letter(self, request_id, subject, request_hash, *, day, character_id, expires, owner_token,
+                     check_hosted=None):
         """Lock one subject, then re-check the window even if two clients saw a free slot."""
         now = _now()
         with self.begin() as connection:
@@ -228,6 +234,9 @@ class ProactiveStoreMixin:
                 return "letter_already_sent", None
             if window["wait_seconds"]:
                 return "letter_cooldown", None
+            # Serialize a revocation against the reservation itself, across workers.
+            if check_hosted and not check_hosted(connection):
+                return "invalid_proactive_authorization", None
             params.update(rid="letter:" + request_id, used=len(window["recent"]))
             connection.execute(text("""UPDATE public_proactive_day SET reserved=:used,expires_at=:visit_ends
                 WHERE subject_hash=:subject AND schedule_date=:counter"""), params)

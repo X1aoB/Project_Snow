@@ -1,6 +1,6 @@
 // 首页只展示一位角色。其他人的位置、偶遇和房间统一从基地地图进入。
 import { h, icon, shortTime, dayLabel, clock, greetingPeriod, sheet, loadStyles, loadOptionalModule } from "/ui/dom.js";
-import { placePortrait } from "/modules/character-stage/framing.mjs";
+import { actorFrame, placePortrait } from "/modules/character-stage/framing.mjs";
 
 function names(people, limit = 2) {
   const list = people.slice(0, limit).map(item => item.display_name).join("、");
@@ -87,12 +87,21 @@ function spotlight(view, item) {
       backdrop.src = `${view.art.base}/${key}/${view.period}.webp`;
       backdrop.decode().then(() => { backdrop.hidden = false; }, () => backdrop.remove());
     }
-    void view.portrait(character).then(src => {
-      if (!src || !art.isConnected) return;
+    // Only the featured neutral still can outgrow its 768px catalog preview.
+    // Outfits already use the full still. Keep faces and the roster on small assets.
+    const look = view.lookId(id), link = navigator.connection;
+    const full = !look && !link?.saveData && !/2g|3g/.test(link?.effectiveType)
+      && art.clientHeight * (actorFrame(id, look, "home")?.zoom || 1) * devicePixelRatio > 768;
+    const show = async (high, failed) => {
+      const src = await view.portrait(character, { full: high });
+      if (!src || src === failed || !art.isConnected) return;
       const image = h("img", { fetchPriority: "high", src, alt: "", decoding: "async" });
-      placePortrait(image, id, view.lookId(id), "home");
-      image.decode().then(() => { art.replaceChildren(image); art.classList.add("drawn"); }, () => {});
-    });
+      placePortrait(image, id, look, "home");
+      try { await image.decode(); }
+      catch { if (high && art.isConnected) await show(false, src); return; }
+      if (art.isConnected) { art.replaceChildren(image); art.classList.add("drawn"); }
+    };
+    void show(full);
   };
   // The first portrait is visible content, including on browsers without
   // requestIdleCallback. Only the unselected pages use the idle queue.
@@ -116,14 +125,14 @@ function spotlight(view, item) {
 }
 
 function tiles(view) {
-  const unread = view.letters.length;
+  const unread = view.unread;
   return h("nav.home-tiles", { "aria-label": "去哪儿" },
     view.canGather ? h("button.tile", { dataset: { tour: "gather" }, onclick: view.actions.gather }, icon("users"), h("b", {}, "发起小聚"), h("small", {}, "叫上几位，面对面聊")) : null,
     h("button.tile.map-key", { dataset: { prepare: "map" }, onclick: view.actions.map },
       icon("map"), h("b", {}, "基地地图"), h("small", {}, view.places.length ? `${view.places.length} 处有人 · 去找她们` : "看看她们都在哪"),
       h("span.map-route", { "aria-hidden": "true" }, icon("pin"))),
     view.activitiesEnabled && h("button.tile", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities() }, icon("star"), h("b", {}, "基地日常"), h("small", {}, "偶遇、约会与手账")),
-    h("button.tile.phone-only", { onclick: view.actions.list }, icon("msg"), h("b", {}, "消息"), h("small", {}, unread ? `${unread} 位在等你回复` : "和谁聊聊")),
+    h("button.tile.phone-only", { onclick: view.actions.list }, icon("msg"), h("b", {}, "消息"), h("small", {}, unread ? `${unread} 条未读` : "和谁聊聊")),
     view.canGroup ? h("button.tile", { dataset: { tour: "group" }, onclick: view.actions.group }, icon("plus"), h("b", {}, "新建群聊"), h("small", {}, "一起在通讯器里聊")) : null,
     view.activitiesEnabled && h("button.tile", { dataset: { prepare: "activities" }, onclick: () => view.actions.activities({ notebook:"*" }) },
       icon("book"), h("b", {}, "活动手账"), h("small", {}, "重温一起的时光")));
@@ -265,12 +274,14 @@ export function renderHome(root, view) {
   const letters = view.letters.filter(item => new Date(item.at).toDateString() === today);
   const recent = view.recent && view.letters.some(item =>
     item.character.character_id === view.recent.character.character_id && !letters.includes(item)) ? null : view.recent;
-  view = { ...view, letters, recent };
+  const groups = (view.groupUnread || []).filter(item => new Date(item.at).toDateString() === today);
+  const unread = letters.reduce((n, item) => n + item.count, 0) + groups.reduce((n, item) => n + item.unread, 0);
+  view = { ...view, letters, recent, unread };
   const people = letters.map(item => item.character), star = featured(view);
   // The same content must not be rebuilt under the reader's finger.
   const signature = JSON.stringify([view.period, period, dayLabel(view.now), view.ready, view.loaded, view.offline, view.connected, view.demo, view.voices, view.privateVoices, view.accounts, view.activitiesEnabled, Boolean(view.outfit), Boolean(view.retryWardrobe), view.wardrobePending, view.username, view.art?.base, view.writing, view.canGather, view.canGroup, view.birthdays.map(item => item.character_id), view.update?.id,
     view.calendar.map(item => [item.character.character_id, item.days]), view.outfitRevision, star && [star.character.character_id, star.why, star.line, view.presence(star.character.character_id)],
-    view.letters.map(item => [item.character.character_id, item.at]), view.places.map(([place, list]) => [place, list.map(item => item.character_id)])]);
+    unread, view.letters.map(item => [item.character.character_id, item.at]), view.places.map(([place, list]) => [place, list.map(item => item.character_id)])]);
   if (signature === shown && root.childElementCount) return;
   shown = signature;
   const scroll = root.scrollTop;

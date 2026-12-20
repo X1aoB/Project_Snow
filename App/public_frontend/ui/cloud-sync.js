@@ -99,6 +99,7 @@ export class CloudSync {
       const page = await this.remote.pull(book.meta.cursor);
       if (page.reset) {
         // Another timeline: the server was restored or switched off in between. It gets everything again.
+        book.meta.backfill = true;
         book.meta.epochs = {};
         for (const stream of book.streams()) await book.note(stream, [...book.entries(stream)].filter(([, entry]) => !entry.gone).map(([id, entry]) => [id, { ...entry, s: 0 }]));
       }
@@ -116,6 +117,7 @@ export class CloudSync {
       }
       for (const block of page.blocks) changed = await this.merge(block.stream_id, block.records, first) || changed;
       book.meta.cursor = page.cursor;
+      if (!page.more) delete book.meta.backfill;
       await book.save();
       more = page.more;
     }
@@ -129,7 +131,13 @@ export class CloudSync {
       // A deletion is final; otherwise the later change wins, and the server's order settles a tie.
       // Records that are joined take what they lack from an older version too: its device may never come back.
       if (old?.gone || older && !local.joins(record.id)) continue;
-      if (old && record.data !== null && old.h === mark(record.data)) { if (!older) rows.push([record.id, { v: record.v, h: old.h, s: 1 }]); } else wanted.push({ ...record, older });
+      if (old && record.data !== null && old.h === mark(record.data)) {
+        if (!older) rows.push([record.id, { v: record.v, h: old.h, s: 1 }]);
+      } else {
+        // Only an unseen ID after a successful baseline can describe a new arrival.
+        const since = !old && !first && !book.meta.backfill && book.meta.at || 0;
+        wanted.push({ ...record, older, since });
+      }
     }
     if (wanted.length) {
       const stored = await local.apply(stream, wanted, { first });

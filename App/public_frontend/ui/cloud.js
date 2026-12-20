@@ -112,6 +112,10 @@ const inOrder = receipts => receipts.sort((a, b) => String(a.memory.occurred_at)
 /** `changed` names the conversations whose messages are worth reading; null means all of them. */
 function localRecords(host, changed, check) {
   const groups = () => host.groups()?.client.store || null;
+  const session = account(host)?.session_id;
+  const recent = (message, since, at) => since && Number.isSafeInteger(at) && at >= since && at <= Date.now() + 120000
+    && !message.createdAtEstimated && !message.imported && message.source !== "imported"
+    && host.characterById(message.characterId) && host.inboxBubbles(message);
   const threadRecords = (thread, messages, dialogue) => [
     thread && { id: "thread", at: thread.summaryUpdatedAt || thread.lastActiveAt, data: portableThread(thread) },
     dialogue && (dialogue.memories?.length || dialogue.sessionContextPackage) && { id: "dialogue", at: Math.max(1, ...list(dialogue.memories).map(item => Date.parse(item.memory?.occurred_at) || 1)), data: { memories: inOrder([...list(dialogue.memories)]), sessionContextPackage: dialogue.sessionContextPackage || "" } },
@@ -141,7 +145,8 @@ function localRecords(host, changed, check) {
   }
   async function applyThread(id, records) {
     const stored = new Map(), rows = { threads: [], messages: [], appState: [] }, key = `dialogue_context_v1:${id}`;
-    for (const { id: name, data, older } of records) {
+    const incoming = new Map();
+    for (const { id: name, data, older, since } of records) {
       if (name === "thread" && data) {
         const value = { lastActiveAt: 0, ...await host.storeGet("threads", id), characterId: id, ...portableThread(data) };
         rows.threads.push(value);
@@ -153,6 +158,8 @@ function localRecords(host, changed, check) {
         stored.set(name, { data: pick(value, ["memories", "sessionContextPackage"]), merged: true });
       } else if (name.startsWith("m:") && data?.characterId === id && `m:${data.id}` === name) {
         const value = host.normalizeMessage(portableMessage(data));
+        if (data.status === "sent" && recent(value, since, data.createdAt))
+          incoming.set(name, value);
         rows.messages.push(value);
         stored.set(name, { data: portableMessage(value) });
       }
@@ -162,7 +169,16 @@ function localRecords(host, changed, check) {
       const thread = rows.threads[0] || await host.storeGet("threads", id) || { characterId: id };
       rows.threads = [{ ...thread, messageCount: Math.max(Number(thread.messageCount || 0), rows.messages.length) }];
     }
-    await host.writeHistoryRows({ ...rows, removeMessages: records.filter(record => record.data === null && record.id.startsWith("m:")).map(record => record.id.slice(2)) });
+    const save = () => host.writeHistoryRows({ ...rows, removeMessages: records.filter(record => record.data === null && record.id.startsWith("m:")).map(record => record.id.slice(2)) });
+    if (!incoming.size) await save();
+    else {
+      await host.persistUnread(id, () => [...incoming.values()], rows.appState, async fresh => {
+        check();
+        await save();
+        if (session === account(host)?.session_id)
+          for (const message of fresh) host.notifyMessage(message, false, message.createdAt);
+      });
+    }
     return stored;
   }
   async function applyShared(records, first) {
@@ -193,7 +209,16 @@ function localRecords(host, changed, check) {
     const store = groups(), stored = new Map();
     if (!store) throw Error("group_storage_failed");
     const value = name => records.filter(record => record.id.startsWith(name) && record.data).map(record => record.data);
-    const kept = await store.applyCloud(id, { group: records.find(record => record.id === "group")?.data || null, messages: value("m:").filter(item => item.groupId === id), records: value("r:").filter(item => item.groupId === id).map(roundOf) });
+    const incoming = new Set();
+    for (const { id: name, data, since } of records) {
+      if (!since || !data || data.groupId !== id || name !== `m:${data.id}` || data.status !== "final"
+          || data.id !== `${data.requestId}:${data.utteranceIndex}`) continue;
+      if (recent(data, since, Date.parse(data.createdAt))) incoming.add(data.id);
+    }
+    const kept = await store.applyCloud(id, { group: records.find(record => record.id === "group")?.data || null, messages: value("m:").filter(item => item.groupId === id), records: value("r:").filter(item => item.groupId === id).map(roundOf), incoming });
+    if (session === account(host)?.session_id && !kept.group?.muted)
+      for (const message of kept.arrivals) host.notifyMessage({ groupId: id, characterId: message.characterId,
+        messageId: message.id, bubbles: host.inboxBubbles(message) }, true, Date.parse(message.createdAt));
     if (kept.group) stored.set("group", { data: without(kept.group, GROUP_LOCAL) });
     for (const message of kept.messages) stored.set(`m:${message.id}`, { data: message });
     for (const record of kept.records) stored.set(`r:${record.requestId}`, { data: roundOf(record) });
@@ -235,7 +260,13 @@ function localRecords(host, changed, check) {
       // A new message can survive a clear even if its conversation summary predates that clear.
       const header = keep.has("thread") ? await host.storeGet("threads", id) : null;
       const latest = remaining.reduce((time, message) => Math.max(time, message.createdAt), 0);
-      await host.writeHistoryRows({ removeMessages: gone,
+      const prefs = await host.storeGet("app_state", "ui_preferences"), appState = [];
+      if (prefs?.unread?.[id] && gone.length) {
+        const n = Math.min(prefs.unread[id], remaining.reduce((sum, m) => sum + host.inboxBubbles(m), 0));
+        if (n) prefs.unread[id] = n; else delete prefs.unread[id];
+        appState.push(prefs);
+      }
+      await host.writeHistoryRows({ removeMessages: gone, appState,
         threads: header || remaining.length ? [{ ...header, characterId: id, lastActiveAt: latest, messageCount: remaining.length }] : [],
         removeThreads: !header && !remaining.length ? [id] : [],
         removeAppState: keep.has("dialogue") ? [] : [`dialogue_context_v1:${id}`] });

@@ -1,8 +1,9 @@
 // 欢迎卡，和两步接通线路。
 import { h, icon, sheet, toast, segmented, loadStyles } from "/ui/dom.js";
-import { FIRST, KEEP, initialTerm, validChatModel, listModels, openLine, providerName, useModel } from "/ui/line.js";
+import { FIRST, KEEP, hostedPhone, initialTerm, phoneLetters, validChatModel, listModels, openLine, providerName, useModel } from "/ui/line.js";
 
-const KEY_PROBLEMS = { credential_invalid: "这次接通已经失效，请再试一次。", provider_credential_rejected: "这个 Key 没有通过。检查有没有复制完整、账户有没有余额。" };
+const KEY_PROBLEMS = { credential_invalid: "这次接通已经失效，请再试一次。", provider_credential_rejected: "这个 Key 没有通过。检查有没有复制完整、账户有没有余额。",
+  hosted_stop_failed: "未确认原托管线路已停止后台使用。请在「通讯线路」查看后再换线路。" };
 
 export async function openWelcome(host) {
   await loadStyles("/ui/forms.css");
@@ -35,6 +36,7 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
   const openingSession = state.account?.session_id;
   const initial = initialTerm(policy, signedIn);
   let keep = initial, busy = false, opened = null;
+  const sameSession = () => !state.changingAccount && state.account?.session_id === openingSession && (state.account?.signed_in === true) === signedIn;
 
   const providers = h("div.prov", { role: "radiogroup", "aria-label": "厂商" });
   let expanded = false;
@@ -46,16 +48,30 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
   const model = h("input", { maxLength: 200, autocomplete: "off", spellcheck: false, placeholder: "不填就自动用最新的聊天模型", "aria-label": "型号" });
   const selectModel = h("input", { type: "checkbox" });
   const caption = h("b");
+  const access = phoneLetters(host) ? h("p.note", { role: "status" }) : null;
+  function explain() {
+    if (!access) return;
+    const local = KEEP.find(([id]) => id === keep)?.[1];
+    const retained = state.credential.startsWith(host.constants.ACCOUNT_LINE) || state.account?.line;
+    access.textContent = !signedIn ? "后台主动来信需要先登录。无需开启云记录。"
+      : keep === "tab" ? "只这一次，后台任务无法恢复线路。" + (initial === "tab" ? "" : "如有需要，可勾选「记住」并保留本机保存。")
+      : hosted.checked && hostedPhone(host) ? "账号托管的后台使用默认关闭。接通后可在「设置 → 通讯线路」单独允许 2 小时，每封可能产生费用。取消托管勾选可选本机保存。"
+      : hosted.checked ? "当前选的是账号托管，后台任务无法恢复。若想在锁屏后继续尝试来信，请保留「记住」并取消勾选「加密存到我的账号」。"
+      : "本机保存 " + local + "，来信许可最长 " + (keep === "30d" ? "7 天" : local) + "。后台不会续期，还需在「手机通知与应用更新」单独确认费用。";
+    if (signedIn && !hosted.checked && retained) access.textContent += "改选不会删除已托管的 Key。要撤销托管，请在使用托管线路时先点「断开」。";
+    if (!hosted.checked && hostedPhone(host) && state.credential.startsWith(host.constants.ACCOUNT_LINE)) access.textContent += "接通前会先停止托管线路的后台许可。";
+  }
   const showTerm = () => {
     caption.textContent = "记住 " + KEEP.find(([id]) => id === (keep === "tab" ? initial : keep))[1];
     remember.checked = keep !== "tab";
     hosted.disabled = !signedIn || keep === "tab";
     if (hosted.disabled) hosted.checked = false;
+    explain();
   };
   const remember = h("input", { type: "checkbox", onchange: () => { keep = remember.checked ? initial : "tab"; duration.show(keep); showTerm(); } });
   const duration = segmented("Key 保存多久", KEEP.filter(([id]) => id === "tab" || policy?.options.includes(id)), keep, next => { keep = next; showTerm(); });
   duration.classList.add("term-choice");
-  const hosted = h("input", { type: "checkbox", checked: signedIn, "aria-describedby": "hosting-hint" });
+  const hosted = h("input", { type: "checkbox", checked: signedIn, "aria-describedby": "hosting-hint", onchange: explain });
   showTerm();
   const human = h("div.human", { hidden: true }), error = h("p.error", { role: "alert" });
   const submit = h("button.btn.primary.lg", { type: "submit" }, "接通");
@@ -72,6 +88,7 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
   function choose(id) {
     if (busy) return;
     chosen = id;
+    if (opened) key.placeholder = "粘贴到这里";
     opened = null;
     model.value = "";
     const details = state.config.providers.find(item => item.provider_id === id), link = host.safeExternalUrl(details?.console_url);
@@ -116,7 +133,7 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
     relay ? [step("1", "中转站地址"), h("label.field", {}, base), h("p.note", {}, "中转站是别人开的服务，你的 Key 和聊天内容都会经过它，请只用信得过的。")]
       : [step("1", "选择厂商"), providers, more, caveat],
     step("2", "粘贴 API Key", relay ? null : get), h("label.field.key", {}, key, reveal), relay && h("label.named", {}, "型号", h("span.field", {}, model)), human, error,
-    policy?.options.includes("7d") && h("label.tick", {}, remember, h("span", {}, caption, h("small", {}, "公用电脑请取消勾选"))), hosting, advanced,
+    policy?.options.includes("7d") && h("label.tick", {}, remember, h("span", {}, caption, h("small", {}, "公用电脑请取消勾选"))), hosting, advanced, access,
     h("label.tick", {}, selectModel, h("span", {}, h("b", {}, "接通时自己选择模型"), h("small", {}, "未勾选时使用推荐的对话模型。",
       state.config?.proactive_messages?.enabled && "主动来信会调用一次模型，可能产生费用。可在设置里关闭。"))));
   const box = sheet({ title: "接通线路", note: "两步就好，费用由你自己的厂商账户承担。", className: "connect", stack: true, body: [form], foot: [submit, relay ? null : expand], onclose: () => controller.abort() });
@@ -126,6 +143,8 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
 
   function working(on) {
     busy = on;
+    key.readOnly = base.readOnly = remember.disabled = duration.inert = on;
+    hosted.disabled = on || !signedIn || keep === "tab";
     submit.disabled = on;
     submit.textContent = on ? "正在接通……" : "接通";
     form.setAttribute("aria-busy", String(on));
@@ -139,20 +158,34 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
     event.preventDefault();
     if (busy) return;
     const secret = key.value.trim(), address = relay ? base.value.trim() : "";
+    const account = hosted.checked && signedIn && keep !== "tab";
     error.textContent = !chosen ? "现在没有可用的厂商，请稍后再来。" : relay && !address ? "先填中转站的地址。" : !secret && !opened ? "先把 API Key 粘贴进来。" : "";
     if (error.textContent) return void (relay && !address ? base : key).focus();
+    // The credential was already issued before model selection. Cancelling the
+    // picker keeps that exact choice available, never a Key to resubmit.
+    if (!secret && (opened.keep !== keep || opened.account !== account || opened.address !== address ||
+        opened.credential !== state.credential || state.credentialExpiresAt <= Date.now())) {
+      error.textContent = "线路或保存方式已变更，请重新填写 API Key。原先保存的线路不会自动改成新的设置。";
+      key.focus();
+      return;
+    }
     if (model.value.trim() && !validChatModel(model.value.trim())) {
       return askForModel([], "这个型号不支持普通对话，请选择语言模型。");
     }
     working(true);
     try {
+      // Sign-in can expose the new account before its space is ready.
+      if (state.changingAccount) await state.accountReady;
+      if (!box.dialog.open || controller.signal.aborted) return;
+      if (!sameSession()) throw Error("record_session_changed");
       if (!opened || secret) {
-        const account = hosted.checked && signedIn && keep !== "tab";
-        if (signedIn && state.account?.session_id !== openingSession) throw Error("record_session_changed");
-        opened = await openLine(host, { provider: chosen, key: secret, base: address, retention: keep, account, hosting: state.account?.documents?.key_hosting }, { signal: controller.signal, container: human });
+        const line = await openLine(host, { provider: chosen, key: secret, base: address, retention: keep, account, hosting: state.account?.documents?.key_hosting }, { signal: controller.signal, container: human });
         key.value = "";
+        if (!sameSession()) throw Error("record_session_changed");
+        opened = { credential: line.credential, keep, account, address };
         key.placeholder = "Key 已收到";
-        host.setLine({ ...opened, model: "" });
+        host.setLine({ ...line, model: "" });
+        explain();
       }
       let name = model.value.trim();
       if (selectModel.checked) {
@@ -170,6 +203,8 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
         name = found.default_model || "";
         if (!name) return askForModel(found.models, "没法自动挑一个，请选你要用的型号。");
       }
+      if (!box.dialog.open || controller.signal.aborted) return;
+      if (!sameSession() || opened.credential !== state.credential) throw Error("record_session_changed");
       await useModel(host, name);
       if (state.account?.signed_in && opened.credential.startsWith(host.constants.ACCOUNT_LINE)) await host.loadAccount();
       host.localPreferences.setItem(host.constants.WELCOME_KEY, "seen");

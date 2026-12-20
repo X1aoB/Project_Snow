@@ -199,15 +199,31 @@ def test_up_to_three_people_write_on_their_own_and_nobody_once_it_is_switched_of
     assert me.run(due) > 26 * 60000
     assert site.count("letter") == 3
     assert me.run("return window.letterCommits") == [1, 1, 1]
-    me.run("host.go('home')")
+    # Control only the home card. Do not move the signed day, credential or message clocks.
+    me.until("return host.state.birthdayCalendar?.length === 22")
+    me.run("host.state.birthdaysToday = []; host.go('home'); host.renderHome()")
     # The home lists all three, without showing their messages one after another: the first in 「此刻」, the others as faces.
     me.until("return [...document.querySelectorAll('#home-surface button')].filter(button => button.offsetParent && "
              "/回复/.test(button.getAttribute('aria-label') || button.textContent)).length === 3")
     assert me.page.locator("#home-surface .news, #home-surface .feed").count() == 0
+    # When one sender is today's birthday, her wish replaces just her reply shortcut.
+    sender = me.run("""const sender = host.state.characters.find(c => host.unread(c.character_id));
+        host.state.birthdaysToday = [sender]; host.renderHome(); return sender.character_id""")
+    hero = me.page.locator(f'.spotlight[data-snow-character="{sender}"]')
+    hero.get_by_role("button", name="说生日快乐", exact=True).wait_for()
+    assert me.page.locator("#home-surface .waiting-list .chip-face:visible").count() == 2
+    assert me.run(arrived) == 3
     me.page.reload()
     me.started()
     me.page.wait_for_timeout(3000)
     assert site.count("letter") == 3 and me.run(arrived) == 3
+    me.run("host.go('list')")
+    row = me.page.locator(f'#character-list [data-character="{sender}"]')
+    assert row.locator(".badge").inner_text() == "1"
+    row.click()
+    me.until("""return host.state.selected === value && !host.unread(value)
+        && host.currentThread().messages.some(m => m.source === 'letter')""", sender)
+    assert me.run(arrived) == 2 and site.count("letter") == 3
 
     other = visitor(letters=True)
     other.scene_settled()

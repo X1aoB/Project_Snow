@@ -48,12 +48,22 @@ def ready(me):
     return p
 
 
-def test_game_speaks_once_then_returns_to_the_same_face_with_no_user_message(visitor, site):
-    me = visitor(phone=True)
+def face_before_game(me):
+    # Account for the game alone. The preceding greeting has no playback proof.
+    from tests.browser.test_dialogue_visits import arrivals
+
     p = ready(me)
+    calls, _ = arrivals(me)
     assert me.run("return host.visitCharacter(value)", FENNI)
     p.locator("#arrival-curtain").wait_for(state="hidden")
     me.until("return !host.busy()")
+    assert len(calls) == 1 and not me.run("return sounds") and not me.site.count("voice")
+    return p
+
+
+def test_game_speaks_once_then_returns_to_the_same_face_with_no_user_message(visitor, site):
+    me = visitor(phone=True)
+    p = face_before_game(me)
     p.locator("#message-input").fill("普通聊天的原草稿")
     before = me.run("return host.currentThread().messages.length")
     asks = []
@@ -169,10 +179,7 @@ def test_only_open_match_explanations_are_read_aloud(visitor, site, game):
 
 def test_lost_face_follow_fetches_receipt_and_no_second_paid_answer(visitor, site):
     me = visitor()
-    p = ready(me)
-    assert me.run("return host.visitCharacter(value)", FENNI)
-    p.locator("#arrival-curtain").wait_for(state="hidden")
-    me.until("return !host.busy()")
+    p = face_before_game(me)
     panel = open_truth(p, face=True)
     click(panel, "跳过我的回答")
     panel.get_by_role("button", name="接着聊", exact=True).wait_for()

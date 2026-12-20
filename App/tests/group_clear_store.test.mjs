@@ -140,9 +140,12 @@ test('a clear is local while sync is paused, even with a signed-in account',()=>
 
 test('whole-history clear deduplicates clicks and rejects ownership lost during optional boot',async()=>{
   const db=new MainDatabase(),waiting=deferred();db.data.threads.set('new-record',1);const{ctx}=mainHost({db});
-  Object.assign(ctx,{externalRequestBusy:()=>false,ensureGroupSupport:()=>waiting.promise,groupsRuntime:null});
+  const prepared=[];let acknowledged=0;
+  Object.assign(ctx,{externalRequestBusy:()=>false,ensureGroupSupport:()=>waiting.promise,groupsRuntime:null,
+    readReceipt:(...args)=>{prepared.push(args);return ()=>{acknowledged++;};}});
   const first=ctx.clearAllHistory(),second=ctx.clearAllHistory();assert.equal(first,second);const rejection=assert.rejects(first,/history_busy/);
   ctx.writerOwnershipGeneration++;waiting.resolve(true);await rejection;
+  assert.deepEqual(prepared,[['all']]);assert.equal(acknowledged,0);
   assert.equal(db.transactions,0);assert.equal(db.data.threads.get('new-record'),1);
 });
 

@@ -14,6 +14,8 @@ SITE = (*WEB, "stage.js", "stage.css", *(f"media/screens/{name}.webp" for name i
         ("android-chat", "android-group", "web-face", "web-gathering", "web-journal")),
         "media/stage/controller.mjs", "media/stage/spine-webgl-3.8.95.mjs",
         *(f"media/stage/{name}.{ext}" for name in ("mia", "fenny", "tess") for ext in ("webp", "json")))
+ANDROID = ("/downloads/android/current.json", "/downloads/android/Xiaoji-2.0.0-9.apk",
+           "/downloads/android/Xiaoji-2.0.0-10.apk")
 MIME = {"html": "text/html", "css": "text/css", "js": "text/javascript", "mjs": "text/javascript",
         "webp": "image/webp", "png": "image/png", "json": "application/json",
         "apk": "application/vnd.android.package-archive"}
@@ -24,9 +26,9 @@ SITE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 def test_authorized_exact_files_only_and_no_upstream_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
     assert len(set(WEB)) == 15 and len(set(SITE)) == 30
-    paths = ["/official/" + file for file in SITE] + ["/downloads/android/" + name for name in
-             ("current.json", "Xiaoji-2.0.0-9.apk")]
-    extra = ("/official/other.js", "/official/media/secret.png", "/downloads/android/Xiaoji-2.0.0-10.apk",
+    paths = ["/official/" + file for file in SITE] + list(ANDROID)
+    extra = ("/official/other.js", "/official/media/secret.png", "/downloads/android/Xiaoji-2.0.0-11.apk",
+             "/downloads/android/Xiaoji-2.0.0-010.apk", "/downloads/android/Xiaoji-2.0.0-10.apk.bak",
              "/downloads/android/release.json", "/downloads/android/current.json.bak",
              "/downloads/android/Xiaoji-2.0.0-8.apk", "/official/media/stage/other.json",
              "/official/media/stage/controller.js", "/official/media/screens/web-other.webp",
@@ -39,7 +41,7 @@ def test_authorized_exact_files_only_and_no_upstream_fallback(tmp_path, monkeypa
     with gateway(tmp_path) as (port, calls):
         for uri in ["/official/", *paths]:
             canonical = uri + "index.html" if uri.endswith("/") else uri
-            for cookie in ("", "other=" + owner):
+            for cookie in ("", "other=" + owner, "__Host-snow-owner=" + "0" * 64):
                 status, headers, body = request(port, uri, cookie)
                 assert status == 503 and b"private:" not in body and "no-store" in headers["Cache-Control"]
                 assert not headers["Location"] and not headers["Set-Cookie"]
@@ -79,9 +81,12 @@ def test_authorized_exact_files_only_and_no_upstream_fallback(tmp_path, monkeypa
                     "/official/./main.js", "/official//main.js", "/official/../", "/x/../official/main.js",
                     "/official/main%2Ejs", "/%6Ffficial/main.js", "/official%2Fmain.js", "/official/index.html/",
                     "/downloads/android//current.json", "/downloads/android/../", "/downloads/android/%63urrent.json",
-                    "/downloads/android/Xiaoji-2.0.0-9.apk/", "/downloads/android/./Xiaoji-2.0.0-9.apk"):
+                    "/downloads/android/Xiaoji-2.0.0-9.apk/", "/downloads/android/./Xiaoji-2.0.0-9.apk",
+                    "/downloads/android/Xiaoji-2.0.0-10.apk/", "/downloads/android/./Xiaoji-2.0.0-10.apk",
+                    "/downloads/android/Xiaoji-2.0.0-%310.apk"):
             status, headers, body = request(port, uri, owner)
             assert status == 404 and not headers["Location"] and b"private:" not in body
+            assert "no-store" in headers["Cache-Control"]
         (tmp_path / "private/downloads/android/current.json").unlink()
         assert request(port, "/downloads/android/current.json", owner)[0] == 404
         (tmp_path / "private/official/stage.js").unlink()
@@ -100,8 +105,7 @@ def test_rendered_private_policy_never_includes_local_preview_authorization(tmp_
         assert b"x-snow-preview" not in rendered[name].lower()
     headers = {"Host": HOST, "X-Snow-Preview-Access": SAMPLE, "X-Snow-Preview-Upstream": SAMPLE}
     with gateway(tmp_path) as (port, calls):
-        for uri in ("/", "/official/", "/official/media/stage/controller.mjs",
-                    "/downloads/android/current.json", "/downloads/android/Xiaoji-2.0.0-9.apk"):
+        for uri in ("/", "/official/", "/official/media/stage/controller.mjs", *ANDROID):
             with closing(HTTPConnection("localhost", port, timeout=3)) as client:
                 client.request("GET", uri, headers=headers)
                 response = client.getresponse()
@@ -114,8 +118,7 @@ def test_rendered_private_policy_never_includes_local_preview_authorization(tmp_
 def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, monkeypatch):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
     owner = "__Host-snow-owner=" + SAMPLE
-    paths = ("/official/", "/official/index.html", "/official/main.js",
-             "/downloads/android/current.json", "/downloads/android/Xiaoji-2.0.0-9.apk")
+    paths = ("/official/", *("/official/" + name for name in SITE), *ANDROID)
     files = {tmp_path / "private" / uri[1:] for uri in paths[1:]}
 
     def private_headers(headers):
@@ -141,16 +144,30 @@ def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, 
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"reviewed")
         with closing(HTTPConnection("localhost", port, timeout=3)) as client:
+            for uri in ANDROID:
+                client.request("GET", uri, headers={"Host": HOST, "Range": "bytes=0-2"})
+                denied = client.getresponse()
+                assert denied.status == 503 and denied.read() == b'{"code":"site_waiting"}'
+                assert denied.getheader("Content-Range") is None
+                private_headers(denied.headers)
             for uri in paths:
                 for method in ("GET", "HEAD"):
                     status, headers, body = request(port, uri, owner, method=method)
                     assert status == 200 and body == (b"reviewed" if method == "GET" else b"")
+                    assert headers.get_all("Accept-Ranges") == ["none"] and not headers["Content-Range"]
                     private_headers(headers)
-                client.request("GET", uri, headers={"Host": HOST, "Cookie": owner, "Range": "bytes=0-2"})
-                response = client.getresponse()
-                assert response.status == 206 and response.read() == b"rev"
-                assert response.headers["Content-Range"] == "bytes 0-2/8"
-                private_headers(response.headers)
+                assert headers["ETag"]
+                ranged = {"Host": HOST, "Cookie": owner, "Range": "bytes=0-2"}
+                for method, extra in (("GET", {}), ("GET", {"If-Range": headers["ETag"]}), ("HEAD", {})):
+                    client.request(method, uri, headers={**ranged, **extra})
+                    response = client.getresponse()
+                    assert response.status == 200
+                    assert response.read() == (b"reviewed" if method == "GET" else b"")
+                    assert response.getheader("Content-Length") == "8"
+                    assert response.getheader("Content-Range") is None
+                    assert response.headers.get_all("Accept-Ranges") == ["none"]
+                    assert response.getheader("Content-Security-Policy") == headers["Content-Security-Policy"]
+                    private_headers(response.headers)
         for file in files:
             file.unlink()
         check_missing()
@@ -159,3 +176,32 @@ def test_private_files_stay_uncacheable_during_staging_and_withdrawal(tmp_path, 
             file.mkdir()
             (file / "index.html").write_bytes(b"not a reviewed file")
         check_missing()
+
+
+def test_range_headers_still_reach_an_unrelated_upstream_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
+    observed = []
+
+    def download(handler):
+        observed.append((handler.headers.get("Range"), handler.headers.get("If-Range")))
+        handler.send_response(206)
+        handler.send_header("Accept-Ranges", "bytes")
+        handler.send_header("Content-Range", "bytes 0-2/8")
+        handler.send_header("Content-Length", "3")
+        handler.end_headers()
+        handler.wfile.write(b"rev")
+
+    # The existing synthetic upstream only dispatches test callbacks under /_owner/.
+    with gateway(tmp_path, handoff=download) as (port, calls):
+        with closing(HTTPConnection("localhost", port, timeout=3)) as client:
+            headers = {"Host": HOST, "Range": "bytes=0-2", "If-Range": '"other"'}
+            client.request("GET", "/downloads/android/current.json", headers=headers)
+            denied = client.getresponse()
+            assert denied.status == 503 and b"site_waiting" in denied.read() and not calls
+            headers["Cookie"] = "__Host-snow-owner=" + SAMPLE
+            client.request("GET", "/_owner/test-download", headers=headers)
+            response = client.getresponse()
+            assert response.status == 206 and response.read() == b"rev"
+            assert response.headers.get_all("Accept-Ranges") == ["bytes"]
+            assert response.getheader("Content-Range") == "bytes 0-2/8"
+            assert observed == [("bytes=0-2", '"other"')]

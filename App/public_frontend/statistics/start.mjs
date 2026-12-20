@@ -1,6 +1,6 @@
 import config from "./config.mjs";
 
-if (config?.enabled) {
+if (config?.enabled && globalThis.SnowPhone?.letterWorker !== true) {
   import("./bootstrap.mjs").then(({ installAnalytics }) => {
     installAnalytics(config);
     // A slow optional import may finish after the privacy page has opened.

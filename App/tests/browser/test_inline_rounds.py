@@ -33,9 +33,12 @@ def open_truth(p, *, face=False):
 
 @pytest.mark.parametrize("phone", [True, False])
 def test_single_stage_keeps_regular_draft_outside_truth(visitor, site, phone):
+    from tests.browser.test_dialogue_visits import arrivals
+
     me = visitor(phone=phone)
     p = preview(me)
     requests = rounds(me)
+    greetings, _ = arrivals(me)
     assert me.run("return host.visitCharacter(value)", FENNI)
     p.locator("#arrival-curtain").wait_for(state="hidden")
     me.until("return !host.busy()")
@@ -56,6 +59,7 @@ def test_single_stage_keeps_regular_draft_outside_truth(visitor, site, phone):
     assert not p.locator(".play-after").count()
     assert not me.run("return JSON.stringify(host.currentThread().messages).includes('仅在真心话')")
     assert not me.run("return host.groups().rows().length")
+    assert len(greetings) == 1
     assert not site.spent
 
 

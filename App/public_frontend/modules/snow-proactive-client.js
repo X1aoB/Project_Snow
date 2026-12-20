@@ -113,7 +113,7 @@ export function createProactiveClient(adapter) {
       });
     } catch {}
   }
-  function normalizedAuth(value) {
+  function normalizedAuth(value, notice = NOTICE) {
     if (typeof value === "string") {
       try { value = JSON.parse(value); } catch { return null; }
     }
@@ -128,7 +128,7 @@ export function createProactiveClient(adapter) {
     if (!session || !identity || !Number.isFinite(confirmedAt) || confirmedAt <= 0) return null;
     if (!token && value.consent !== null && value.consent !== undefined) return null;
     if (!token) return { model_identity: identity, model_session_id: session, confirmed_at: confirmedAt, consent: null };
-    if (noticeVersion !== NOTICE || candidate.model_session_id !== session || !Number.isFinite(expiresAt)) return null;
+    if (noticeVersion !== notice || candidate.model_session_id !== session || !Number.isFinite(expiresAt)) return null;
     const boundedExpiry = Math.min(expiresAt, confirmedAt + MAX_CONFIRMATION_MS);
     if (boundedExpiry <= Date.now()) return null;
     const duration = DURATION_VALUES.has(candidate.duration) ? candidate.duration : "tab";
@@ -187,14 +187,18 @@ export function createProactiveClient(adapter) {
     await storageWrite(storage, value);
     if (expectedGeneration === generation && !disposed) storedAuth = normalizedAuth(value) || (consent ? value : null);
   }
+  async function digestOf(fields) {
+    const bytes = new TextEncoder().encode(JSON.stringify(fields));
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+  const lineDigest = value => digestOf([value.provider, value.model, value.reasoning_effort || null, value.credential]);
   async function contextImpl(characterId) {
     const startedGeneration = generation;
     const value = await adapter.context(characterId);
     if (startedGeneration !== generation || disposed) return { ...value, model_session_id: modelSessionId };
     lettersEnabled = value.letters?.enabled === true && value.letters.notice_version === NOTICES[1];
     NOTICE = lettersEnabled ? NOTICES[1] : NOTICES[0];
-    const bytes = new TextEncoder().encode(JSON.stringify([value.provider, value.model, value.reasoning_effort || null, value.credential]));
-    const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const digest = await lineDigest(value);
     const retention = retentionPolicy(value), kind = storageKindFor(retention), identityChanged = digest !== modelIdentity;
     const retentionChanged = Boolean(authRetention) && retention !== authRetention;
     const forceFresh = invalidatedGeneration === startedGeneration;
@@ -344,7 +348,9 @@ export function createProactiveClient(adapter) {
     let result;
     try {
       result = await adapter.request(record.letter ? "/letters" : "/rendezvous/message", { method: "POST", timeoutMs: 180000,
-        ...(recovery ? { headers: { "X-Snow-Recovery-Only": "1" } } : adapter.conversationHeaders ? { headers: adapter.conversationHeaders(record.envelope.character_id) } : {}),
+        ...(recovery ? { headers: { "X-Snow-Recovery-Only": "1" } } :
+          authorization?.headers ? { redirect: "error", headers: { ...adapter.conversationHeaders?.(record.envelope.character_id), ...authorization.headers } } :
+          adapter.conversationHeaders ? { headers: adapter.conversationHeaders(record.envelope.character_id) } : {}),
         body: JSON.stringify({ ...record.envelope, credential: authorization?.credential || "", consent_token: authorization?.consent_token || "" }) });
     } catch (error) {
       const gone = recovery && error?.message === "request_result_unavailable";
@@ -391,25 +397,74 @@ export function createProactiveClient(adapter) {
     });
   }
   /** She writes first. Runs beside the visitor's own conversation, one at a time, and is saved before it is sent. */
+  // A separate phone client can only read the exact consent issued on the foreground
+  // line. Do not call contextImpl here: it can replace a session and arm a timer.
+  const phone = adapter.phoneLetter;
+  let letterReason = "consent";
+  async function phoneContext() {
+    const value = phone.line(), kind = storageKindFor(retentionPolicy(value));
+    letterReason = "consent";
+    if (!value?.ready || !value.enabled || !value.letters?.enabled || value.letters.notice_version !== NOTICES[1] ||
+        !savedEnabled() || !value.session || !letterScope()) return null;
+    if (phone.managed?.() && value.letters.hosted?.enabled) {
+      try {
+        const { resolveGrant } = await import("/modules/hosted-phone.mjs");
+        const managed = await resolveGrant(phone, value, adapter.preferences());
+        if (!adapter.contextCurrent(value)) return null;
+        if (managed) return managed;
+      } catch (error) {
+        letterReason = error.message === "expired" ? "expired" : "unavailable";
+        return null;
+      }
+    }
+    if (kind === "tab" && phone.cold) return null;
+    const source = await adapter.storageForRetention(kind);
+    const saved = normalizedAuth(await storageRead(source), NOTICES[1]);
+    if (!saved?.consent || saved.confirmed_at > Date.now() || (phone.cold && saved.consent.duration === "tab") ||
+        saved.model_identity !== await lineDigest(value)) return null;
+    const binding = await digestOf([letterScope(), value.session, value.retention, value.expires,
+      saved.model_identity, saved.model_session_id, saved.confirmed_at, saved.consent.consent_token,
+      kind === "tab" || saved.consent.duration === "tab" ? phone.documentId : null]);
+    const expires = Math.min(value.expires, Date.parse(saved.consent.expires_at));
+    if (!(expires > Date.now()) || !adapter.contextCurrent(value)) return null;
+    return { ...value, binding, permitExpires: expires, model_session_id: saved.model_session_id, permit: saved.consent };
+  }
+  async function inspectLetter() {
+    const line = await phoneContext();
+    return line ? { binding: line.binding, expires: line.permitExpires,
+      persistent: line.managed === true || (line.retention !== "tab" && line.permit.duration !== "tab"),
+      ...(line.managed ? { managed: true } : {}) } : null;
+  }
+  async function recoverPhoneLetter() {
+    const captured = token(), id = phone.requestId(), record = await adapter.loadState(LETTER_PREFIX + id);
+    if (!record?.letter || record.scope !== letterScope() || record.envelope?.request_id !== id ||
+        !["pending", "unknown"].includes(record.status) || !record.dispatched || !record.envelope.state_package ||
+        !current(captured) || !phone.allowed()) return fail("inactive");
+    return dispatch(record, captured, null, true);
+  }
   function letter(characterId, { history = [], localHour = null, stillEligible = () => true } = {}) {
     if (letterOperation) return Promise.resolve(fail("busy"));
     const pending = (async () => {
-      const captured = token(), value = await context(characterId);
-      if (!current(captured) || !visible() || adapter.quiet?.()) return fail("inactive");
-      if (!lettersEnabled || !serverEnabled) return fail("server_disabled");
+      const read = phone ? phoneContext : context, allowed = phone ? phone.allowed : visible;
+      const captured = token(), value = await read(characterId);
+      if (!value || !current(captured) || !allowed() || adapter.quiet?.()) return fail("inactive");
+      if (!phone && (!lettersEnabled || !serverEnabled)) return fail("server_disabled");
       if (!stillEligible()) return fail("inactive");
-      if (!savedEnabled() || !consent || !value.ready) return fail("cost_confirmation_required");
-      const requestId = crypto.randomUUID(), record = { key: LETTER_PREFIX + requestId, letter: true, scope: letterScope(), status: "pending", dispatched: true, createdAt: Date.now(), envelope: {
+      if (!savedEnabled() || !(phone ? value.permit : consent) || !value.ready) return fail("cost_confirmation_required");
+      const requestId = phone ? phone.requestId() : crypto.randomUUID();
+      if (phone && (value.binding !== phone.binding() || await adapter.loadState(LETTER_PREFIX + requestId))) return fail("busy");
+      const record = { key: LETTER_PREFIX + requestId, letter: true, scope: letterScope(), status: "pending", dispatched: true, createdAt: Date.now(), envelope: {
         request_id: requestId, character_id: characterId, state_package: value.state_package, recent_history: clone(history), ...(Number.isInteger(localHour) ? { local_hour: localHour } : {}),
-        provider: value.provider, model: value.model, reasoning_effort: value.reasoning_effort || null, model_session_id: value.model_session_id, notice_version: NOTICE } };
+        provider: value.provider, model: value.model, reasoning_effort: value.reasoning_effort || null, model_session_id: value.model_session_id, notice_version: phone ? NOTICES[1] : NOTICE } };
       await adapter.saveState(record.key, clone(record));
-      const latest = await context(characterId);
-      if (!current(captured) || !visible() || adapter.quiet?.() || !consent || !savedEnabled() || !stillEligible()
+      const latest = await read(characterId);
+      if (!latest || !current(captured) || !allowed() || adapter.quiet?.() || !(phone ? latest.binding === value.binding : consent) || !savedEnabled() || !stillEligible()
           || latest.model_session_id !== value.model_session_id || latest.state_package !== value.state_package || adapter.contextCurrent?.(latest) === false) {
         if (current(captured)) await adapter.saveState(record.key, settled({ ...record, status: "failed", dispatched: false, modelCalled: false }));
         return fail("inactive");
       }
-      return dispatch(record, captured, { credential: latest.credential, consent_token: consent.consent_token }, false);
+      return dispatch(record, captured, { ...(latest.managed ? { headers: latest.headers } : { credential: latest.credential }),
+        consent_token: (phone ? latest.permit : consent).consent_token }, false);
     })();
     letterOperation = pending;
     return pending.finally(() => { letterOperation = null; });
@@ -442,6 +497,7 @@ export function createProactiveClient(adapter) {
         ? dispatch(record, captured, null, true) : fail("inactive"));
     });
   }
+  if (phone) return { inspectLetter, recoverPhoneLetter, letter, letterReason: () => letterReason };
   return { preferences, enable, disable, refresh, send, letter, recoverLetters, requests, recover, invalidate, clear: invalidate,
     setPreferences: patch => patch?.enabled === true ? enable(patch) : disable(),
     dispose() { disposed = true; clearExpiryTimer(); void invalidate(); } };

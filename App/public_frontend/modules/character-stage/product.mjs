@@ -69,7 +69,7 @@ export function mountSingleStage(host,{characterId,mobile=false,reducedMotion=fa
   const scope={sceneKey:'single-'+characterId,epoch:1};
   const approved=dynamicEnabled ? (prepared?.take(characterId,wardrobe) || stageForDisplay({root,wardrobe,framing})) : null;
   const stage=createCharacterStage({host,characterIds:[characterId],mode:'single',channel:'in_person',mobile,dynamicEnabled,
-    reducedMotion,onStatus,...approved?.options,mountStatic(){return {update(){},dispose(){}};}});
+    reducedMotion,onStatus,externalStill:true,...approved?.options,mountStatic(){return {update(){},dispose(){}};}});
   stage.setParticipants({...scope,characterIds:[characterId]});
   let active=null;
   return {present({requestId,utteranceIndex=0,expressionState='neutral',stageMotion='none',live=true}){
