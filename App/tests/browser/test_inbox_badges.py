@@ -162,12 +162,18 @@ def test_app_blur_pause_and_cold_worker_never_read_the_room(visitor):
 
 
 def test_group_cloud_and_local_draft_do_not_replay_old_utterances(visitor):
+    def sync_idle(device):
+        # The last group transaction commits before its network writer is released.
+        # The shared SYNC helper discards a refused sync. Require an actual acknowledgement here.
+        device.until("return !host.busy() && !host.state.cloud?.working")
+        assert device.run("const {syncNow} = await import('/ui/cloud.js'); return await syncNow(host)")
+
     pc, phone = visitor(), shell(visitor)
     name = register(pc)
     start_group(pc, LIFU, MIYA)
     say(pc, "较早的一轮")
     first = sum(m["role"] == "character" for m in settled(pc, 1))
-    pc.run(SYNC)
+    sync_idle(pc)
     fill_in(phone, name)
     phone.until("return host.state.cloud?.at && !host.state.cloud.working")
     room = phone.run("return host.groups().rows()[0].id")
@@ -175,15 +181,15 @@ def test_group_cloud_and_local_draft_do_not_replay_old_utterances(visitor):
         await host.groups().client.store.saveDraft(value,'text',{text:'留在这台设备'})""", room)
     say(pc, "新的一轮")
     expected = sum(m["role"] == "character" for m in settled(pc, first + 1)) - first
-    pc.run(SYNC)
-    phone.run(SYNC)
+    sync_idle(pc)
+    sync_idle(phone)
     number = phone.run("return host.groups().rows()[0].unread")
     assert number == expected > 0, phone.run("""const s=await host.groups().client.store.state();
         return [s.messages.length,s.groups[0].lastReadSeq,s.groups[0].nextSeq,
           s.messages.map(m=>[m.role,m.channel,m.status]),deviceEvents.length]""")
     assert phone.run("return deviceEvents.map(e=>[e.kind,e.bubbles,e.reading])") == [["group", 1, False]] * number
     assert count(phone, LIFU) == [0, 0, number]
-    phone.run(SYNC)
+    sync_idle(phone)
     assert phone.run("return deviceEvents.length") == number
     assert phone.run("""const g=(await host.groups().client.store.state()).groups[0];
         return g.drafts.text.text === '留在这台设备' && host.groups().rows()[0].unread === value""", number)
