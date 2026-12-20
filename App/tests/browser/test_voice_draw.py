@@ -399,3 +399,22 @@ def test_slow_preview_cannot_interrupt_a_new_choice_or_start_after_cancellation(
     stopped = me.run("return window.stops")
     me.page.get_by_role("button", name="关闭", exact=True).last.click()
     me.until("return window.stops===value+1", stopped)
+
+
+def test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt(visitor, site):
+    me = visitor(phone=True)
+    me.until("return !!host.state.update")
+    assert me.run("return host.state.update.requires") == "voice_draw"
+    me.run("host.go('page', 'about')")
+    me.page.locator(".pbody details[open]").filter(has_text="声音复刻").first.wait_for()
+    assert me.run("""const {loadFeed, unreadUpdate, markUpdateRead} = await import('/ui/feed.js');
+        const original = await loadFeed(host.state.config);
+        const off = await loadFeed({});
+        const empty = await loadFeed({voice_draw: {characters: []}});
+        const selected = original.updates.filter(item => item.requires === 'voice_draw');
+        if (!selected.length || off.updates.some(item => selected.includes(item)) ||
+            empty.updates.some(item => selected.includes(item))) return false;
+        markUpdateRead(off, host.localPreferences);
+        return !!off.updates.length && off.birthdays.length === 22 &&
+            !unreadUpdate(original, host.localPreferences) && !unreadUpdate(off, host.localPreferences);""")
+    assert not site.spent

@@ -494,3 +494,22 @@ def test_a_late_letter_cannot_write_or_trigger_another_after_registration(visito
     me.page.wait_for_timeout(2300)
     assert site.count("letter") == 1 and me.run("return window.held") == 1
     assert me.run("return !(await host.storeAll('messages')).some(m=>m.source==='letter')")
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_new_privacy_date_clears_old_login_checkmark_without_enabling_hosting(visitor, phone):
+    me = visitor(phone=phone)
+    me.scene_settled()
+    me.run("""const {openLogin}=await import('/ui/login.js');
+        host.localPreferences.setItem('project-snow-public:agreed-documents','2026-12-10|2026-12-10');
+        void openLogin(host);""")
+    target = me.page.locator("dialog[open]").get_by_role("checkbox", name="我已阅读并同意")
+    target.wait_for()
+    assert not target.is_checked()
+    assert me.run("""return !host.state.account.signed_in &&
+        host.state.account.documents.privacy === '2026-12-20' &&
+        host.state.config.privacy_policy.effective_at === host.state.account.documents.privacy &&
+        host.state.account.documents.key_hosting === '2026-12-08'""")
+    me.page.keyboard.press("Escape")
+    me.page.locator("dialog[open]").wait_for(state="hidden")
+    assert me.run("""return host.localPreferences.getItem('project-snow-public:agreed-documents')""") == "2026-12-10|2026-12-10"

@@ -108,6 +108,6 @@ def test_the_terms_describe_the_voice_that_was_decided(visitor, site):
     me = visitor()
     me.run("const { openDocument } = await import('/ui/legal.js'); void openDocument('terms');")
     text = me.page.locator("dialog[open] .legal").inner_text()
-    for clause in ("一、协议的适用", "五、角色声音", "配音演员本人和游戏运营方书面授权", "你自己的阿里云百炼账户", "普通文字消息不提供朗读", "记住本设备"):
+    for clause in ("一、协议的适用", "五、角色声音", "角色声音仅向年满 18 周岁的用户提供", "参考录音", "试听与朗读需要合成语音", "你自己的阿里云百炼账户", "普通文字消息不提供朗读", "记住本设备"):
         assert clause in text, clause
     assert "声音额度" not in text

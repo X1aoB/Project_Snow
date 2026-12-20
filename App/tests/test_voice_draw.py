@@ -32,6 +32,7 @@ from tests.test_public_api import _settings
 APP = Path(__file__).resolve().parents[1]
 KEY = "sk-" + "synthetic-voice-key-0001"
 MODEL = "qwen-audio-3.1-tts-plus"
+RETIRED = "e911a4fe8110"
 OPEN, NO_GAME_OWNER, NOT_FOR_VISITORS = "1b0a6b35719a", "702f4375675b", "ca0144ccd81b"
 
 
@@ -221,21 +222,24 @@ def code(reply) -> str:
     return reply.json()["detail"]["code"]
 
 
-def test_only_characters_with_both_agreements_for_visitor_accounts_are_offered(make_site, tmp_path):
+def test_every_valid_character_is_offered_independent_of_legacy_metadata(make_site, tmp_path):
     browser = make_site()
     offered = browser.get("/public/v1/config").json()["voice_draw"]
-    assert offered["model"] == MODEL and [item["character_id"] for item in offered["characters"]] == [OPEN]
-    library = load_library(browser.root)
-    assert set(library.left_out) == {NO_GAME_OWNER, NOT_FOR_VISITORS}
-    # An agreement changed on disk no longer counts, and neither does the same file named twice.
-    (browser.root / "rights" / "a-owner.txt").write_text("改过的文件", encoding="utf-8")
-    assert load_library(browser.root).characters == {}
-    root = build_library(tmp_path / "twice")
+    available = [OPEN, NO_GAME_OWNER, NOT_FOR_VISITORS]
+    assert offered["model"] == MODEL
+    assert [item["character_id"] for item in offered["characters"]] == available
+    assert all(set(item) == {"character_id", "clips", "lines"} for item in offered["characters"])
+    assert "local_test" not in offered
+    for file in (browser.root / "rights").iterdir():
+        file.unlink()
+    assert list(load_library(browser.root).characters) == available
+    root = build_library(tmp_path / "legacy")
     document = json.loads((root / "library.json").read_text(encoding="utf-8"))
-    rights = document["characters"][0]["rights"]
-    rights["game_owner"] = dict(rights["performer"])
+    for item, metadata in zip(document["characters"], (None, {}, {"performer": {"file": "../ignored"}})):
+        item["rights"] = metadata
+    document["characters"][0].pop("rights")
     (root / "library.json").write_text(json.dumps(document), encoding="utf-8")
-    assert load_library(root).characters == {}
+    assert list(load_library(root).characters) == available
 
 
 def test_a_clip_outside_the_folder_or_in_the_wrong_format_is_refused(tmp_path):
@@ -266,7 +270,10 @@ def test_a_draw_clones_one_clip_in_the_visitors_own_account(make_site, vendor):
     # The next one tries the other clip while there is one.
     second = browser.post("/public/v2/voices/draw", json={"credential": line, "character_id": OPEN, "skip": [drawn["clip"]]}).json()
     assert second["clip"] != drawn["clip"]
-    refused = browser.post("/public/v2/voices/draw", json={"credential": line, "character_id": NO_GAME_OWNER})
+    for role in (NO_GAME_OWNER, NOT_FOR_VISITORS):
+        third = browser.post("/public/v2/voices/draw", json={"credential": line, "character_id": role})
+        assert third.status_code == 200 and third.json()["voice_id"].startswith(f"{MODEL}-xj{role[:8]}-")
+    refused = browser.post("/public/v2/voices/draw", json={"credential": line, "character_id": RETIRED})
     assert refused.status_code == 404 and code(refused) == "voice_unavailable"
     other_line = credential(browser, "deepseek")
     assert code(browser.post("/public/v2/voices/draw", json={"credential": other_line, "character_id": OPEN})) == "credential_invalid"
@@ -347,15 +354,15 @@ def test_nothing_this_site_did_not_make_can_be_used_or_deleted(make_site, vendor
     line = credential(browser)
     mine = browser.post("/public/v2/voices/draw", json={"credential": line, "character_id": OPEN}).json()["voice_id"]
     vendor.voices[f"{MODEL}-myownvoice-000999"] = {"audio": "", "left": 0, "model": MODEL}
-    vendor.voices[f"{MODEL}-xj{NO_GAME_OWNER[:8]}-000998"] = {"audio": "", "left": 0, "model": MODEL}
+    vendor.voices[f"{MODEL}-xj{RETIRED[:8]}-000998"] = {"audio": "", "left": 0, "model": MODEL}
     listed = browser.post("/public/v2/voices/mine", json={"credential": line}).json()["voices"]
-    assert {item["voice_id"]: item["character_id"] for item in listed} == {mine: OPEN, f"{MODEL}-xj{NO_GAME_OWNER[:8]}-000998": ""}
+    assert {item["voice_id"]: item["character_id"] for item in listed} == {mine: OPEN, f"{MODEL}-xj{RETIRED[:8]}-000998": ""}
     for voice in (f"{MODEL}-myownvoice-000999", "cosyvoice-v3-plus-xj1b0a6b35-0001"):
         assert code(browser.post("/public/v2/voices/discard", json={"credential": line, "voice_ids": [mine, voice]})) == "voice_not_yours"
-    wrong = browser.post("/public/v2/voices/preview", json={"credential": line, "character_id": OPEN, "voice_id": f"{MODEL}-xj{NO_GAME_OWNER[:8]}-000998"})
+    wrong = browser.post("/public/v2/voices/preview", json={"credential": line, "character_id": OPEN, "voice_id": f"{MODEL}-xj{RETIRED[:8]}-000998"})
     assert code(wrong) == "voice_not_yours"
     # A voice of a character who has left the library can still be cleared away.
-    assert browser.post("/public/v2/voices/discard", json={"credential": line, "voice_ids": [mine, f"{MODEL}-xj{NO_GAME_OWNER[:8]}-000998"]}).json() == {"deleted": 2}
+    assert browser.post("/public/v2/voices/discard", json={"credential": line, "voice_ids": [mine, f"{MODEL}-xj{RETIRED[:8]}-000998"]}).json() == {"deleted": 2}
     assert set(vendor.voices) == {f"{MODEL}-myownvoice-000999"}
 
 
@@ -408,17 +415,23 @@ def test_only_bailian_beijing_addresses_can_be_set_for_voices(monkeypatch):
         assert PublicSettings.from_environment().voice_draw_base == expected, value
 
 
-def test_placeholder_agreements_count_only_on_a_development_site(tmp_path):
+def test_the_release_pin_covers_the_whole_library_and_rejects_demo_content(tmp_path):
     root = build_library(tmp_path / "library")
-    document = json.loads((root / "library.json").read_text(encoding="utf-8"))
-    for party in ("performer", "game_owner"):
-        proof = document["characters"][0]["rights"][party]
-        path = root / proof["file"]
-        path.write_bytes(library_module.LOCAL_TEST_RIGHTS + path.read_bytes())
-        proof["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    (root / "library.json").write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-    assert OPEN not in load_library(root).characters and OPEN in load_library(root).left_out
-    assert OPEN in load_library(root, local_test_rights=True).characters
+    file = root / "library.json"
+    pin = hashlib.sha256(file.read_bytes()).hexdigest()
+    assert not load_library(root, expected_digest=pin).local_test
+    document = json.loads(file.read_bytes())
+    document["characters"][0]["lines"] = ["替换过的台词。"]
+    file.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(LibraryError, match="voice_library_changed"):
+        load_library(root, expected_digest=pin)
+    document["demo"] = True
+    file.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(LibraryError, match="voice_demo_only"):
+        load_library(root)
+    with pytest.raises(LibraryError, match="voice_demo_only"):
+        load_library(root, expected_digest=hashlib.sha256(file.read_bytes()).hexdigest(), allow_demo=True)
+    assert load_library(root, allow_demo=True).local_test
 
 
 def test_a_clip_changed_on_disk_is_never_sent(make_site, vendor):
@@ -476,3 +489,42 @@ def test_the_public_image_needs_neither_paid_voice_package():
     ignored = (APP / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "/backend/snow_app/voice_draw/" not in ignored and "/backend/snow_app/voice_pay/" in ignored
     assert library_module.MODELS == {MODEL}
+
+
+def test_only_the_api_colours_get_the_pinned_recordings():
+    import yaml
+
+    compose = yaml.safe_load((APP / "compose.prod.yml").read_text(encoding="utf-8"))
+    expected = set()
+    for name, service in compose["services"].items():
+        env = service.get("environment", {})
+        mounts = [item for item in service.get("volumes", []) if "voice-librar" in str(item)]
+        if name not in {"public-api-blue", "public-api-green"}:
+            assert not mounts and "PUBLIC_VOICE_LIBRARY_ROOT" not in env
+            continue
+        expected.add(name)
+        pin = env["PUBLIC_VOICE_LIBRARY_SHA256"]
+        assert len(pin) == 64 and len(bytes.fromhex(pin)) == 32 and env["PUBLIC_VOICE_DRAW_V1"] == "true"
+        assert env["PUBLIC_VOICE_LIBRARY_ROOT"] == "/opt/project-snow/voice-library"
+        assert mounts == [{
+            "type": "bind",
+            "source": "/srv/project-snow/releases/voice-libraries/" + pin,
+            "target": env["PUBLIC_VOICE_LIBRARY_ROOT"],
+            "read_only": True,
+            "bind": {"create_host_path": False},
+        }]
+    assert expected == {"public-api-blue", "public-api-green"}
+
+
+def test_a_pinned_manifest_cannot_be_replaced_between_startups(tmp_path):
+    root = build_library(tmp_path / "library")
+    file = root / "library.json"
+    settings = replace(_settings(), voice_draw_v1=True, voice_library_root=root,
+                       voice_library_sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
+                       enabled_providers=("dashscope", "deepseek"))
+    with TestClient(create_app(settings)) as browser:
+        config = browser.get("/public/v1/config").json()["voice_draw"]
+        assert len(config["characters"]) == 3 and "local_test" not in config
+    file.write_bytes(file.read_bytes() + b" ")
+    with pytest.raises(LibraryError, match="voice_library_changed"):
+        create_app(settings)

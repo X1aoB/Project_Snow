@@ -47,7 +47,7 @@ function steps(host) {
         if (simulated) return lead + "语音抽奖能为角色选朗读音色。" +
           (mic ? "本机演示" : "本机演示未开放抽奖") + "，不要填写真实的百炼密钥。";
         if (!draw || !mic) return lead + "语音抽奖能为角色选朗读音色。目前没有开放语音抽奖，你可以照常用文字聊天。";
-        return "「声音复刻」的语音抽奖需要百炼 API Key，开放的角色有「抽一个」入口。生成和删除音色免费。试听和朗读合成语音，按百炼用量计费。";
+        return "年满 18 周岁可用自己的百炼 Key 抽音色。点「抽一个」会把角色录音交给百炼。生成和删除音色免费，试听和朗读按百炼用量计费。";
       } },
     { title: "用量和隐私", targets: [usage, "[data-tour=user]", ...settings],
       copy: target => (simulated ? "演示不调用真实线路。正式使用时，" : "") +

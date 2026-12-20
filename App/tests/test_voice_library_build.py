@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
+import json
+
 import pytest
 
 from backend.snow_app.voice_draw.library import load_library
@@ -35,12 +37,14 @@ def september(root):
 def test_every_character_gets_her_own_clips_and_lines_and_nothing_else(tmp_path):
     runs, out = september(tmp_path / "runs"), tmp_path / "library"
     assert builder.build(runs, out, "fixture.1") == {"version": "fixture.1", "characters": 2, "clips": 5}
-    library = load_library(out / "fixture.1", local_test_rights=True)
+    library = load_library(out / "fixture.1")
     assert set(library.characters) == {OTHER, MIA}
     assert [clip.clip_id for clip in library.characters[MIA].clips] == ["a", "b", "c"]
     assert library.characters[MIA].lines == ("合成台词1甲。", "合成台词1乙。", "米娅后来的录音。")
-    # The agreements are placeholders: anywhere but a development site, nobody has a voice.
-    assert load_library(out / "fixture.1").characters == {} and set(load_library(out / "fixture.1").left_out) == {OTHER, MIA}
+    assert not library.local_test
+    assert {p.name for p in (out / "fixture.1").iterdir()} == {"clips", "library.json"}
+    document = json.loads((out / "fixture.1" / "library.json").read_bytes())
+    assert all(set(row) == {"character_id", "clips", "lines"} for row in document["characters"])
     with pytest.raises(SystemExit, match="already exists"):
         builder.build(runs, out, "fixture.1")
     assert not (out / "fixture.1.staging").exists()
@@ -54,10 +58,13 @@ def test_a_clip_too_short_to_clone_stops_the_build(tmp_path):
     assert not (out / "fixture.2").exists()
 
 
-def test_a_library_on_placeholders_says_it_is_the_local_test(tmp_path):
+def test_two_builds_from_the_same_inputs_have_the_same_pin(tmp_path):
     runs, out = september(tmp_path / "runs"), tmp_path / "library"
-    builder.build(runs, out, "fixture.3")
-    assert load_library(out / "fixture.3", local_test_rights=True).local_test is True
+    builder.build(runs, out, "first")
+    builder.build(runs, out, "second")
+    for folder in ("first", "second"):
+        assert not load_library(out / folder).local_test
+    assert (out / "first/library.json").read_bytes() == (out / "second/library.json").read_bytes()
 
 
 def test_build_only_cleans_its_own_temporary_directory(tmp_path):

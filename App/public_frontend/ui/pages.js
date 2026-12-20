@@ -224,7 +224,7 @@ async function viewPage(host) {
 // ---------- 隐私与关于 ----------
 async function aboutPage(host) {
   const offline = host.state.config?.offline_preview;
-  const [feed, build] = await Promise.all([loadFeed().catch(() => null), host.api("/build-info", { timeoutMs: 8000 }).catch(() => ({}))]), updates = feed ? published(feed) : [], statistics = document.getElementById("snow-statistics-settings-host");
+  const [feed, build] = await Promise.all([loadFeed(host.state.config).catch(() => null), host.api("/build-info", { timeoutMs: 8000 }).catch(() => ({}))]), updates = feed ? published(feed) : [], statistics = document.getElementById("snow-statistics-settings-host");
   if (feed) { markUpdateRead(feed, host.localPreferences); host.state.update = null; }
   if (statistics) statistics.hidden = !statistics.childElementCount;
   return [h("h1", { tabIndex: -1 }, "隐私与关于"), h("p", {}, offline ? "本机前瞻使用预写的示例回复。正式版协议和公告仅供查阅。" : VERSION_NOTE),

@@ -68,7 +68,7 @@ def request(port, path, cookie="", method="GET", host=HOST):
 
 
 @contextmanager
-def gateway(root, sticker=FIXTURE, *, handoff=None):
+def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None):
     binary = os.getenv("SNOW_TEST_CADDY_BIN") or shutil.which("caddy")
     if not binary:
         pytest.skip("use SNOW_TEST_CADDY_BIN to run the isolated gateway test")
@@ -100,7 +100,9 @@ def gateway(root, sticker=FIXTURE, *, handoff=None):
         folder = root / "owner"
         (folder / "page").mkdir(parents=True)
         (root / "upstream.caddy").write_bytes(f"to 127.0.0.1:{server.server_port}\n".encode())
-        for name, payload in owner_access.render(APP / "infra", sticker, SAMPLE).items():
+        if rendered is None:
+            rendered = owner_access.render(APP / "infra", sticker, SAMPLE)
+        for name, payload in rendered.items():
             if name in ("access.caddy", "Caddyfile"):
                 payload = (payload.replace(b"/etc/project-snow-routing/", root.as_posix().encode() + b"/")
                            .replace(b"admin 127.0.0.1:2019", b"admin off")

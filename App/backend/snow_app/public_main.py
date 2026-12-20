@@ -1704,13 +1704,11 @@ def create_app(
         from .voice_draw.library import load_library
         from .voice_draw.routes import install_voice_draw_routes
 
-        # Read once: a changed clip or agreement on disk takes effect with the next start, a changed clip at once.
-        # Placeholder agreements count only on a development site on its own computer.
-        app.state.voice_library = load_library(public_settings.voice_library_root,
-                                               local_test_rights=public_settings.allow_insecure_dev)
-        # Who has a voice, and who was left out for missing or changed agreements: character ids only.
-        LOGGER.info("voice library: %d characters, left out: %s", len(app.state.voice_library.characters),
-                    ",".join(app.state.voice_library.left_out) or "none")
+        app.state.voice_library = load_library(
+            public_settings.voice_library_root, allow_demo=public_settings.allow_insecure_dev,
+            expected_digest=public_settings.voice_library_sha256,
+        )
+        LOGGER.info("voice library: %d characters", len(app.state.voice_library.characters))
         install_voice_draw_routes(app, public_settings, app.state.voice_library, async_store, provider_http, open_request_credential)
 
     install_group_routes(app, public_settings, async_store, chat_service, subscription_broker,

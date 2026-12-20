@@ -20,7 +20,7 @@ PREFIX = "/public/v2/account"
 # One counter for every code the site mails, whoever asks: a fixed name shaped like the other limit subjects.
 SITE_MAIL, CODES_PER_DAY = hashlib.sha256(b"project-snow-account-mail-site").hexdigest(), 200
 # What a visitor agrees to. Changing a text means a new version here and asking again.
-DOCUMENTS = {"terms": "2026-12-10", "privacy": "2026-12-10", "key_hosting": "2026-12-08"}
+DOCUMENTS = {"terms": "2026-12-20", "privacy": "2026-12-20", "key_hosting": "2026-12-08"}
 SIGN_IN_DOCUMENTS = ("terms", "privacy")
 LINE_PREFIX = "acct1."
 _B64 = r"^[A-Za-z0-9_-]+$"

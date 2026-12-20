@@ -59,6 +59,99 @@ def test_incoming_letter_does_not_cancel_a_pressed_map_button(visitor, site, met
     assert not site.spent
 
 
+@pytest.mark.parametrize("when", ["before-space", "held-space", "held-mouse"])
+def test_map_activation_across_the_first_announcement(visitor, site, when):
+    me = visitor(viewport={"width": 1280, "height": 540})
+    page, held = me.page, []
+    me.scene_settled()
+    page.route("**/announcements.json", lambda route: held.append(route), times=1)
+    try:
+        with page.expect_request("**/announcements.json"):
+            page.reload(wait_until="domcontentloaded")
+        me.scene_settled()
+        tile = page.locator(".home-tiles .map-key")
+        tile.wait_for()
+        assert len(held) == 1 and not me.run("return !!host.state.update")
+        me.run("""window.mapClicks = [];
+            document.addEventListener("click", e => {
+              if (e.target.closest(".map-key")) mapClicks.push(e.isTrusted);
+            }, true);""")
+        if when == "held-mouse":
+            tile.hover()
+        else:
+            tile.focus()
+            assert tile.evaluate("button => button === document.activeElement")
+        before = me.run("""window.firstTile = document.querySelector(".map-key");
+            const home = document.querySelector("#home-surface");
+            if (value) home.scrollTop = 32;
+            return home.scrollTop""", when == "before-space")
+        if when == "held-space":
+            page.keyboard.down("Space")
+        if when == "held-mouse":
+            page.mouse.down()
+    finally:
+        for route in held:
+            route.fallback()
+
+    # An in-flight key or pointer defers painting, but not receipt of the feed.
+    me.until("return !!host.state.update")
+    if when == "before-space":
+        page.locator(".today-card.update").wait_for()
+        assert before > 0 and me.run("return document.querySelector('#home-surface').scrollTop") == before
+        assert tile.evaluate("button => !firstTile.isConnected && button === document.activeElement")
+        page.keyboard.down("Space")
+    me.run("""window.pressedTile = document.querySelector(".map-key");
+        host.setProactiveWriting("测试");
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));""")
+    assert me.run("""return pressedTile.isConnected && !mapClicks.length &&
+        !document.querySelector(".home-main .writing, dialog.map-sheet[open]")""")
+    if when != "before-space":
+        assert me.run("return pressedTile === firstTile && !document.querySelector('.today-card.update')")
+    if when == "held-mouse":
+        page.mouse.up()
+    else:
+        page.keyboard.up("Space")
+    page.locator("dialog.map-sheet[open]").wait_for()
+    me.until("""return document.querySelector('.today-card.update') &&
+        document.querySelector('.home-main .writing')?.textContent.includes('测试')""")
+    assert me.run("return mapClicks") == [True]
+    assert not site.spent
+
+
+def test_map_refresh_respects_focus_in_the_sidebar_dialog_and_another_view(visitor, site):
+    me = visitor()
+    page = me.page
+    me.scene_settled()
+    page.locator(".today-card.update").wait_for()
+    tile = page.locator(".home-tiles .map-key")
+    search = page.locator("#character-search")
+    tile.focus()
+    search.focus()
+    me.run("host.setProactiveWriting('测试')")
+    page.locator(".home-main .writing").wait_for()
+    assert search.evaluate("field => field === document.activeElement")
+
+    tile.focus()
+    page.locator(".welcome .xiaoji").press("Enter")
+    page.locator("dialog.xiaoji-sheet[open]").wait_for()
+    assert me.run("""window.inDialog = document.activeElement;
+        return !!inDialog.closest('dialog.xiaoji-sheet[open]')""")
+    me.run("host.setProactiveWriting('')")
+    page.locator(".home-main .writing").wait_for(state="detached")
+    assert me.run("return inDialog.isConnected && inDialog === document.activeElement")
+    page.keyboard.press("Escape")
+    page.locator("dialog.xiaoji-sheet").wait_for(state="detached")
+
+    tile.focus()
+    me.run("""host.setProactiveWriting('测试'); host.go('list')""")
+    search.focus()
+    me.run("host.go('home')")
+    page.locator(".home-main .writing").wait_for()
+    assert search.evaluate("field => field === document.activeElement")
+    assert not page.locator("dialog.map-sheet[open]").count()
+    assert not site.spent
+
+
 @pytest.mark.parametrize("width", [320, 390, 821, 1280])
 def test_locating_people_on_either_deck_never_moves_anybody(visitor, site, width):
     me = visitor(phone=width < 700)
