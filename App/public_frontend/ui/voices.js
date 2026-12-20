@@ -1,5 +1,5 @@
 // 她的声音：用你自己的阿里云百炼账号，从她的录音里抽一个声音，挑一个留下。
-// 抽和删不花钱；试听和她读台词由阿里云从你的百炼账户扣费，本站不收钱。只有拿到授权的角色会出现在这里。
+// 抽和删不花钱；试听和她读台词由阿里云从你的百炼账户扣费，本站不收钱。角色列表由服务端提供。
 import { h, icon, sheet, toast, loadStyles, ask, loadOptionalModule } from "/ui/dom.js";
 import { box, group, row, toggle, face } from "/ui/parts.js";
 import { KEEP, initialTerm } from "/ui/line.js";
@@ -970,7 +970,7 @@ export async function voicesPage(host) {
   }
   const step = (number, title, text) => h("li", {}, h("i", {}, number), h("div", {}, h("b", {}, title), h("span", {}, text)));
   return [h("h1", { tabIndex: -1 }, "角色声音"),
-    h("p", {}, "声音复刻使用你的阿里云百炼账号。试听和合成会产生费用。"),
+    h("p", {}, "仅限年满 18 周岁。抽取会将角色参考录音提交到你自己的百炼账号。试听和朗读按百炼用量计费。"),
     characters.length ? h("div.cast-nav", {},
       h("button.btn.soft", {onclick:()=>jump(board)}, icon("users"), "批量抽取"),
       pending && h("button.btn.primary", {onclick:()=>jump(pending)}, "查看抽取结果"),
@@ -989,7 +989,7 @@ export async function voicesPage(host) {
     group("", h("details", {}, h("summary", {}, "声音复刻如何工作"), h("ol.howto", {},
       step("1", "声线库", host.state.config.voice_draw?.local_test
         ? "使用为本机测试准备的录音。每位角色的录音数量不同，抽完一轮可能会抽到同一段。"
-        : "只开放配音演员和游戏运营方均已书面授权的角色。"),
+        : "每位角色有多段参考录音。不同轮次可能抽到同一段，请确认你有权使用相关素材。"),
       step("2", "复刻", "点「抽一个」后，随机选取一段录音发给阿里云百炼复刻。审核完成后可以试听。"),
       step("3", "挑一个", "点「就是她了」切换音色，其他备选都还在。点「保留」可防止误删，取消保留后才能删除。"),
       step("4", "合成", "之后她说话时，使用 qwen-audio-3.1-tts-plus 合成，费用从你的百炼账户扣除。")),

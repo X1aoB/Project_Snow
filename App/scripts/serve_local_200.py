@@ -36,7 +36,6 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 from scripts import serve_communicator_200 as base  # noqa: E402
-from backend.snow_app.voice_draw.library import LOCAL_TEST_RIGHTS  # noqa: E402
 
 STATE = APP / "runtime/local-2.0.0"
 PLACEHOLDER_ART = Path.home() / "Desktop/Myprojects/Reserve_Snow/prototype/art/placeholder-original"
@@ -211,8 +210,7 @@ def chirp(text: str, base_pitch: float, rate: int = 24000) -> bytes:
     return samples.tobytes()
 
 
-# Three characters to try the drawing with. Everything here is made on this computer: tones, not her recordings,
-# and placeholder files, not agreements.
+# Three characters to try the drawing with. Everything here is made on this computer: synthetic tones only.
 DEMO_VOICES = ("芬妮", "米娅", "里芙")
 
 
@@ -220,13 +218,12 @@ def demo_voice_library(state: Path) -> Path:
     import hashlib
     import wave
 
-    root = state / "voice-library-demo"
+    root = state / "voice-library-demo-v2"
     if (root / "library.json").is_file():
         return root
     names = {row["display_name"]: row["character_id"] for row in json.loads(
         (APP / "backend/snow_app/mvp_character_registry.json").read_text(encoding="utf-8"))["characters"]}
     (root / "clips").mkdir(parents=True, exist_ok=True)
-    (root / "rights").mkdir(exist_ok=True)
     digest = lambda data: hashlib.sha256(data).hexdigest()
     entries = []
     for at, name in enumerate(DEMO_VOICES):
@@ -238,14 +235,8 @@ def demo_voice_library(state: Path) -> Path:
             name_of_clip = f"d{at}{number}"
             (root / "clips" / f"{name_of_clip}.wav").write_bytes(out.getvalue())
             clips.append({"id": name_of_clip, "file": f"clips/{name_of_clip}.wav", "sha256": digest(out.getvalue())})
-        rights = {}
-        for party in ("performer", "game_owner"):
-            text = LOCAL_TEST_RIGHTS + f"本机演示用的占位文件，不是真实授权。{name} {party}\n".encode()
-            (root / "rights" / f"{at}-{party}.txt").write_bytes(text)
-            rights[party] = {"file": f"rights/{at}-{party}.txt", "sha256": digest(text)}
-        entries.append({"character_id": names[name], "clips": clips, "lines": [LETTERS[name], "这是演示用的试听台词，听听这个声音合不合适。"],
-                        "rights": {**rights, "user_account_clone": True}})
-    (root / "library.json").write_text(json.dumps({"schema": "project-snow-voice-library-1", "model": "qwen-audio-3.1-tts-plus",
+        entries.append({"character_id": names[name], "clips": clips, "lines": [LETTERS[name], "这是演示用的试听台词，听听这个声音合不合适。"]})
+    (root / "library.json").write_text(json.dumps({"schema": "project-snow-voice-library-1", "demo": True, "model": "qwen-audio-3.1-tts-plus",
                                                    "characters": entries}, ensure_ascii=False, indent=1), encoding="utf-8")
     return root
 

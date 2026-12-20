@@ -1,14 +1,4 @@
-"""The voice library on disk: per character the recorded clips, the lines to try a voice with, and two agreements.
-
-Nothing here is in the repository. The operator keeps it in one folder:
-
-    library.json
-    clips/<file>.wav            what a visitor's account clones from
-    rights/<file>               the voice actor's and the game operator's written agreements
-
-A character whose agreements are missing, changed, or do not allow cloning in a visitor's account is left out, and
-the site behaves as if it had no voice for her.
-"""
+"""A server-side manifest pins each clip and its audition lines. Legacy metadata is ignored."""
 from __future__ import annotations
 
 import hashlib
@@ -23,14 +13,10 @@ SCHEMA = "project-snow-voice-library-1"
 MODELS = frozenset({"qwen-audio-3.1-tts-plus"})
 STYLES = ("neutral", "happy", "sad", "angry", "gentle", "serious")
 TONES = {"neutral": "", "happy": "开心", "sad": "悲伤", "angry": "生气", "gentle": "温柔", "serious": "严肃"}
-PARTIES = ("performer", "game_owner")
-# Development-only agreements never enable a voice on the released service.
-LOCAL_TEST_RIGHTS = b"project-snow-local-test-rights-1\n"
 MAX_CLIP = 10 * 1024 * 1024
 MEDIA = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4"}
 _CHARACTER = re.compile(r"[0-9a-f]{12}")
 _CLIP = re.compile(r"[a-z0-9]{1,12}")
-_SHA = re.compile(r"[0-9a-f]{64}")
 _PLAIN = re.compile(r"[^\x00-\x1f\x7f]+")
 
 
@@ -45,7 +31,10 @@ def _require(condition, message: str = "voice_library_invalid") -> None:
 
 def _inside(root: Path, relative) -> Path:
     _require(isinstance(relative, str) and 0 < len(relative) <= 200 and not relative.startswith(("/", "\\")))
-    path = (root / relative).resolve()
+    parts = relative.split("/")
+    _require(not any(part in ("", ".", "..") or chr(92) in part or ":" in part for part in parts))
+    path = root.joinpath(*parts)
+    _require(path.resolve() == path)
     _require(path.is_relative_to(root) and path.is_file() and not path.is_symlink(), "voice_library_file_missing")
     return path
 
@@ -81,6 +70,7 @@ class Clip:
 
     def read(self) -> bytes:
         """The bytes, checked again: a clip replaced on disk is never sent."""
+        _require(self.path.resolve() == self.path and self.path.stat().st_size <= MAX_CLIP, "voice_clip_changed")
         data = self.path.read_bytes()
         _require(len(data) <= MAX_CLIP and _sha(data) == self.sha256, "voice_clip_changed")
         return data
@@ -106,9 +96,6 @@ class Character:
 class Library:
     model: str
     characters: dict
-    # Named in the file but left out, for the operator: no agreement, a changed one, or one without visitor accounts.
-    left_out: tuple = ()
-    # Somebody here only has placeholder agreements: the local test build, which the page says it is.
     local_test: bool = False
 
     def describe(self) -> list[dict]:
@@ -116,29 +103,11 @@ class Library:
                 for item in self.characters.values()]
 
 
-def _agreed(root: Path, rights, local_test_rights: bool = False) -> bool:
-    if not isinstance(rights, dict) or rights.get("user_account_clone") is not True:
-        return False
-    hashes = []
-    for party in PARTIES:
-        proof = rights.get(party)
-        if not isinstance(proof, dict) or not isinstance(proof.get("sha256"), str) or not _SHA.fullmatch(proof["sha256"]):
-            return False
-        try:
-            path = _inside(root, proof.get("file"))
-        except LibraryError:
-            return False
-        data = path.read_bytes()
-        if _sha(data) != proof["sha256"] or (data.startswith(LOCAL_TEST_RIGHTS) and not local_test_rights):
-            return False
-        hashes.append(proof["sha256"])
-    return len(set(hashes)) == len(PARTIES)
-
-
 def _clip(root: Path, item, seen: set) -> Clip:
     _require(isinstance(item, dict) and isinstance(item.get("id"), str) and _CLIP.fullmatch(item["id"]) and item["id"] not in seen)
     seen.add(item["id"])
     path = _inside(root, item.get("file"))
+    _require(path.parent == root / "clips" and path.stat().st_size <= MAX_CLIP, "voice_clip_format")
     media_type = MEDIA.get(path.suffix.lower())
     _require(media_type is not None, "voice_clip_format")
     data = path.read_bytes()
@@ -148,24 +117,25 @@ def _clip(root: Path, item, seen: set) -> Clip:
     return Clip(item["id"], path, item["sha256"], media_type)
 
 
-def load_library(root, *, local_test_rights: bool = False) -> Library:
-    """``local_test_rights`` only for a development site on its own computer (``PUBLIC_ALLOW_INSECURE_DEV``)."""
-    root = Path(root).resolve()
+def load_library(root, *, allow_demo: bool = False, expected_digest: str | None = None) -> Library:
+    root = Path(root).absolute()
+    _require(root.resolve() == root and root.is_dir(), "voice_library_file_missing")
     file = _inside(root, "library.json")
+    _require(file.stat().st_size <= 1024 * 1024)
     raw = file.read_bytes()
-    _require(len(raw) <= 1024 * 1024)
+    if expected_digest is not None:
+        _require(_sha(raw) == expected_digest, "voice_library_changed")
     document = json.loads(raw)
     _require(isinstance(document, dict) and document.get("schema") == SCHEMA and document.get("model") in MODELS)
+    demo = document.get("demo", False)
+    _require(type(demo) is bool and (not demo or allow_demo and expected_digest is None), "voice_demo_only")
     entries = document.get("characters")
-    _require(isinstance(entries, list) and len(entries) <= 64)
-    characters, left_out, placeholders = {}, [], False
+    _require(isinstance(entries, list) and 0 < len(entries) <= 64)
+    characters = {}
     for entry in entries:
         _require(isinstance(entry, dict) and isinstance(entry.get("character_id"), str) and _CHARACTER.fullmatch(entry["character_id"]))
         identifier = entry["character_id"]
-        _require(identifier not in characters and identifier not in left_out)
-        if not _agreed(root, entry.get("rights"), local_test_rights):
-            left_out.append(identifier)
-            continue
+        _require(identifier not in characters and all(identifier[:8] != other[:8] for other in characters))
         clips, seen = entry.get("clips"), set()
         _require(isinstance(clips, list) and 0 < len(clips) <= 64)
         lines = entry.get("lines")
@@ -175,6 +145,4 @@ def load_library(root, *, local_test_rights: bool = False) -> Library:
         _require(isinstance(tones, dict) and set(tones) <= set(STYLES)
                  and all(isinstance(tone, str) and len(tone) <= 100 and (not tone or _PLAIN.fullmatch(tone)) for tone in tones.values()))
         characters[identifier] = Character(identifier, tuple(_clip(root, item, seen) for item in clips), tuple(lines), dict(tones))
-        placeholders = placeholders or any(_inside(root, entry["rights"][party]["file"]).read_bytes().startswith(LOCAL_TEST_RIGHTS)
-                                           for party in PARTIES)
-    return Library(document["model"], characters, tuple(left_out), placeholders)
+    return Library(document["model"], characters, demo)

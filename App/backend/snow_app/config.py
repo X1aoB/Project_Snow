@@ -265,10 +265,10 @@ class PublicSettings:
     account_smtp_password: str = field(default="", repr=False)
     cloud_records_v1: bool = False
     cloud_object_root: Path | None = None
-    # Voices a visitor draws in their own Bailian account from the recorded lines of a character whose voice actor
-    # and game operator agreed in writing. Without both agreements a character is left out entirely.
+    # Visitor-owned Bailian voices. The production release pins the server-only clip manifest.
     voice_draw_v1: bool = False
     voice_library_root: Path | None = None
+    voice_library_sha256: str | None = None
     voice_draw_base: str = "https://dashscope.aliyuncs.com"
 
     @classmethod
@@ -398,7 +398,8 @@ class PublicSettings:
             account_smtp_password=_secret_value("PUBLIC_ACCOUNT_SMTP_PASSWORD"),
             cloud_records_v1=os.getenv("PUBLIC_CLOUD_RECORDS_V1", "false") == "true",
             voice_draw_v1=os.getenv("PUBLIC_VOICE_DRAW_V1", "false") == "true",
-            voice_library_root=Path(os.environ["PUBLIC_VOICE_LIBRARY_ROOT"]).resolve()
+            voice_library_sha256=os.getenv("PUBLIC_VOICE_LIBRARY_SHA256") or None,
+            voice_library_root=Path(os.environ["PUBLIC_VOICE_LIBRARY_ROOT"]).absolute()
                 if os.getenv("PUBLIC_VOICE_LIBRARY_ROOT") else None,
             # The classic Beijing domain, or a Beijing workspace domain like the private test of 2026-10-21 used.
             voice_draw_base=base if _VOICE_DRAW_BASE.fullmatch(base := os.getenv("PUBLIC_VOICE_DRAW_BASE", "").strip())

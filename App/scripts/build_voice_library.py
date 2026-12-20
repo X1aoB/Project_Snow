@@ -1,13 +1,4 @@
-"""Build the voice library for this computer from the September recordings.
-
-
-The September voice-lab run is read only. Every character's prepared reference clips are copied, her own words from
-the transcripts become the lines to try a voice with, and each character gets two placeholder agreements whose first
-line marks them as local (``voice_draw.library.LOCAL_TEST_RIGHTS``). Only a development site on its own computer
-accepts those, so this library gives no voice anywhere else. An existing version is never overwritten.
-
-    python scripts/build_voice_library.py --runs <voice-lab runs folder> --version 2026.12.10.1
-"""
+"""Build a versioned backend-only voice collection from read-only reference recordings."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +13,7 @@ APP = Path(__file__).resolve().parents[1]
 if str(APP) not in sys.path:
     sys.path.insert(0, str(APP))
 
-from backend.snow_app.voice_draw.library import LOCAL_TEST_RIGHTS, MODELS, SCHEMA, load_library, wave_seconds  # noqa: E402
+from backend.snow_app.voice_draw.library import MODELS, SCHEMA, load_library, wave_seconds  # noqa: E402
 from scripts.build_output import finish_directory  # noqa: E402
 
 # Two prepared references per character (A, B). 米娅's later run added two more. 琴诺's "morso" variant is another
@@ -56,6 +47,7 @@ def build(runs: Path, out: Path, version: str) -> dict:
     # A version must identify exactly one child directory even on Windows.
     if not re.fullmatch(r"[0-9A-Za-z._-]{1,40}", version) or version.endswith(".") or _DEVICE.match(version):
         raise SystemExit("unsafe version")
+    runs = runs.resolve()
     target = out / version
     if target.exists() or target.is_symlink():
         raise SystemExit(f"{target} already exists; pick a new version")
@@ -78,12 +70,16 @@ def build(runs: Path, out: Path, version: str) -> dict:
 
 def _prepare(runs: Path, staging: Path, version: str) -> dict:
     (staging / "clips").mkdir(parents=True)
-    (staging / "rights").mkdir()
     entries = []
     for character, folders in references(runs).items():
         clips, lines, seen = [], [], set()
         for folder in folders:
-            data = (folder / "reference.wav").read_bytes()
+            audio = folder / "reference.wav"
+            words_file = folder / "transcript.txt"
+            for source in (audio, words_file):
+                if not source.is_relative_to(runs) or source.resolve() != source or not source.is_file():
+                    raise SystemExit("unsafe reference input")
+            data = audio.read_bytes()
             digest = sha(data)
             if digest in seen:
                 continue  # a rerun that only repeats an earlier clip
@@ -94,24 +90,17 @@ def _prepare(runs: Path, staging: Path, version: str) -> dict:
             name = f"clips/{character}-{clip_id}.wav"
             (staging / name).write_bytes(data)
             clips.append({"id": clip_id, "file": name, "sha256": digest})
-            words = _CONTROL.sub(" ", (folder / "transcript.txt").read_text(encoding="utf-8")).strip()
+            words = _CONTROL.sub(" ", words_file.read_text(encoding="utf-8")).strip()
             if 2 <= len(words) <= 200 and words not in lines:
                 lines.append(words)
         if not clips or not lines:
             raise SystemExit(f"{character}: no usable clip or line")
-        rights = {"user_account_clone": True}
-        for party in ("performer", "game_owner"):
-            text = LOCAL_TEST_RIGHTS + f"本机测试用的占位文件，不是授权。角色 {character}，{party}。\n".encode()
-            (staging / "rights" / f"{character}-{party}.txt").write_bytes(text)
-            rights[party] = {"file": f"rights/{character}-{party}.txt", "sha256": sha(text)}
-        entries.append({"character_id": character, "clips": clips, "lines": lines[:20], "rights": rights})
+        entries.append({"character_id": character, "clips": clips, "lines": lines[:20]})
     document = {"schema": SCHEMA, "model": MODEL, "characters": entries}
     (staging / "library.json").write_text(json.dumps(document, ensure_ascii=False, indent=1), encoding="utf-8")
-    loaded = load_library(staging, local_test_rights=True)
-    if len(loaded.characters) != len(entries) or loaded.left_out:
+    loaded = load_library(staging)
+    if len(loaded.characters) != len(entries) or loaded.local_test:
         raise SystemExit("the site does not accept every character of this library")
-    if load_library(staging).characters:
-        raise SystemExit("placeholder agreements must not count outside a development site")
     return {"version": version, "characters": len(entries), "clips": sum(len(item["clips"]) for item in entries)}
 
 

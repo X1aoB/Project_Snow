@@ -49,7 +49,17 @@ x-api: &api
     # A staged colour may pin a verified immutable release directory. The
     # legacy current symlink remains the fallback for unpinned services.
     PUBLIC_MEDIA_ROOT: ${PUBLIC_MEDIA_ROOT:-/srv/project-snow/media/current}
+    # Only the two public API colours can read this immutable, non-web recording set.
+    PUBLIC_VOICE_DRAW_V1: "true"
+    PUBLIC_VOICE_LIBRARY_ROOT: /opt/project-snow/voice-library
+    PUBLIC_VOICE_LIBRARY_SHA256: "58f7c3f1366c7e78f40ce05a11079e6f053ca93dc6f78818b93a9967d047843c"
   volumes:
+    - type: bind
+      source: /srv/project-snow/releases/voice-libraries/58f7c3f1366c7e78f40ce05a11079e6f053ca93dc6f78818b93a9967d047843c
+      target: /opt/project-snow/voice-library
+      read_only: true
+      bind:
+        create_host_path: false
     - /srv/project-snow/data:/srv/project-snow/data:ro
     # Includes each colour's verified PUBLIC_SPINE_STAGE_ROOT under media/spine/releases/<sha>/public
     # and PUBLIC_SCENE_ART_ROOT under media/scene-art/releases/<sha>.
