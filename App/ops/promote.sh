@@ -2519,6 +2519,17 @@ if ! discover_running_origin_edge_binding; then
   exit 72
 fi
 
+# The retained owner overlay is also used on the public site. Verify the
+# policy itself before changing a listener or its persistent upstream.
+smoke_audience() {
+  python3 -IB "$script_dir/smoke_audience.py" "$runtime_root/routing" "$colour_config_root"
+}
+expected_audience="$(smoke_audience)" || exit 72
+case "$expected_audience" in
+  public|restricted|plain) ;;
+  *) exit 72 ;;
+esac
+
 target_allow_origin=1
 target_origin_mode=none
 if [ "$target_has_origin_edge" -eq 1 ]; then
@@ -2594,15 +2605,20 @@ if [ "$target_allow_origin" -ne 1 ] && [ "$target_has_origin_edge" -eq 1 ]; then
   fi
 fi
 post_switch_smoke_ok=1
-if [ "$edge_owner_only" = true ]; then
+if ! observed_audience="$(smoke_audience)" || [ "$observed_audience" != "$expected_audience" ]; then
+  post_switch_smoke_ok=0
+elif [ "$edge_owner_only" = true ] && [ "$observed_audience" = restricted ]; then
   compose exec -T "$service" python - http://caddy:8080 --mode public --owner-only \
     < "$smoke_script" || post_switch_smoke_ok=0
-elif [ "$legacy_rollback_compat" -eq 1 ]; then
+elif [ "$edge_owner_only" = false ] && [ "$observed_audience" = plain ] && [ "$legacy_rollback_compat" -eq 1 ]; then
   compose exec -T "$service" python - http://caddy:8080 --mode public \
     --allow-private-health < "$smoke_script" || post_switch_smoke_ok=0
-else
+elif { [ "$edge_owner_only" = true ] && [ "$observed_audience" = public ]; } ||
+     { [ "$edge_owner_only" = false ] && [ "$observed_audience" = plain ]; }; then
   compose exec -T "$service" python - http://caddy:8080 --mode public \
     < "$smoke_script" || post_switch_smoke_ok=0
+else
+  post_switch_smoke_ok=0
 fi
 if [ "$post_switch_smoke_ok" -ne 1 ]; then
   echo 'Post-switch smoke failed; restoring the previous edge configuration snapshot.' >&2
