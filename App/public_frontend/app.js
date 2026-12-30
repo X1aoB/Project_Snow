@@ -6393,7 +6393,8 @@ function movementInvitationFor(item, name) {
 function renderAll() { renderTimeline(); renderStage(); renderTranscript(); renderRequestStatus(); }
 
 function photoTools() {
-  return loadOptionalModule("/ui/chat-image.js").then(module => {
+  // The narrow composer needs its compact layout before the photo button appears.
+  return Promise.all([loadOptionalModule("/ui/chat-image.js"), loadStyles("/ui/chat-image.css")]).then(([module]) => {
     Object.assign(errorMessages, module.imageProblems);
     return module;
   });

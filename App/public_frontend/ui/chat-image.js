@@ -1,4 +1,4 @@
-import { ask, h, icon, loadStyles, sheet, toast } from "/ui/dom.js";
+import { ask, h, icon, sheet, toast } from "/ui/dom.js";
 import { imageAccept, photoPacket, photoSupport, pictureSize } from "/modules/chat-image.mjs";
 
 export const imageProblems = {
@@ -84,7 +84,6 @@ async function checkLine(host) {
 }
 
 export function photoComposer(host,{form, input, scope, changed, group=false}) {
-  void loadStyles("/ui/chat-image.css").catch(() => {});
   const file = h("input",{type:"file",accept:imageAccept,hidden:true,"aria-label":"选择一张图片"});
   const button = h("button.cbtn.photo-input",{title:"发送图片","aria-label":"发送图片",hidden:true},icon("photo"));
   const preview = h("img",{alt:"已选择的图片",decoding:"async"});
