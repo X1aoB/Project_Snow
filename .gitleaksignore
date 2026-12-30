@@ -1,0 +1,6 @@
+# Historical synthetic-only fixtures in the first integration snapshot.
+# Exact commit / file / rule / line only. All future diffs and all other findings are scanned.
+# A one-time UUID exchanged only with a disposable loopback WebView fixture.
+366cf50d878ccb1222e723f474afb3798bd3f9ed:App/mobile/tests/offline_device/page_probe.py:generic-api-key:18
+# An intentionally invalid place-holder in the rejection test. No provider request was made.
+366cf50d878ccb1222e723f474afb3798bd3f9ed:App/tests/test_proactive_message.py:generic-api-key:366

@@ -9,13 +9,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from playwright.sync_api import sync_playwright
 
 SIGNED = "https://snow.xiaob.dev"
 MAPPED = "loopback" in sys.argv[4:]
 FOLDER = Path(sys.argv[1]).resolve()
-KEY = "3171be7c-b575-4c10-8e8d-1be1d535650c"
+LETTER_CHALLENGE = str(uuid4())
 
 
 @contextmanager
@@ -173,7 +174,7 @@ def run():
         phone = (
             (FOLDER / "letter.js")
             .read_text("utf-8")
-            .replace("__LETTER_CHALLENGE__", KEY)
+            .replace("__LETTER_CHALLENGE__", LETTER_CHALLENGE)
             .replace("__LETTER_MODE__", "live")
         )
         device = """window.SnowNative={postMessage(s){window.reportToDevice(s)}};
@@ -352,7 +353,7 @@ def run():
                         SnowPhone.pause();
                         return p.recoverable && SnowPhone.handoffLetter(key,p.planId,p.at);
                     }""",
-                        KEY,
+                        LETTER_CHALLENGE,
                     )
                     for _ in range(60):
                         if "phoneLetterReleased" in calls:
@@ -382,7 +383,7 @@ def run():
                 """key=>{const plan=window.currentPlan;SnowPhone.pause?.();
                 const time=Date.now.bind(Date); const offset=plan.at-time()+1;Date.now=()=>time()+offset;
                 return SnowPhone.checkLetter(key, plan.planId,plan.at,Date.now()+240000)}""",
-                KEY,
+                LETTER_CHALLENGE,
             )
             if "expired" in sys.argv[4:]:
                 for _ in range(100):
@@ -447,7 +448,7 @@ def run():
                     open_room()
                     if "twice" in sys.argv[4:]:
                         open_room()
-                home.evaluate("key=>{SnowPhone.returnLetter(key);SnowPhone.resume();}", KEY)
+                home.evaluate("key=>{SnowPhone.returnLetter(key);SnowPhone.resume();}", LETTER_CHALLENGE)
                 if "reenter" in sys.argv[4:]:
                     for _ in range(60):
                         if "STEP:restore_requested" in signals and "STEP:hold_start" in signals:
@@ -461,7 +462,7 @@ def run():
                         home.wait_for_timeout(100)
                     assert "STEP:restore_abort" in signals
                     assert not home.evaluate("location.hash==='#chat'")
-                    home.evaluate("key=>{SnowPhone.returnLetter(key);SnowPhone.resume();}", KEY)
+                    home.evaluate("key=>{SnowPhone.returnLetter(key);SnowPhone.resume();}", LETTER_CHALLENGE)
                     open_room()
                     print("Paused during restore; lock wait cancelled, tapped on reentry")
                 if "h10" in sys.argv[4:]:

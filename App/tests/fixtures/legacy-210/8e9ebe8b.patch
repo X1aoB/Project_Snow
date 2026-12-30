@@ -1,0 +1,1912 @@
+diff --git a/accounts/android_letters.py b/accounts/android_letters.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3624b4591b654ac14fe08945bec0b044a4041080
+--- /dev/null
++++ b/accounts/android_letters.py
+@@ -0,0 +1,139 @@
++"""Revocable local Android letters. A plan, a preference or an old phone ticket is never consent."""
++
++from datetime import UTC, datetime
++
++from fastapi import HTTPException, Request
++from pydantic import ValidationError
++
++from .. import hosted_letters as phone
++from ..public_store import pin_credential_cutoff
++from ..session_context import _sign
++from . import device_letters as device
++from . import hosted_letters as background
++
++PATH = "/public/v2/letters/device/android"
++NOTICE = "phone-local-cost-1"
++_CHALLENGE = b"project-snow-android-local-letter-challenge-1\x00"
++_PERMIT = b"project-snow-android-local-letter-permit-1\x00"
++
++
++class Android(device.Device):
++    """Use the account/session and retained-line fences shared by phones.
++
++    The Android protocol saves to the existing local chat, without a new
++    inbox grant. Its model session UUID is unique to this opt-in. It cannot
++    name an iOS installation, even if both devices choose the same UUID.
++    """
++
++    notice = NOTICE
++
++    def __init__(self, settings, gate, request, payload):
++        if not gate or any(len(request.headers.getlist(h)) != 1 for h in ("Origin", "X-Snow-Record-Session")):
++            phone._fail("invalid_proactive_authorization")
++        self.settings, self.accounts, self.payload = settings, gate.accounts, payload
++        self.run = gate.runtime.run
++        self.session = phone._session(request, settings, phone=False)
++        self.subject = request.state.subject_hash
++        account, session = self.session.account_id, self.session.session_id
++        self.background = phone._hash("background", account)
++        self.key = phone._hash("android-local", account, session, payload.installation_id)
++        self.floor = phone._hash("android-revision-floor", account)
++        self.keys = (*background._keys(account, session), self.background, self.key)
++
++    def enabled(self):
++        return (
++            self.settings.accounts_v1
++            and self.settings.scene_actions_v2
++            and self.settings.proactive_messages_enabled
++        )
++
++    @classmethod
++    def for_request(cls, settings, gate, request, payload, *, sending=False):
++        if payload.reasoning_effort is not None:
++            phone._fail("invalid_proactive_authorization")
++        fields = dict(
++            installation_id=str(payload.model_session_id),
++            provider=payload.provider,
++            model=payload.model,
++            credential=payload.credential,
++        )
++        try:
++            line = (
++                device.Authorized(**fields, permit=payload.consent_token)
++                if sending
++                else device.Line(**fields)
++            )
++        except ValidationError:
++            phone._fail("invalid_proactive_authorization")
++        return cls(settings, gate, request, line)
++
++    def challenge(self):
++        with self.accounts._begin() as db:
++            line, _, _ = self._line(db, challenge=True)
++            lease = phone._read(db, self.key, device._LEASE)
++            if lease and phone._utc(lease.expires_at) > self.accounts.now():
++                phone._fail(status=409)
++            ttl = min(line.expires_ms, self.accounts.now_ms() + 300_000)
++            return {"nonce": _sign(self.settings, {"scope": line.binding, "until": ttl}, _CHALLENGE, 1024)}
++
++    def issue(self, consent):
++        proof = device._verify_token(self.settings, consent.local_nonce, _CHALLENGE)
++        with self.accounts._begin() as db:
++            line, _, claims = self._line(db)
++            if (
++                not consent.accepted_cost_notice
++                or claims["ret"] != consent.duration
++                or proof.get("scope") != line.binding
++                or proof.get("until", 0) <= self.accounts.now_ms()
++                or phone._read(db, self.key, device._LEASE)
++            ):
++                phone._fail("invalid_proactive_authorization")
++            expires = datetime.fromtimestamp(line.expires_ms / 1000, UTC)
++            cutoff = pin_credential_cutoff(db, self.subject, expires)
++            if claims["iat_ms"] <= int(cutoff.timestamp() * 1000):
++                phone._fail("line_expired", 409)
++            self._pin(db, line)
++            now = self.accounts.now()
++            phone._put(db, self.key, device._LEASE, now, expires)
++            permit = _sign(self.settings, {"scope": line.binding, "issued": now.isoformat()}, _PERMIT, 1024)
++            return {
++                "consent_token": permit,
++                "notice_version": NOTICE,
++                "expires_at": expires.isoformat(),
++                "model_session_id": self.payload.installation_id,
++                "duration": consent.duration,
++            }
++
++    def check(self, db):
++        try:
++            proof = device._verify_token(self.settings, self.payload.permit, _PERMIT)
++            line, _, _ = self._line(db)
++            lease = phone._read(db, self.key, device._LEASE)
++            return bool(
++                lease
++                and proof.get("scope") == line.binding
++                and proof.get("issued") == device._stamp(lease)
++                and int(phone._utc(lease.expires_at).timestamp() * 1000) == line.expires_ms
++            )
++        except HTTPException:
++            return False
++
++    async def valid(self):
++        def check():
++            with self.accounts._begin() as db:
++                return self.check(db)
++
++        return await self.run(check)
++
++
++def install(app, settings, gate, store):
++    @app.post(PATH + "/challenge")
++    async def local_challenge(request: Request, payload: device.Line):
++        android = Android(settings, gate, request, payload)
++        await store.call("consume_limits", android.subject, [("android_letter_hour", "hour", 40)])
++        return background.private(await android.run(android.challenge))
++
++    @app.post(PATH + "/revoke")
++    async def local_revoke(request: Request, payload: device.Installation):
++        android = Android(settings, gate, request, payload)
++        return background.private(await android.run(android.revoke))
+diff --git a/accounts/device_delivery.py b/accounts/device_delivery.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd9e87d3e5ce17675d66bbc5d44edd61c5c55665
+--- /dev/null
++++ b/accounts/device_delivery.py
+@@ -0,0 +1,202 @@
++"""One phone request, one fenced ledger entry, at most one encrypted delivery."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from datetime import timedelta
++from uuid import UUID
++
++from fastapi import HTTPException
++from sqlalchemy import text
++
++from .. import hosted_letters as phone
++from .. import proactive_message, speech_time
++from ..dialogue_core import GenerationBusy
++from ..public_security import PublicSecurityError
++from .hosted_letters import require_session
++from .letter_worker import LetterWorker
++
++# Outlive every permit, including a 30-day envelope. This keeps the existing
++# cleanup job from making a possibly paid UUID available again while in scope.
++_RETENTION = timedelta(days=31)
++
++
++class Admission:
++    def __init__(self, device, grant, day, character, run):
++        self.device, self.grant, self.day, self.character = device, grant, day, character
++        self.run = run
++
++    def current(self, db):
++        try:
++            active, _, _ = self.device.resolve(db)
++            return active == self.grant
++        except HTTPException:
++            return False
++
++    def allowed(self, db, *, completed=False):
++        if not self.current(db) or self.grant.quiet_now():
++            return False
++        # An already submitted request may legitimately finish after midnight.
++        return completed or (
++            self.day == proactive_message._day()
++            and self.character not in LetterWorker.pending(db, self.device.subject, self.day)
++        )
++
++    def retire(self, db):
++        # A provider rejection from a previous grant must never retire a new one.
++        if self.current(db):
++            self.device.retire(db)
++
++    async def valid(self):
++        def check():
++            with self.device.accounts._begin() as db:
++                return self.allowed(db)
++
++        return await self.run(check)
++
++
++class Delivery:
++    def __init__(self, device, state, store):
++        self.device, self.store = device, store
++        self.accounts, self.subject = device.accounts, device.subject
++        self.run = state.account_gate.runtime.run
++        self.leases = state.active_request_leases
++        self.worker = LetterWorker(
++            device.settings, self.accounts, store, state.proactive_message_service, notify=False
++        )
++        self.request_id = device.payload.request_id
++        # Neither account encryption-key rotation nor a clock/day change may
++        # change the lookup key. Public inbox request IDs are globally unique.
++        self.digest = phone._hash("device-request", device.key, self.request_id)
++        self.cache_id = "device-letter:" + self.digest
++        self.inbox_id = UUID(hex=self.digest[:32], version=4)
++
++    def _result(self, status, wait, *, delivered=False, called=None):
++        return {
++            "request_id": self.request_id,
++            "status": status,
++            "delivered": delivered,
++            "model_called": called,
++            "usage": {"provider_calls": None if called is None else int(called)},
++            "wait_seconds": wait,
++        }
++
++    def receipt(self, *, skipped=False):
++        """A session/installation-scoped read. Never open a line, grant or letter."""
++        with self.accounts._begin() as db:
++            require_session(db, self.accounts, self.device.session)
++            now = self.accounts.now()
++            row = db.execute(
++                text("""SELECT a.status,l.lease_expires_at,c.response_json,
++                EXISTS (SELECT 1 FROM acct_letter_inbox i WHERE i.request_id=:inbox
++                  AND i.account_id=:account AND i.expires_ms>:ms) AS delivered
++                FROM public_proactive_attempt a
++                LEFT JOIN public_request_leases l ON a.request_id=l.request_id
++                LEFT JOIN public_request_cache c ON a.request_id=c.request_id AND c.expires_at>:now
++                WHERE a.request_id=:id AND a.subject_hash=:subject AND a.request_hash=:digest
++                  AND a.expires_at>:now"""),
++                {
++                    "inbox": str(self.inbox_id),
++                    "account": self.device.session.account_id,
++                    "ms": self.accounts.now_ms(),
++                    "id": self.cache_id,
++                    "subject": self.subject,
++                    "digest": self.digest,
++                    "now": now,
++                },
++            ).first()
++            wait = self.store.store._letter_window(db, self.subject, now)["wait_seconds"]
++        if not row:
++            return (
++                self._result("skipped", max(wait, 60), called=False)
++                if skipped
++                else self._result("missing", wait)
++            )
++        if row.status == "processing":
++            live = row.lease_expires_at and phone._utc(row.lease_expires_at) > now
++            return self._result("processing" if live else "unknown", wait)
++        called = json.loads(row.response_json).get("model_called") if row.response_json else None
++        if row.status == "completed":
++            called = True
++        return self._result(
++            row.status,
++            wait,
++            delivered=row.status == "completed" and bool(row.delivered),
++            called=called if type(called) is bool else None,
++        )
++
++    def plan(self):
++        with self.accounts._begin() as db:
++            grant, spec, api_key = self.device.resolve(db)
++            if grant.quiet_now():
++                return None
++            window = self.store.store._letter_window(db, self.subject, self.accounts.now())
++            if window["wait_seconds"]:
++                return None
++            day = proactive_message._day()
++            skip = set(window["recent"]) | self.worker.pending(db, self.subject, day)
++            return grant, spec, api_key, day, skip
++
++    async def send(self):
++        # Recovery precedes both authorization and world reconstruction. A
++        # previous day never becomes a conflict or a second provider request.
++        existing = await self.run(self.receipt)
++        if existing["status"] != "missing":
++            return existing
++        plan = await self.run(self.plan)
++        if not plan:
++            return await self.run(self.receipt, skipped=True)
++        grant, spec, api_key, day, skip = plan
++        gate = self.worker.service.chat.gate
++        try:
++            await gate.acquire_spare()
++        except GenerationBusy:
++            return await self.run(self.receipt, skipped=True)
++        # Only zone and quiet are meaningful here. The device cannot supply a
++        # conversation timestamp, character selection, scene package or turns.
++        token = speech_time.request_clock.set(grant.clock())
++        try:
++            try:
++                prepared = await asyncio.to_thread(self.worker.prepare, grant, day, skip)
++            except PublicSecurityError:
++                prepared = None
++            if not prepared:
++                return await self.run(self.receipt, skipped=True)
++            payload, presence = prepared
++            payload = payload.model_copy(update={"request_id": self.inbox_id})
++            guard = Admission(self.device, grant, day, payload.character_id, self.run)
++            expires = self.accounts.now() + _RETENTION
++            status, first_day = await self.store.call(
++                "claim_letter",
++                self.cache_id,
++                self.subject,
++                self.digest,
++                day=day,
++                character_id=payload.character_id,
++                expires=expires,
++                check_hosted=guard.allowed,
++            )
++            if status == "claimed":
++                task = asyncio.current_task()
++                self.leases[self.cache_id] = task
++                try:
++                    await self.worker.deliver(
++                        self.cache_id,
++                        guard,
++                        payload,
++                        presence,
++                        spec,
++                        api_key,
++                        first_letter_day=first_day,
++                        receipt_expires=expires,
++                    )
++                finally:
++                    if self.leases.get(self.cache_id) is task:
++                        self.leases.pop(self.cache_id, None)
++            elif status == "invalid_proactive_authorization":
++                phone._fail()
++            return await self.run(self.receipt, skipped=status != "claimed")
++        finally:
++            speech_time.request_clock.reset(token)
++            gate.release()
+diff --git a/accounts/device_letters.py b/accounts/device_letters.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..53cf56e6e7409a2bb01a1d2e2d5988a3913da26c
+--- /dev/null
++++ b/accounts/device_letters.py
+@@ -0,0 +1,342 @@
++"""A retained local BYOK envelope may accompany a device-initiated letter.
++
++The server never stores the envelope or schedules a request for this permit.
++Only an authenticated device holding both can submit a single paid attempt.
++"""
++
++from __future__ import annotations
++
++from dataclasses import replace
++from datetime import UTC, datetime, timedelta
++from typing import Literal
++from uuid import UUID
++
++from fastapi import Request
++from pydantic import ConfigDict, Field, StrictBool
++from sqlalchemy import text
++
++from .. import hosted_letters as phone
++from .. import speech_time
++from ..public_contracts import StrictModel
++from ..public_providers import ProviderRequestError, provider_spec, relay_provider_spec
++from ..public_security import PublicSecurityError, open_byok_credential
++from ..public_store import pin_credential_cutoff
++from ..public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER
++from ..session_context import _sign, _verify
++from . import hosted_letters as background
++
++PATH = "/public/v2/letters/device"
++NOTICE = "device-letter-cost-1"
++_CHALLENGE = b"project-snow-device-letter-confirm-1\x00"
++_PERMIT = b"project-snow-device-letter-permit-1\x00"
++_LEASE = "device_letter_v1"
++_CLOCK = "device_clock_v1"
++_UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
++
++
++def config(settings):
++    return {"enabled": background.config(settings)["enabled"], "notice_version": NOTICE, "inbox_days": 30}
++
++
++class Installation(StrictModel):
++    model_config = ConfigDict(str_strip_whitespace=False)
++    installation_id: str = Field(pattern=_UUID)
++
++
++class Line(Installation):
++    credential: str = Field(min_length=20, max_length=8192, pattern=r"^[A-Za-z0-9_-]+$", repr=False)
++    provider: str = Field(min_length=1, max_length=24, pattern=r"^[a-z0-9_-]+$")
++    model: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$", repr=False)
++
++
++class Consent(Line):
++    nonce: str = Field(min_length=1, max_length=1024, repr=False)
++    notice_version: Literal["device-letter-cost-1"]
++    accepted_cost_notice: StrictBool
++    accepted_inbox_30d: StrictBool
++
++
++class Authorized(Line):
++    permit: str = Field(min_length=1, max_length=1024, repr=False)
++
++
++class Receipt(Installation):
++    request_id: str = Field(pattern=_UUID)
++
++
++class Send(Authorized, Receipt):
++    pass
++
++
++def _clock(request):
++    clock = speech_time.request_clock.get()
++    headers = request.headers
++    if (
++        not clock
++        or len(headers.getlist("X-Snow-Time-Zone")) != 1
++        or len(headers.getlist("X-Snow-Quiet")) != 1
++        or (not clock.quiet and headers["X-Snow-Quiet"] != "off")
++    ):
++        phone._fail("invalid_request", 422)
++    return clock.zone.key, "-".join(clock.quiet or ())
++
++
++def _stamp(row):
++    return phone._utc(row.verified_at).isoformat()
++
++
++def _verify_token(settings, token, domain):
++    try:
++        return _verify(settings, token, domain, 1024)
++    except PublicSecurityError:
++        phone._fail()
++
++
++class Device:
++    """Request-scoped authority. All decisions serialize on account, then session."""
++
++    notice = NOTICE
++
++    def enabled(self):
++        return config(self.settings)["enabled"]
++
++    def __init__(self, settings, accounts, request, payload):
++        self.settings, self.accounts, self.payload = settings, accounts, payload
++        self.session = phone._session(request, settings)
++        if any(
++            len(request.headers.getlist(h)) != 1
++            for h in ("Origin", "X-Snow-Record-Session", "X-Snow-Phone-Letters")
++        ):
++            phone._fail("origin_rejected")
++        self.subject = request.state.subject_hash
++        account, session = self.session.account_id, self.session.session_id
++        self.key = phone._hash("device", account, session, payload.installation_id)
++        self.background = phone._hash("background", account)
++        self.floor = phone._hash("device-revision-floor", account)
++        self.keys = (*background._keys(account, session), self.background, self.key)
++        if isinstance(payload, Line):
++            self.zone, self.quiet = _clock(request)
++            self.clock_hash = phone._hash("device-clock", self.zone, self.quiet)
++
++    def _open(self, db):
++        # Restrict the opener to ordinary retained envelopes. In particular
++        # never resolve an acct1 handle, subscription, tab key or body URL.
++        data = self.payload
++        if (
++            data.provider == SUBSCRIPTION_PROVIDER
++            or not data.model.strip()
++            or data.model != data.model.strip()
++        ):
++            phone._fail()
++        cutoff = db.execute(
++            text("""SELECT revoked_before FROM public_credential_revocation
++            WHERE subject_hash=:s AND expires_at>:now""" + background.locked(db)),
++            {"s": self.subject, "now": self.accounts.now()},
++        ).scalar()
++        if isinstance(data, Authorized) and not cutoff:
++            phone._fail("line_expired", 409)
++        try:
++            spec = provider_spec(data.provider, self.settings.enabled_providers)
++            claims = open_byok_credential(
++                self.settings,
++                anonymous_id=self.session.subject_id,
++                token=data.credential,
++                expected_provider=data.provider,
++                revoked_before=phone._utc(cutoff) if cutoff else None,
++            )
++            if claims.get("ret") not in {"2h", "24h", "3d", "7d", "30d"}:
++                phone._fail()
++            if type(claims.get("iat_ms")) is not int:
++                phone._fail("line_expired", 409)
++            if data.provider == "relay":
++                spec = relay_provider_spec(claims["relay_base"])
++        except (ProviderRequestError, PublicSecurityError):
++            phone._fail("line_expired", 409)
++        return spec, claims
++
++    def _pin(self, db, line):
++        background._pin(db, line, extra=(self.background, self.key, self.floor))
++
++    def _begin_challenge(self, db, line):
++        # A 2.0 cleanup can have removed a three-hour revision after revocation.
++        # Never recreate the same sentinel tuple when pinning a new scope. The
++        # owner sentinel itself must stay compatible with surviving 2h tickets.
++        owner, session, *_ = self.keys
++        # Two installations can repair a missing marker at the same clock
++        # tick. Keep a monotonic floor separately from the signed revisions so
++        # adding an installation never retires another valid installation.
++        newest = max(self.accounts.now(), *(phone._revision(db, key) for key in self.keys))
++        now = phone._advance(db, self.floor, newest + timedelta(microseconds=1))
++        if not phone._read(db, session, phone._VERSION):
++            phone._advance(db, session, now)
++        if not phone._read(db, owner, phone._VERSION) or not phone._read(db, self.background, phone._VERSION):
++            phone._advance(db, self.background, now)
++        phone._advance(db, self.key, now)
++        self._pin(db, replace(line, expires_ms=min(line.expires_ms, self.accounts.now_ms() + 300_000)))
++
++    def _line(self, db, *, challenge=False):
++        login_until = background.require_session(db, self.accounts, self.session)
++        if not self.enabled():
++            phone._fail("proactive_messages_disabled", 403)
++        account, session = self.session.account_id, self.session.session_id
++        off = phone._read(db, self.subject, "proactive_off_letter")
++        if (off and phone._utc(off.expires_at) > self.accounts.now()) or background.current(
++            db, self.settings, self.accounts, account
++        ):
++            phone._fail()
++        spec, claims = self._open(db)
++        until = min(login_until, claims["exp"] * 1000)
++        if until <= self.accounts.now_ms():
++            phone._fail("line_expired", 409)
++        data = self.payload
++        digest = phone._hash("device-envelope", data.credential)
++        line = background.Line(account, session, self.subject, digest, data.provider, data.model, until, "")
++        if challenge:
++            self._begin_challenge(db, line)
++        rows = [phone._read(db, key, phone._VERSION) for key in self.keys]
++        if not all(row and phone._utc(row.expires_at) > self.accounts.now() for row in rows):
++            phone._fail()
++        binding = phone._hash(
++            self.notice,
++            self.subject,
++            self.key,
++            digest,
++            data.provider,
++            data.model,
++            until,
++            *(_stamp(row) for row in rows),
++        )
++        return replace(line, binding=binding), spec, claims
++
++    def _ticket(self, line, stamp):
++        data = {
++            "scope": line.binding,
++            "clock": self.clock_hash,
++            "revision": stamp,
++            "expires_ms": line.expires_ms,
++        }
++        return {"permit": _sign(self.settings, data, _PERMIT, 1024), "expires_ms": line.expires_ms}
++
++    def confirm(self):
++        consent = isinstance(self.payload, Consent)
++        with self.accounts._begin() as db:
++            line, _, claims = self._line(db, challenge=not consent)
++            lease = phone._read(db, self.key, _LEASE)
++            now = self.accounts.now()
++            if lease and phone._utc(lease.expires_at) > now:
++                # This includes a committed confirmation with a lost HTTP ACK.
++                # Revoke first. A challenge is never a permit recovery endpoint.
++                phone._fail(status=409)
++            context = phone._hash("confirm", line.binding, self.clock_hash)
++            if not consent:
++                ttl = min(line.expires_ms, self.accounts.now_ms() + 300_000)
++                nonce = _sign(self.settings, {"scope": context, "until": ttl}, _CHALLENGE, 1024)
++                return {"nonce": nonce, "expires_ms": line.expires_ms}
++            proof = _verify_token(self.settings, self.payload.nonce, _CHALLENGE)
++            if (
++                not self.payload.accepted_cost_notice
++                or not self.payload.accepted_inbox_30d
++                or proof.get("scope") != context
++                or proof.get("until", 0) <= self.accounts.now_ms()
++            ):
++                phone._fail()
++            expires = datetime.fromtimestamp(line.expires_ms / 1000, UTC)
++            cutoff = pin_credential_cutoff(db, self.subject, expires)
++            if claims["iat_ms"] <= int(cutoff.timestamp() * 1000):
++                phone._fail("line_expired", 409)
++            self._pin(db, line)
++            phone._put(db, self.key, _LEASE, now, expires)
++            return self._ticket(line, now.isoformat())
++
++    def resolve(self, db, *, clock_change=False):
++        proof = _verify_token(self.settings, self.payload.permit, _PERMIT)
++        line, spec, claims = self._line(db)
++        lease = phone._read(db, self.key, _LEASE)
++        if (
++            not lease
++            or proof.get("scope") != line.binding
++            or proof.get("expires_ms") != line.expires_ms
++            or int(phone._utc(lease.expires_at).timestamp() * 1000) != line.expires_ms
++        ):
++            phone._fail()
++        stamp = _stamp(lease)
++        if clock_change:
++            if proof["revision"] != stamp:
++                # Exactly one successful, identical transition can recover its
++                # reply. A -> B -> A never accepts either earlier clock ticket.
++                key = phone._hash("device-clock-ack", line.binding, proof["revision"], self.clock_hash)
++                ack = phone._read(db, key, _CLOCK)
++                if not ack or _stamp(ack) != stamp:
++                    phone._fail()
++            elif proof["clock"] != self.clock_hash:
++                updated = max(self.accounts.now(), phone._utc(lease.verified_at) + timedelta(microseconds=1))
++                key = phone._hash("device-clock-ack", line.binding, stamp, self.clock_hash)
++                for marker, purpose in ((self.key, _LEASE), (key, _CLOCK)):
++                    phone._put(db, marker, purpose, updated, phone._utc(lease.expires_at))
++                stamp = updated.isoformat()
++            return self._ticket(line, stamp)
++        if proof["revision"] != stamp or proof["clock"] != self.clock_hash:
++            phone._fail()
++        grant_id = str(UUID(hex=phone._hash("device-grant", line.binding, stamp)[:32], version=4))
++        return (
++            background.Grant(line, grant_id, self.zone, self.quiet, line.expires_ms),
++            spec,
++            claims["api_key"],
++        )
++
++    def clock(self):
++        with self.accounts._begin() as db:
++            return self.resolve(db, clock_change=True)
++
++    def retire(self, db):
++        phone._advance(db, self.key, self.accounts.now())
++        db.execute(
++            text("DELETE FROM public_verification WHERE subject_hash=:k AND purpose=:p"),
++            {"k": self.key, "p": _LEASE},
++        )
++
++    def revoke(self):
++        with self.accounts._begin() as db:
++            background.require_session(db, self.accounts, self.session)
++            self.retire(db)
++        return {"enabled": False}
++
++
++def install(app, settings, gate, store):
++    from .device_delivery import Delivery
++
++    run = gate.runtime.run
++
++    async def limited(request, payload, *, clock=False):
++        device = Device(settings, gate.accounts, request, payload)
++        scope, limit = ("device_clock_hour", 60) if clock else ("device_letter_hour", 40)
++        await store.call("consume_limits", device.subject, [(scope, "hour", limit)])
++        return background.private(await run(device.clock if clock else device.confirm))
++
++    @app.post(PATH + "/challenge")
++    async def device_challenge(request: Request, payload: Line):
++        return await limited(request, payload)
++
++    @app.post(PATH + "/consent")
++    async def device_consent(request: Request, payload: Consent):
++        return await limited(request, payload)
++
++    @app.post(PATH + "/clock")
++    async def device_clock(request: Request, payload: Authorized):
++        return await limited(request, payload, clock=True)
++
++    @app.post(PATH + "/revoke")
++    async def device_revoke(request: Request, payload: Installation):
++        return background.private(await run(Device(settings, gate.accounts, request, payload).revoke))
++
++    @app.post(PATH + "/receipt")
++    async def device_receipt(request: Request, payload: Receipt):
++        delivery = Delivery(Device(settings, gate.accounts, request, payload), app.state, store)
++        return background.private(await run(delivery.receipt))
++
++    @app.post(PATH + "/send")
++    async def device_send(request: Request, payload: Send):
++        if "X-Snow-Recovery-Only" in request.headers:
++            phone._fail("invalid_request", 422)
++        delivery = Delivery(Device(settings, gate.accounts, request, payload), app.state, store)
++        return background.private(await delivery.send())
+diff --git a/accounts/hosted_letters.py b/accounts/hosted_letters.py
+index d03381ec8385a2160c86daa06f8ad87f1846f5c2..61f12dab16f7415145d865f0ba273c4e2efae0eb 100644
+--- a/accounts/hosted_letters.py
++++ b/accounts/hosted_letters.py
+@@ -86,0 +87 @@ def require_session(db, accounts, session):
++    return login.expires_ms
+@@ -191 +192 @@ def current(db, settings, accounts, account, grant_id=None):
+-def _pin(db, line):
++def _pin(db, line, *, extra=()):
+@@ -195 +196 @@ def _pin(db, line):
+-    for key in _keys(line.account_id, line.session_id):
++    for key in (*_keys(line.account_id, line.session_id), *extra):
+diff --git a/accounts/letter_worker.py b/accounts/letter_worker.py
+index dc4052f261ae78be698cb036e196c65ed13e9b17..654fc2025654203f55d6eccac01b5393baff043c 100644
+--- a/accounts/letter_worker.py
++++ b/accounts/letter_worker.py
+@@ -62,0 +63,3 @@ class Admission:
++    def retire(self, db):
++        db.execute(text("DELETE FROM acct_letter_grant WHERE grant_id=:id"), {"id": self.grant.grant_id})
++
+@@ -213 +216,2 @@ class LetterWorker:
+-    async def deliver(self, cache_id, guard, payload, presence, spec, api_key, *, first_letter_day=None):
++    async def deliver(self, cache_id, guard, payload, presence, spec, api_key, *, first_letter_day=None,
++                      receipt_expires=None):
+@@ -235 +239 @@ class LetterWorker:
+-                db.execute(text("DELETE FROM acct_letter_grant WHERE grant_id=:id"), {"id": guard.grant.grant_id})
++                guard.retire(db)
+@@ -237,0 +242,5 @@ class LetterWorker:
++            if receipt_expires:
++                # The device can lose the HTTP response for longer than the
++                # ten-minute chat cache. This row contains ONLY the receipt below.
++                db.execute(text("UPDATE public_request_cache SET expires_at=:until WHERE request_id=:id"),
++                           {"until": receipt_expires, "id": cache_id})
+@@ -267 +276,2 @@ async def serve(*, once=False, check=False, stop=None):
+-            for table in ("acct_letter_grant", "acct_letter_cursor", "acct_letter_inbox", "acct_apns_device", "acct_apns_dispatch",
++            for table in ("acct_letter_grant", "acct_letter_cursor", "acct_letter_inbox",
++                          "acct_apns_device", "acct_apns_dispatch", "acct_apns_permit",
+diff --git a/accounts/notifications.py b/accounts/notifications.py
+index ee1bc8e43300583c896992b14683022ce48d3029..de8287c299db4c768be806f4f4073c3a87deb0f7 100644
+--- a/accounts/notifications.py
++++ b/accounts/notifications.py
+@@ -3,0 +4 @@ from __future__ import annotations
++import hashlib
+@@ -8,0 +10 @@ from fastapi import Request, Response
++from fastapi.responses import JSONResponse
+@@ -19,0 +22,5 @@ TOKEN = "apns-token"
++PERMIT = "apns-permit"
++PROOF = "apns-device-proof"
++CONSENT = "apns-consent"
++PERMIT_MS = 90_000
++UUID4 = r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+@@ -24 +31 @@ class Installation(StrictModel):
+-    installation_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
++    installation_id: str = Field(pattern=UUID4)
+@@ -31,0 +39,15 @@ class Register(Installation):
++class Prepare(Installation):
++    consent_id: str = Field(pattern=UUID4)
++    token_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
++
++
++class Confirm(Register):
++    consent_id: str = Field(pattern=UUID4)
++    permit_id: str = Field(pattern=UUID4)
++
++
++class Withdraw(Installation):
++    consent_id: str = Field(pattern=UUID4)
++    target_session_id: str = Field(pattern=UUID4)
++
++
+@@ -48,0 +71,18 @@ def _serialize(db, digests):
++def prepare(accounts, session, payload: Prepare):
++    """Issuance alone never changes a device or invalidates other pending choices."""
++    keys = accounts.keys
++    ids = keys.digests(INSTALLATION, payload.installation_id)
++    proofs = keys.digests(PROOF, payload.token_digest)
++    permit = str(uuid4())
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        _serialize(db, ids + proofs)
++        db.execute(text("""INSERT INTO acct_apns_permit
++            (permit_hash,account_id,session_id,installation_hash,proof_hash,consent_hash,key_id,expires_ms)
++            VALUES (:p,:a,:s,:i,:d,:c,:key,:until)"""),
++            {"p": keys.digest(PERMIT, permit), "a": session.account_id, "s": session.session_id,
++             "i": ids[0], "d": proofs[0], "c": keys.digest(CONSENT, payload.consent_id),
++             "key": keys.current, "until": accounts.now_ms() + PERMIT_MS})
++    return permit
++
++
+@@ -52,0 +93 @@ def register(accounts, session, payload):
++    proofs = keys.digests(PROOF, hashlib.sha256(bytes.fromhex(payload.device_token)).hexdigest())
+@@ -55,2 +96,2 @@ def register(accounts, session, payload):
+-        _serialize(db, ids + tokens)
+-        found = db.execute(text("""SELECT registration_id,account_id,session_id,environment,installation_hash,token_hash
++        _serialize(db, ids + tokens + proofs)
++        found = db.execute(text("""SELECT *
+@@ -59,0 +101 @@ def register(accounts, session, payload):
++        unchanged = False
+@@ -62,3 +104,30 @@ def register(accounts, session, payload):
+-            if (row.account_id == session.account_id and row.session_id == session.session_id
+-                    and row.environment == payload.environment and row.installation_hash in ids and row.token_hash in tokens):
+-                return
++            unchanged = (row.account_id == session.account_id and row.session_id == session.session_id
++                         and row.environment == payload.environment and row.installation_hash in ids
++                         and row.token_hash in tokens)
++        if isinstance(payload, Confirm):
++            unchanged = unchanged and open_registration(keys, found[0]).get("consent_id") == payload.consent_id
++            accepted = db.execute(text("""SELECT permit_hash FROM acct_apns_permit
++                WHERE permit_hash=:p AND account_id=:a AND session_id=:s AND key_id=:key
++                  AND installation_hash=:i AND proof_hash=:d AND consent_hash=:c
++                  AND expires_ms>:now""" + locked(db)),
++                {"p": keys.digest(PERMIT, payload.permit_id), "a": session.account_id, "s": session.session_id,
++                 "key": keys.current, "i": ids[0], "d": proofs[0], "c": keys.digest(CONSENT, payload.consent_id),
++                 "now": accounts.now_ms()}).first()
++            if not accepted:
++                if unchanged:
++                    return  # Receipt retry only. Never invalidate a newer pending permit.
++                phone._fail("apns_permit_invalid", 409)
++        elif unchanged:
++            return
++        elif any(open_registration(keys, row).get("consent_id") for row in found):
++            # A delayed unversioned registration cannot displace a newer
++            # installation. The legacy client can still revoke its own binding.
++            phone._fail("apns_permit_required", 409)
++        # A newer completed registration fences every earlier in-flight
++        # confirmation, including a reinstall with the same APNs token.
++        db.execute(text("""DELETE FROM acct_apns_permit
++            WHERE installation_hash IN :ids OR proof_hash IN :proofs""")
++            .bindparams(bindparam("ids", expanding=True), bindparam("proofs", expanding=True)),
++            {"ids": ids, "proofs": proofs})
++        if unchanged:
++            return
+@@ -69 +138 @@ def register(accounts, session, payload):
+-        ciphertext = keys.seal(PURPOSE, owner, payload.model_dump_json().encode())
++        ciphertext = keys.seal(PURPOSE, owner, payload.model_dump_json(exclude={"permit_id"}).encode())
+@@ -82,3 +151,16 @@ def revoke(accounts, session, payload):
+-        db.execute(text("""DELETE FROM acct_apns_device WHERE installation_hash IN :ids
+-            AND account_id=:a AND session_id=:s""").bindparams(bindparam("ids", expanding=True)),
+-            {"ids": ids, "a": session.account_id, "s": session.session_id})
++        exact = isinstance(payload, Withdraw)
++        scope = {"ids": ids, "a": session.account_id, "s": payload.target_session_id if exact else session.session_id}
++        where = "installation_hash IN :ids AND account_id=:a AND session_id=:s"
++        query = text("DELETE FROM acct_apns_permit WHERE " + where +
++                     (" AND consent_hash IN :choices" if exact else "")).bindparams(bindparam("ids", expanding=True))
++        if exact:
++            query = query.bindparams(bindparam("choices", expanding=True))
++        params = dict(scope)
++        if exact:
++            params["choices"] = accounts.keys.digests(CONSENT, payload.consent_id)
++        db.execute(query, params)
++        found = db.execute(text("SELECT * FROM acct_apns_device WHERE " + where + locked(db))
++                           .bindparams(bindparam("ids", expanding=True)), scope).all()
++        for row in found:
++            if not exact or open_registration(accounts.keys, row).get("consent_id") == payload.consent_id:
++                db.execute(text("DELETE FROM acct_apns_device WHERE registration_id=:r"), {"r": row.registration_id})
+@@ -90 +172,3 @@ def reseal(db, keys, limit):
+-    moved = 0
++    # An outstanding permit is not an authorization. Invalidate it on key
++    # rotation instead of retaining the raw input required for a new digest.
++    moved = db.execute(text("DELETE FROM acct_apns_permit WHERE key_id<>:key"), {"key": keys.current}).rowcount
+@@ -102,0 +187,7 @@ def install(app, settings, gate, async_store):
++    @app.post(PATH + "/permit")
++    async def apns_permit(request: Request, payload: Prepare):
++        session = phone._session(request, settings, phone=False)
++        await async_store.call("consume_limits", request.state.subject_hash, [("apns_permit_hour", "hour", 120)])
++        value = await gate.runtime.run(prepare, gate.accounts, session, payload)
++        return JSONResponse({"permit_id": value}, headers={"Cache-Control": "no-store"})
++
+@@ -104 +195 @@ def install(app, settings, gate, async_store):
+-    async def apns_register(request: Request, payload: Register):
++    async def apns_register(request: Request, payload: Confirm | Register):
+@@ -111 +202 @@ def install(app, settings, gate, async_store):
+-    async def apns_revoke(request: Request, payload: Installation):
++    async def apns_revoke(request: Request, payload: Withdraw | Installation):
+diff --git a/accounts/runtime.py b/accounts/runtime.py
+index 6f1c6fc341639f616f1d6e369a70fbc9505f86fd..ea001eff7fae1a8216f3b7d6aa0fc183f49f8dd0 100644
+--- a/accounts/runtime.py
++++ b/accounts/runtime.py
+@@ -25 +25 @@ _REVISIONS = ("20261207_0014_accounts_v1", "20261207_0015_chat_sync_v1", "202612
+-              "20261226_0023_world_circle")
++              "20261226_0023_world_circle", "20261226_0024_apns_permits")
+diff --git a/accounts/store.py b/accounts/store.py
+index d81c85d90c07fc4a7c58b8a7823f1fb88cfd638e..fae8dc230fd8a158e137c11e7fde318350d1a333 100644
+--- a/accounts/store.py
++++ b/accounts/store.py
+@@ -521,0 +522,7 @@ class AccountStore:
++    def _lock_line_owner(self, db, account_id: str) -> None:
++        # Admission locks the account before looking at a hosted line. Use the
++        # same order when retiring permits, including a device-only permit on
++        # an account that previously had no stored line at all.
++        if self._invalidate_letters and db.dialect.name == "postgresql":
++            self._rows(db, "SELECT account_id FROM acct_account WHERE account_id=:a FOR UPDATE", a=account_id).first()
++
+@@ -525,0 +533 @@ class AccountStore:
++            self._lock_line_owner(db, account_id)
+@@ -532,0 +541,2 @@ class AccountStore:
++            if self._invalidate_letters:
++                self._invalidate_letters(db, account_id)
+@@ -543,0 +554 @@ class AccountStore:
++            self._lock_line_owner(db, account_id)
+@@ -736,0 +748,3 @@ class AccountStore:
++            self._lock_line_owner(db, account_id)
++            if self._invalidate_letters:
++                self._invalidate_letters(db, account_id)
+@@ -763,0 +778 @@ class AccountStore:
++                self._rows(db, "DELETE FROM acct_apns_permit WHERE account_id=:a", a=account_id)
+@@ -806 +821,2 @@ class AccountStore:
+-                                  "acct_voice_dispatch", "acct_apns_dispatch", "acct_letter_inbox", "acct_letter_grant")}
++                                  "acct_voice_dispatch", "acct_apns_dispatch", "acct_apns_permit",
++                                  "acct_letter_inbox", "acct_letter_grant")}
+diff --git a/conversation_style.py b/conversation_style.py
+index 273261d6a3eade20444ea57f3b5f94a0834134ff..5bbe8a5484ed1d8307b5da03a0f0afdc88502d54 100644
+--- a/conversation_style.py
++++ b/conversation_style.py
+@@ -6,3 +6,3 @@ import re
+-NATURAL_REPLY = (
+-    "用自己的口气接上眼前的事，直接说想法。省去客套、空泛表态和例行反问。"
+-    "话说完整再分块，别拆开引语、时间和列举。"
++NATURAL_VOICE = (
++    "用自己的口气接上眼前的事，直接说想法。省去客套和空泛表态。"
++    "只在有依据时提起记忆和约定。话说完就可以停，不必用问题收尾。"
+@@ -9,0 +10 @@ NATURAL_REPLY = (
++NATURAL_REPLY = NATURAL_VOICE + "话说完整再分块，别拆开引语、时间和列举。"
+@@ -207 +208,2 @@ _KEEP_PROMPT = re.compile(
+-    r"记|忘|收|存|原文|原话|台词|重复|复述|模仿|改写|翻译|引用|朗读|写|念|口头禅|约定|答应|"
++    r"记|忘|收|存|原文|原话|原句|台词|重复|复述|模仿|改写|翻译|引用|朗读|写|念|口头禅|约定|答应|"
++    r"上次|上回|那天|当时|刚才|说过|提过|讲过|答过|"
+diff --git a/dialogue_v2_service.py b/dialogue_v2_service.py
+index 136bc8deca06d6c976445a98ed81d9580fbf81ac..9ba2e8074fe39b38a64b1edb9a8aaac7e778ae4e 100644
+--- a/dialogue_v2_service.py
++++ b/dialogue_v2_service.py
+@@ -256 +256 @@ class DialogueV2Service:
+-    async def chat(self, envelope, subject, provider, api_key, *, gate_reserved=False, image=None):
++    async def chat(self, envelope, subject, provider, api_key, *, gate_reserved=False, image=None, worn_look=None):
+@@ -275,0 +276 @@ class DialogueV2Service:
++                        **({"worn_look": worn_look} if worn_look else {}),
+diff --git a/generation_stream.py b/generation_stream.py
+index 761e1ca4d121835e5a79ff2a49bfaf3d015a3a7a..439c56d8ea11b51f51f9b4ccff290c91a96c4c9f 100644
+--- a/generation_stream.py
++++ b/generation_stream.py
+@@ -261 +261,5 @@ Incomplete strings, fenced JSON and nested envelopes are never early output.
+-def read_completion_stream(response: Any, *, started_at: float | None = None) -> tuple[str, dict[str, Any]]:
++def read_completion_stream(
++    response: Any, *, started_at: float | None = None,
++    check_text: Callable[[str], None] | None = None,
++    usage_filter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
++) -> tuple[str, dict[str, Any]]:
+@@ -265 +269,7 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
+-    parser = CompleteBlockParser(validator) if validator is not None else None
++
++    def publish(blocks):
++        if check_text is not None:
++            check_text("".join(row["text"] for row in blocks))
++        validator(blocks)
++
++    parser = CompleteBlockParser(publish) if validator is not None else None
+@@ -288 +298 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
+-            usage = dict(payload["usage"])
++            usage = usage_filter(payload["usage"]) if usage_filter else dict(payload["usage"])
+@@ -335,0 +346,2 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
++    if check_text is not None:
++        check_text(content)
+diff --git a/group_generation.py b/group_generation.py
+index 05103bb2a875956695691d75140dd2d279a8c99a..1d98965bad5749c7c8809bda0fb728a341e22ff9 100644
+--- a/group_generation.py
++++ b/group_generation.py
+@@ -167 +167,2 @@ def normalize_output(raw: str, *, data: dict, candidates: list[str], evidence: d
+-        if not (data.get("quote") or used or data.get("trigger") == "proactive"):
++        if not (data.get("quote") or used or data.get("trigger") == "proactive"
++                or (data.get("memories") or {}).get(speaker) or (data.get("speaker_links") or {}).get(speaker)):
+@@ -259 +260 @@ class GroupSources:
+-    def evidence(self, cid, text, channel="text"):
++    def evidence(self, cid, text, channel="text", *, worn_look=None):
+@@ -262 +263,2 @@ class GroupSources:
+-        context = mvp.retrieve(cid, text, limit=2, turn_frame=frame)
++        selected = {"style_context": mvp._worn_style(cid, worn_look)} if worn_look else {}
++        context = mvp.retrieve(cid, text, limit=2, turn_frame=frame, **selected)
+@@ -278 +280,2 @@ class GroupSources:
+-        persona = {"identity_rule": mvp._self_knowledge_rule(character),
++        portrait = {"default_portrait": False} if cid in data.get("worn_looks", {}) else {}
++        persona = {"identity_rule": mvp._self_knowledge_rule(character, **portrait),
+@@ -416 +419,6 @@ class GroupService:
+-        tasks = {asyncio.create_task(asyncio.to_thread(self.sources.evidence, cid, query, data["communication_channel"])): cid for cid in prepared["candidates"]}
++        tasks = {}
++        for cid in prepared["candidates"]:
++            worn = prepared.get("worn_looks", {}).get(cid)
++            worker = asyncio.to_thread(self.sources.evidence, cid, query, data["communication_channel"],
++                                       **({"worn_look": worn} if worn else {}))
++            tasks[asyncio.create_task(worker)] = cid
+@@ -500 +508 @@ class GroupService:
+-        system += NATURAL_REPLY + "各自选不同的细节，接同伴的话时可以补充自己的看法。"
++        system += NATURAL_REPLY + "各自按在意的细节接话。有人问过的事，其他人不必轮流再问。"
+diff --git a/group_protocol_v2.py b/group_protocol_v2.py
+index fed834b33c45e256fbad26290253d2fbae24754e..4207dc763ef363f4577728e58e0f28e314786de6 100644
+--- a/group_protocol_v2.py
++++ b/group_protocol_v2.py
+@@ -13 +13 @@ from .group_contracts import (
+-from .public_contracts import SessionMemoryCandidate
++from .public_contracts import LookId, SessionMemoryCandidate
+@@ -73,0 +74,2 @@ class ChatV2(Chat):
++    worn_looks: dict[CharacterId, LookId] = Field(default_factory=dict, min_length=1, max_length=22,
++                                                exclude_if=lambda value: not value)
+@@ -144,0 +147,2 @@ def validate_v2(data, operation):
++    if not set(data.get("worn_looks", {})) <= set(scope):
++        raise GroupError("invalid_look")
+diff --git a/group_routes.py b/group_routes.py
+index 60c0c924a44f8a892a2de32d5fc5f83a53cae646..c157fe4c738246a077e9e733cac18111a6363a6f 100644
+--- a/group_routes.py
++++ b/group_routes.py
+@@ -17,0 +18 @@ from .group_contracts import GROUP_V2_MAX_BYTES, GroupError, request_hash, valid
++from .wardrobe_release import UnknownLook, resolve as resolve_look
+@@ -19 +20 @@ from .group_delivery import (GroupGenerationBudget, GroupProgress, GroupDelivery
+-                             durable_document, empty_group_document, packet, public_result)
++                             durable_document, empty_group_document, packet, public_result, receipt)
+@@ -58,0 +60,52 @@ def throw(document):
++# Only a read of the completed, subject- and snapshot-bound entry can attest
++# that there is no reply left to deliver. Billing may still be unknown.
++_FAILED_PROVIDER_STATUS = {
++    "provider_request_failed": 502, "provider_unavailable": 503, "provider_timeout": 504,
++    "provider_network_error": 502, "provider_response_too_large": 502,
++    "provider_invalid_response": 502, "provider_stream_incomplete": 502,
++}
++
++
++def _valid_failure_calls(usage, chat):
++    calls, members = usage.get("calls"), chat.get("participants") or chat["members"]
++    if not isinstance(calls, list) or len(calls) != usage["provider_calls"]:
++        return False
++    counters = ("input_tokens", "output_tokens", "total_tokens")
++    for index, call in enumerate(calls):
++        if (not isinstance(call, dict) or type(call.get("call_index")) is not int or call["call_index"] != index
++                or call.get("purpose") not in ("director", "speaker", "repair")
++                or "character_id" not in call or call["character_id"] is not None and call["character_id"] not in members
++                or call.get("accounting_status") not in ("unknown", "confirmed")
++                or not all(key in call and (call[key] is None or type(call[key]) is int and call[key] >= 0)
++                           for key in counters)):
++            return False
++    # Reuse the journal's projection so a partial or conflicting ledger
++    # cannot attest to a failure under another provider, model or channel.
++    return usage == group_usage(receipt(calls), chat, "chat")
++
++
++def _review_failure(document, envelope):
++    chat = envelope["chat"]
++    error, usage = document.get("error"), document.get("usage")
++    code = document["terminal_error"]
++    if (not isinstance(error, dict) or not isinstance(usage, dict) or "credential" in chat
++            or any(obj.get(key) for obj in (document, error)
++                   for key in ("in_progress", "disposition", "utterances", "_group_blocks", "stopped"))
++            or not isinstance(code, str) or code not in _FAILED_PROVIDER_STATUS
++            or document.get("_http_status") != _FAILED_PROVIDER_STATUS[code]
++            or error.get("stage") != "provider" or error.get("code") != code or error.get("retryable") is not False
++            or error.get("request_id") != chat["request_id"] or type(usage.get("provider_calls")) is not int
++            or not 1 <= usage["provider_calls"] <= 24 or usage.get("accounting_status") not in ("unknown", "confirmed")):
++        return
++    if envelope["protocol"] == "public-group-chat-v2":
++        if document.get("delivery_version") != 2 or not _valid_failure_calls(usage, chat):
++            return
++    elif usage["provider_calls"] > 2 or "calls" in usage or "delivery_version" in document:
++        return
++    marker = {"protocol": envelope["protocol"], "group_id": chat["group_id"],
++              "communication_channel": chat["communication_channel"], "gathering_id": chat.get("gathering_id")}
++    detail = {key: error[key] for key in ("code", "stage", "request_id", "retryable")}
++    detail.update(group_terminal=marker, usage=group_usage(usage, chat, "chat"))
++    raise HTTPException(document["_http_status"], detail=detail, headers={"Cache-Control": "no-store"})
++
++
+@@ -177,2 +230,6 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
+-            document["usage"] = usage_receipt(budget, [], unknown=not isinstance(exc, GroupError)
+-                and not (isinstance(exc, ProviderRequestError) and exc.code in NON_RETRYABLE))
++            # V1 has no per-call journal. A final call's counters must never
++            # be presented as the aggregate of a multi-call round.
++            provider_error = isinstance(exc, ProviderRequestError)
++            counts = exc.counts if provider_error and budget.provider_calls == 1 else None
++            unknown = not isinstance(exc, GroupError) and not (provider_error and exc.code in NON_RETRYABLE)
++            document["usage"] = usage_receipt(budget, [counts] if counts else [], unknown=unknown)
+@@ -327,0 +385,5 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
++                try:
++                    looks = {cid: resolve_look(getattr(app.state, "wardrobe", None), cid, key)
++                             for cid, key in data.get("worn_looks", {}).items()}
++                except UnknownLook as exc:
++                    raise GroupError("invalid_look") from exc
+@@ -339,0 +402,2 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
++                        if looks:
++                            prepared["worn_looks"] = looks
+@@ -420,0 +485,2 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
++            if replay and operation == "chat" and header == "1" and request.headers.get("X-Snow-Group-Terminal") == "1":
++                _review_failure(cached, envelope)
+diff --git a/group_speaker_round.py b/group_speaker_round.py
+index 5f2350d0adf2434af9bbfd0341a60db56af6b534..058c3a58cb0973c30813b02ab915d294eb232d0c 100644
+--- a/group_speaker_round.py
++++ b/group_speaker_round.py
+@@ -213 +213 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
+-    system += NATURAL_REPLY + "听过同伴的话，再挑一处她还没说过的细节。"
++    system += NATURAL_REPLY + "有同伴先开口时，可以补充自己的感受或看法，不必重复她的问题。"
+@@ -276,0 +277,2 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
++        if worn := prepared.get("worn_looks", {}).get(cid):
++            instruction += worn.note()
+diff --git a/heim_circle/generation.py b/heim_circle/generation.py
+index 826ca4bca990dbdf2148035dc4a9908ef1f3b385..5b656496aec1804e50462edc9609b8c49dd6bc22 100644
+--- a/heim_circle/generation.py
++++ b/heim_circle/generation.py
+@@ -7,0 +8 @@ import json
++from ..conversation_style import DIRECTION, NATURAL_VOICE
+@@ -15,0 +17 @@ def _instruction(actor, tone, respond):
++    name = MVP_CHARACTER_BY_ID[actor].display_name
+@@ -17,0 +20 @@ def _instruction(actor, tone, respond):
++        "挑你在意的一点回应，不复述整篇，也不替对方总结心情。"
+@@ -21 +24 @@ def _instruction(actor, tone, respond):
+-        else '请以自己身边一件具体的日常小事为话题发一条动态。只返回 {"text":"正文"}。'
++        else '请分享自己的一点日常感受，写清让你在意的小细节，不必向大家征集回答。只返回 {"text":"正文"}。'
+@@ -24,2 +27,3 @@ def _instruction(actor, tone, respond):
+-        f"你是《尘白禁区》的{MVP_CHARACTER_BY_ID[actor].display_name}。这里是你和队友及分析员的私人海姆圈。"
+-        "下面是已审阅的语气和称呼参考：\n" + tone + "\n"
++        f"你是《尘白禁区》的{name}。这里是你和队友及分析员的私人海姆圈。"
++        f"下面是已审阅的语气和称呼参考：\n{tone}\n"
++        f"{NATURAL_VOICE}{DIRECTION.get(name, '')}"
+diff --git a/heim_circle/routes.py b/heim_circle/routes.py
+index a1b67d7ecb2d5f27056e3cb07244bb3917f1fe94..9ecc18f8c0416150c6eff70ac2f0ccb1afac7cbf 100644
+--- a/heim_circle/routes.py
++++ b/heim_circle/routes.py
+@@ -51 +51 @@ def install(app, settings, gate, *, public_store, broker, open_credential, relay
+-        if request.headers.get("X-Snow-Recovery-Only") and operation not in (
++        if "X-Snow-Recovery-Only" in request.headers and operation not in (
+@@ -94,2 +94,2 @@ def install(app, settings, gate, *, public_store, broker, open_credential, relay
+-        recovery = request.headers.get("X-Snow-Recovery-Only")
+-        if recovery not in (None, "1"):
++        markers = request.headers.getlist("X-Snow-Recovery-Only")
++        if markers and markers != ["1"]:
+@@ -96,0 +97 @@ def install(app, settings, gate, *, public_store, broker, open_credential, relay
++        recovery = bool(markers)
+diff --git a/hosted_letters.py b/hosted_letters.py
+index 0c7132c5fc25d825a43d2f8349a6ff51fbef054a..8143fdcc45dfe62d454130d731207b1f29dc43f6 100644
+--- a/hosted_letters.py
++++ b/hosted_letters.py
+@@ -98,2 +98,4 @@ def _advance(db, key, now):
+-    stamp = max(now, _revision(db, key) + timedelta(microseconds=1))
+-    _put(db, key, _VERSION, stamp, stamp + timedelta(hours=3))
++    previous = _read(db, key, _VERSION)
++    stamp = max(now, _utc(previous.verified_at) + timedelta(microseconds=1)) if previous else now
++    until = stamp + timedelta(hours=3)
++    _put(db, key, _VERSION, stamp, max(until, _utc(previous.expires_at)) if previous else until)
+@@ -273,0 +276 @@ def install(app, settings, async_store):
++    from .accounts import device_letters
+@@ -276,0 +280 @@ def install(app, settings, async_store):
++    device_letters.install(app, settings, gate, async_store)
+diff --git a/mvp_service.py b/mvp_service.py
+index 107ce0adfc742b6e36e6db855aaf00ce6c6c3655..e8a85f432b8ba4dafa9513e68773478db1d75789 100644
+--- a/mvp_service.py
++++ b/mvp_service.py
+@@ -54 +54 @@ from .openai_completion import CompletionRequest, ProviderFailure, completion_st
+-from .relay_completion import RelayReplyError, normalise_relay_completion
++from .relay_completion import RelayReplyError, echoes_credential, normalise_relay_completion, relay_counts
+@@ -62,0 +63 @@ from .dialogue_turn import TurnFrame, coerce_turn_frame
++from .wardrobe_release import WornLook
+@@ -1170 +1171,8 @@ class MVPProviderError(MVPError):
+-    def __init__(self, message: str, *, code: str = "provider_request_failed", failure: ProviderFailure | None = None):
++    def __init__(
++        self,
++        message: str,
++        *,
++        code: str = "provider_request_failed",
++        failure: ProviderFailure | None = None,
++        counts: dict[str, int] | None = None,
++    ):
+@@ -1171,0 +1180 @@ class MVPProviderError(MVPError):
++        self.counts = counts or {}
+@@ -1595,3 +1604,3 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
+-        "要不今天吃点热乎的？面或者汤都好，你挑一样，我陪你吃。",
+-        "我想吃点甜的。正餐的话你来定，我陪你一起吃。",
+-        "还没想好呢。你先说一个想吃的，我们就从那儿定下来。",
++        "我想吃点热乎的，汤面就很好。",
++        "我有点想吃甜的，饭后留块蛋糕吧。",
++        "要不吃饺子？我想蘸点醋。",
+@@ -1606 +1615 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
+-        "还没吃。等想好了吃什么，再来告诉你。",
++        "还没吃。倒是有点想喝碗热汤。",
+@@ -1612 +1621 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
+-        "还没想好喝什么。你先挑，我跟你喝一样的。",
++        "我想喝杯温水，清清爽爽的。",
+@@ -1615 +1624 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
+-        "还没喝呢，等会儿去倒杯水。",
++        "还没喝呢。温水就挺好。",
+@@ -1617 +1626 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
+-        "还没喝。你提醒得正好，待会儿就喝点温水。",
++        "还没喝。我有点想喝果汁。",
+@@ -1955,2 +1964,13 @@ class MVPService:
+-                if relay_host and (urlparse(endpoint).hostname or "") == relay_host:
+-                    return read_completion_stream(_CappedLineStream(response, _RELAY_MODEL_RESPONSE_CAP), started_at=started)
++                if relay_host:
++                    # Relay profiles currently disable requested streaming.
++                    # If enabled later, check each complete block before its
++                    # first publication, without holding back safe prefixes.
++                    key = headers.get("Authorization", "").removeprefix("Bearer ")
++
++                    def check_text(text):
++                        if not key or echoes_credential(text, key):
++                            raise MVPProviderError("中转站回复无效。", code="provider_invalid_response")
++
++                    return read_completion_stream(_CappedLineStream(response, _RELAY_MODEL_RESPONSE_CAP),
++                                                  started_at=started, check_text=check_text,
++                                                  usage_filter=lambda raw: relay_counts(raw, key))
+@@ -2211,0 +2232,19 @@ class MVPService:
++    def _worn_style(self, character_id: str, look: WornLook) -> dict[str, Any]:
++        """A wardrobe choice is fixed for this request. No fuzzy alias or chat text can change it."""
++        if not isinstance(look, WornLook) or look.character_id != character_id:
++            raise ValueError("invalid_look")
++        costume = look.title != look.armor
++        kind = "costume" if costume else "armor"
++        matches = [row for row in self._style_index().get(character_id, ())
++                   if row.get("character_id") == character_id and row.get("kind") == kind
++                   and row.get("armor_name") == look.armor
++                   and (not costume or row.get("costume_name") == look.title)]
++        if len(matches) == 1:
++            return self._style_context_from_row(matches[0], "explicit", "wardrobe", look.title)
++        # The release verifies the names even when the knowledge base has no
++        # unique associated document. Do not grant access to costume evidence.
++        row = {"character_id": character_id, "kind": kind, "armor_name": look.armor,
++               "costume_name": look.title if costume else None}
++        return {**self._style_context_from_row(row, "explicit", "wardrobe", look.title),
++                "resolution": "wardrobe_only"}
++
+@@ -4638,0 +4678,9 @@ class MVPService:
++        if style_context and style_context.get("activation_source") == "wardrobe":
++            if source_type in {"character_armor", "character_costume", "character_costumes", "logistics_lore"}:
++                if style_context.get("resolution") != "exact" or not style_context.get("armor_id"):
++                    return False
++            if source_type in {"character_armor", "character_costume", "character_costumes"}:
++                if (str(metadata.get("character_id") or "") != style_context.get("character_id")
++                        or str(metadata.get("armor_id") or "") != style_context["armor_id"]):
++                    return False
++
+@@ -4701,0 +4750,3 @@ class MVPService:
++            if style_context.get("activation_source") == "wardrobe":
++                return bool(selected_id and str(metadata.get("costume_id") or "") == selected_id
++                            and document_id in style_context.get("document_ids", ()))
+@@ -5013 +5064 @@ class MVPService:
+-            "shared_meal": "分析员已经带来、准备或明确提出了本轮要吃的食物。直接回应这份邀请和已经说出的餐点，可以评价是否合胃口、接受一起用餐或承接下次外出的约定；不得回答‘还没决定吃什么’，也不要反问分析员想吃什么。",
++            "shared_meal": "分析员已经带来、准备或明确提出了本轮要吃的食物。针对餐点说出自己的想法，别反问吃什么。邀约还可以商量，别把下次外出说成已经约好。",
+@@ -5015 +5066 @@ class MVPService:
+-            "visit_followup": "角色的当前位置最近已经明确说过，分析员是在确认要过来。自然接受、等待或提醒路上小心即可；不要机械重复地点，也不要改称自己在另一个地点或突然补写刚结束的活动。",
++            "visit_followup": "刚才已经说过地点。按自己的意愿回应来访，不必重复地点或汇报活动，不替分析员决定要不要来。",
+@@ -7666 +7717 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                        response = normalise_relay_completion(response)
++                        response = normalise_relay_completion(response, api_key=api_key)
+@@ -7668 +7719,3 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                        raise MVPProviderError("中转站未返回完整的对话结果。", code=str(exc)) from None
++                        raise MVPProviderError(
++                            "中转站未返回完整的对话结果。", code=str(exc), counts=exc.counts
++                        ) from None
+@@ -7986 +8039 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return "我先直接回答你问的这件事，再慢慢聊其他的。"
++        return MVPService._natural_dialogue_fallback(context)
+@@ -8031,0 +8085,4 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
++            style = context.get("style_context") or {}
++            if (style.get("status") == "active" and style.get("resolution") in {"exact", "wardrobe_only"}
++                    and style.get("costume_name") and style.get("armor_name")):
++                return f"「{style['costume_name']}」是「{style['armor_name']}」的时装。"
+@@ -8044 +8101 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "我这会儿还算清闲，可以陪你说说话。"
++            return "眼下能跟你聊几句。"
+@@ -8046 +8103 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "我在基地里，位置不急着说；你是要找我，还是只是随口问问？"
++            return "我这边的位置还说不准。"
+@@ -8063,2 +8120,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "你的消息我看到了。隔着通讯器，有些动作现在做不到，不过我会好好陪你把话说完。"
+-        return "我就在这里。先看着我，慢慢说就好。"
++            return "隔着通讯器，我只能跟你说说话。"
++        return "嗯，慢慢说。"
+@@ -8088 +8145 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                return "我记得这件事。" + match.group(1).strip()
++                return match.group(1).strip()
+@@ -8104 +8160,0 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        message = _compact(str(context.get("user_message") or ""))
+@@ -8108 +8164 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                return "接着刚才那件事说吧。有些细节我得再想想。"
++                return "要接着往下讲的话，有些细节我还得想想。"
+@@ -8111,3 +8166,0 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            if message:
+-                return "刚才说到的那件事，我还没想好怎么答。"
+-            return "嗯，接着刚才的说吧。"
+@@ -8116 +8169 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return dialogue_style.neutral_fallback(context, [])
++        return cls._natural_dialogue_fallback(context)
+@@ -8479,8 +8532 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        address = str(
+-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
+-        ).strip()
+-        prefix = f"{address}，" if address else ""
+-        if context.get("style_settings", dialogue_style.LEGACY).fallback == "minimal_repair":
+-            prefix, subject = dialogue_style.role_terms(context)
+-            meal = next((name for name in ("工作餐", "火锅", "西餐") if name in message), "这顿饭")
+-            return f"{prefix}好啊，{subject}和你一起吃{meal}。"
++        prefix, subject = dialogue_style.role_terms(context)
+@@ -8488 +8534,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return f"{prefix}好啊，今天就一起吃你带来的工作餐。至于下次出去吃，我可把这句邀请记下了。"
++            later = "下次出去吃的事，先不急着定。" if "下次" in message and "出去吃" in message else ""
++            return f"{prefix}工作餐也不错呀。{later}"
+@@ -8490 +8537 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return f"{prefix}好啊，我跟你来。你特意带来的西餐，我当然愿意先尝尝；合不合胃口，坐下来就知道了。"
++            return f"{prefix}西餐啊……{subject}有点想尝尝。"
+@@ -8492,2 +8539,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return f"{prefix}好啊，那就一起吃火锅。锅底和想加的菜，我们边走边商量。"
+-        return f"{prefix}好啊，就吃你已经准备好的这些。能和你坐下来一起吃，比临时再挑什么更重要。"
++            return f"{prefix}说起火锅，{subject}倒是有点好奇你喜欢什么锅底。"
++        return f"{prefix}听你一说，{subject}也有点馋了。"
+@@ -8499,11 +8546,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        address = str(
+-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
+-        ).strip()
+-        prefix = f"{address}……" if address else ""
+-        if context.get("style_settings", dialogue_style.LEGACY).fallback == "minimal_repair":
+-            prefix, subject = dialogue_style.role_terms(context)
+-            return f"{prefix}{subject}也想听你把刚才的话说完。"
+-        channel = str((context.get("communication_context") or {}).get("channel") or "in_person")
+-        if channel == "text":
+-            return f"{prefix}先别急着追问。把你现在真正想说的话告诉我，我会认真听，也会告诉你我的心意。"
+-        return f"{prefix}先别移开目光，就这样再靠近我一点。接下来不必急着说破，我们慢慢确认彼此的心意就好。"
++        prefix, subject = dialogue_style.role_terms(context)
++        return f"{prefix}要说心意……{subject}想慢一点。"
+@@ -8611,5 +8649,3 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        if "火锅" in message:
+-            return "火锅好呀，热腾腾的，正适合一起吃。你想选麻辣锅底，还是清淡一点的？"
+-        if any(term in message for term in ("吃饭", "晚饭", "一起吃", "出去吃")):
+-            return "好呀好呀，正好我也饿了。和你一起出去吃，光是想想就让人期待。"
+-        return "好呀，那就这么定了。你接着说，卜卜这次好好听你的。"
++        if any(term in message for term in ("火锅", "吃饭", "晚饭", "一起吃", "出去吃")):
++            return MVPService._shared_meal_fallback(context)
++        return MVPService._natural_dialogue_fallback(context)
+@@ -8822,2 +8858,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return f"我在{location}。你要过来的话，我就在这里等你。"
+-        return "你若要来找我，先告诉我你现在在哪里，我好把地方说清楚。"
++            return f"我在{location}。"
++        return "地方还没说清楚，先别急着出发。"
+@@ -8826 +8862 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-    def _visit_followup_fallback(context: dict[str, Any]) -> str:
++    def _visit_followup_fallback(context: dict[str, Any], answer: str = "") -> str:
+@@ -8831 +8867,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return f"{prefix}好啊，我等你。路上慢一点，到了就告诉我。"
++        # Preserve an actual conditional offer from the speaker, never infer
++        # willingness from the visitor's question or a quoted line.
++        name = re.escape(getattr(context.get("character"), "display_name", "") or "我")
++        if re.fullmatch(r"(?:我在[^，,。！？“”「」\n]{1,30}[，,])?"
++                        rf"你要过来的话[，,](?:我|{name})就?(?:在这里)?等你[。！!]?", answer):
++            return f"{prefix}你要过来的话，我等你。"
++        return f"{prefix}要是出门，路上慢一点。"
+@@ -8886 +8928 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        """Keep a simple invitation warm without manufacturing lore."""
++        """An unverified invitation cannot become a promise or a movement."""
+@@ -8889,9 +8931,6 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        address = str(
+-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
+-        ).strip()
+-        prefix = f"{address}，" if address else ""
+-        if any(term in message for term in ("散步", "走走", "出去走")):
+-            return f"{prefix}好啊。和你一起出去走走，我很愿意；光是听你这样说，心情就轻快了些。你想从哪里开始？"
+-        if any(term in message for term in ("一起", "陪我", "好吗", "要不要")):
+-            return f"{prefix}好啊。你这样邀请我，我当然愿意陪你一会儿。你想先做什么？"
+-        return f"{prefix}我在听。眼下这件事不用急着扯到过去；你想和我慢慢说，还是想让我陪你做点什么？"
++        prefix, subject = dialogue_style.role_terms(context)
++        if any(term in message for term in ("散步", "散散步", "走走", "出去走")):
++            return f"{prefix}出去走走啊，听着挺惬意的。时间{subject}还没想好。"
++        if context.get("public_state_update_catalog") or any(term in message for term in ("一起", "陪我", "要不要")):
++            return f"{prefix}这次邀请{subject}还没拿定主意，先不约时间吧。"
++        return MVPService._natural_dialogue_fallback(context)
+@@ -9204 +9243 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return cleaned if len(_compact(cleaned)) >= 4 else "我这边没什么要紧的，先陪你聊一会儿。"
++        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context)
+@@ -9207 +9246 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-    def _continuity_fallback(cls, answer: str) -> str:
++    def _continuity_fallback(cls, answer: str, context: dict[str, Any] | None = None) -> str:
+@@ -9216 +9255 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return cleaned if len(_compact(cleaned)) >= 4 else "我记得刚才的话。你想接着说什么？"
++        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context or {})
+@@ -9219 +9258 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-    def _unprompted_logistics_fallback(cls, answer: str) -> str:
++    def _unprompted_logistics_fallback(cls, answer: str, context: dict[str, Any] | None = None) -> str:
+@@ -9227 +9266 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return cleaned if len(_compact(cleaned)) >= 4 else "我会把你的话认真放在心上。"
++        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context or {})
+@@ -9338 +9377 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return "这件事我记得和本轮提到的那位同伴有关，我会按事实回答。"
++        return "她那边的细节，我也不清楚。"
+@@ -9357 +9396 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "我听见你的邀请了。让我先想一想，再认真答你。"
++            return cls._warm_invitation_fallback(context)
+@@ -9380,4 +9418,0 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        if focus == "current_activity":
+-            return "我现在在忙自己的事，不过可以和你说话。"
+-        if focus == "location":
+-            return "我这会儿不方便细说位置，不过能和你聊。"
+@@ -9827 +9862,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-    def _text_rendezvous_fallback(context: dict[str, Any]) -> str:
++    def _text_rendezvous_fallback(context: dict[str, Any], answer: str = "") -> str:
++        # The legacy repair detector is deliberately broad. A question,
++        # quotation or hesitation containing a positive word is not consent.
++        if not re.fullmatch(r"(?:好[呀啊吧的]?|行[呀啊吧]?|没问题|当然可以|我愿意)"
++                            r"(?:[，,！!。](?:我们|咱们|我和你)?(?:一起去|出发|走|这就动身)[吧呀啊]?)?[。！!]*",
++                            answer.strip()):
++            return MVPService._warm_invitation_fallback(context)
+@@ -9963 +10004 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                    "先自然回应邀约或关心，再用一句温暖的追问延续话题，不要为了显得了解角色而强行带剧情。"
++                    "按自己的意愿回应邀约或关心。说完可以停，别为续话追问或编造共同经历。"
+@@ -9967 +10008 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                    "若包含 visit_location_repeated，位置已经在最近对话中说过；只自然确认分析员可以过来并表示等待，"
++                    "若包含 visit_location_repeated，位置已经在最近对话中说过。保留原有意愿，别擅自改成答应或等待，"
+@@ -10033,6 +10074,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        location = str(scene.get("location") or "基地里")
+-        activity = str(scene.get("activity") or "暂时休息")
+-        if scene.get("subject_role") == "self":
+-            return f"我现在在{location}，{activity}。"
+-        name = str(scene.get("character_name") or "她")
+-        return f"{name}现在在{location}，{activity}。"
++        location = str(scene.get("location") or "").strip()
++        if not location:
++            return "具体在哪儿，我还说不准。"
++        name = "我" if scene.get("subject_role") == "self" else str(scene.get("character_name") or "她")
++        activity = str(scene.get("activity") or "").strip()
++        detail = f"，{activity}" if activity else ""
++        return f"{name}在{location}{detail}。"
+@@ -10048,6 +10090,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        activity = str(scene.get("activity") or "暂时休息").strip()
+-        activity_prefix = "" if activity.startswith(("刚", "已经")) else "刚才"
+-        if scene.get("subject_role") == "self":
+-            return f"我{activity_prefix}{activity}。现在可以陪你聊会儿。"
+-        name = str(scene.get("character_name") or "她")
+-        return f"{name}{activity_prefix}{activity}。"
++        activity = str(scene.get("activity") or "").strip()
++        if not activity:
++            return "眼下能跟你聊几句。" if scene.get("subject_role") == "self" else "她在忙什么，我也不清楚。"
++        name = "我" if scene.get("subject_role") == "self" else str(scene.get("character_name") or "她")
++        if activity in {"休息", "训练", "工作", "阅读", "吃饭", "散步", "值班", "整理资料"}:
++            activity = "在" + activity
++        return f"{name}{activity}。"
+@@ -10070,5 +10113,3 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        if focus == "casual_check_in":
+-            return "哎呀，我只是逗你玩嘛。" + MVPService._casual_check_in_fallback(context)
+-        if focus in {"food_or_drink", "current_activity", "location"}:
+-            return "好啦，别被我吓到。我会好好回答，你慢慢问就是了。"
+-        return "我没有真的生气，只是和你开个玩笑。你想说什么，直接告诉我吧。"
++        if focus == "food_or_drink":
++            return MVPService._food_or_drink_fallback(context)
++        return MVPService._natural_dialogue_fallback(context)
+@@ -10540,0 +10582 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
++        worn_look: WornLook | None = None,
+@@ -10703 +10745 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        style_context = self._resolve_style_context(
++        style_context = self._worn_style(character.character_id, worn_look) if worn_look else self._resolve_style_context(
+@@ -10752 +10794 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                "角色的当前位置最近已经明确说过。自然接受分析员过来、表示等待或提醒路上小心；"
++                "角色的当前位置最近已经明确说过。按自己的意愿回应来访，尚未约好就不要许诺等待。"
+@@ -10904,0 +10947 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
++                    or session_experiences
+@@ -10913,0 +10957,2 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
++        if worn_look:
++            system_prompt += worn_look.note()
+@@ -11223 +11268 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                answer_text = self._text_rendezvous_fallback(context)
++                answer_text = self._text_rendezvous_fallback(context, fallback_answer)
+@@ -11236 +11281 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                        "远程邀约语义已校正为角色先行等待，未声明双方共同抵达。"
++                        "已核对远程邀约中的意愿，未声明双方共同抵达。"
+@@ -11512 +11557 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                    answer_text = self._unprompted_logistics_fallback(answer_text)
++                    answer_text = self._unprompted_logistics_fallback(answer_text, context)
+@@ -11527 +11572 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                answer_text = self._unprompted_logistics_fallback(fallback_answer)
++                answer_text = self._unprompted_logistics_fallback(fallback_answer, context)
+@@ -11551 +11596 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                answer_text = self._continuity_fallback(fallback_answer)
++                answer_text = self._continuity_fallback(fallback_answer, context)
+@@ -11623 +11668 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-                    self._visit_followup_fallback(context)
++                    self._visit_followup_fallback(context, fallback_answer)
+diff --git a/openai_completion.py b/openai_completion.py
+index 167acf80afb4e7a5bbf1be527a08541303c8ba9a..391345556d5abfa8ed328eb0d0d53064127f1aba 100644
+--- a/openai_completion.py
++++ b/openai_completion.py
+@@ -177,0 +178,8 @@ class CompletionRequest:
++        if self.relay:
++            from .relay_completion import echoes_credential
++
++            # Even an otherwise fixable rejection must not authorize another
++            # submission to a station that reflected the outgoing credential.
++            key = response.request.headers.get("Authorization", "").removeprefix("Bearer ")
++            if echoes_credential(response.content.decode("utf-8", errors="replace"), key):
++                return False
+diff --git a/proactive_message.py b/proactive_message.py
+index eb973ce2d612f5af3637f6f2906cb098423537f2..4e84bd3a41b9dde92e0fcb9083d14a8f04b6dbc0 100644
+--- a/proactive_message.py
++++ b/proactive_message.py
+@@ -21,0 +22 @@ from .public_usage import response_usage
++from .wardrobe_release import resolve as resolve_look
+@@ -46 +47,5 @@ def proactive_config(settings):
+-    from .accounts import hosted_letters as background
++    android_letters = device_letters = background = None
++    if settings.accounts_v1:
++        from .accounts import android_letters as _android_letters, device_letters as _device_letters
++        from .accounts import hosted_letters as _background
++        android_letters, device_letters, background = _android_letters, _device_letters, _background
+@@ -53,0 +59 @@ def proactive_config(settings):
++                        **({"local_notice_version": android_letters.NOTICE} if android_letters and enabled else {}),
+@@ -55 +61,2 @@ def proactive_config(settings):
+-                        **({"hosted": hosted_letters.config(settings), "background": background.config(settings)}
++                        **({"hosted": hosted_letters.config(settings), "background": background.config(settings),
++                            "device": device_letters.config(settings)}
+@@ -200 +207,2 @@ class ProactiveMessageService:
+-    async def generate(self, payload, brief, spec, api_key, *, on_publication, hosted=None, first_letter_day=None):
++    async def generate(self, payload, brief, spec, api_key, *, on_publication, hosted=None, first_letter_day=None,
++                       worn_look=None):
+@@ -228,0 +237 @@ class ProactiveMessageService:
++        identity = _CHARACTER_IDENTITY.facts_text(payload.character_id, default_portrait=not worn_look)
+@@ -239 +248 @@ class ProactiveMessageService:
+-                f"你的基本情况（{_CHARACTER_IDENTITY.facts_text(payload.character_id)}）和今天的日期"
++                f"你的基本情况（{identity}）和今天的日期"
+@@ -240,0 +250 @@ class ProactiveMessageService:
++                + (worn_look.note() if worn_look else "")
+@@ -265,0 +276,6 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
++    android_letters = None
++
++    if app.state.account_gate is not None:
++        from .accounts import android_letters as _android_letters
++        android_letters = _android_letters
++        android_letters.install(app, settings, app.state.account_gate, async_store)
+@@ -330 +346,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
+-        # One consent covers whatever its notice describes, so one of those being wanted is enough.
++        if android_letters is not None and payload.notice_version == android_letters.NOTICE:
++            android = android_letters.Android.for_request(settings, app.state.account_gate, request, payload)
++            return JSONResponse(
++                await android.run(android.issue, payload), headers={"Cache-Control": "no-store"}
++            )
++        if payload.duration not in DURATION_HOURS or payload.local_nonce is not None:
++            raise _error("invalid_proactive_authorization")
+@@ -394,0 +417,7 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
++        local = android_letters is not None and payload.notice_version == android_letters.NOTICE
++        if payload.look_id and (
++            local or payload.consent_token.startswith(hosted_letters.PREFIX)
++            or "X-Snow-Phone-Letters" in request.headers
++        ):
++            raise _error("invalid_look")
++        worn = resolve_look(getattr(app.state, "wardrobe", None), payload.character_id, payload.look_id)
+@@ -398 +427,10 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
+-            if payload.consent_token.startswith(hosted_letters.PREFIX):
++            if local:
++                if kind is not letter:
++                    raise PublicSecurityError("Wrong consent purpose")
++                hosted = android_letters.Android.for_request(
++                    settings, app.state.account_gate, request, payload, sending=True
++                )
++                if not await hosted.valid():
++                    raise PublicSecurityError("Android letter consent is no longer current")
++                spec, claims, effort = await session(credentials, request)
++            elif payload.consent_token.startswith(hosted_letters.PREFIX):
+@@ -457,0 +496 @@ def install_proactive_routes(app, settings, async_store, chat_service, get_dialo
++                    **({"worn_look": worn} if worn else {}),
+diff --git a/public_contracts.py b/public_contracts.py
+index a4100434437389b50d0151d88d8b65924130e473..e771682f6e29a714367743043aba5467c82e053e 100644
+--- a/public_contracts.py
++++ b/public_contracts.py
+@@ -6 +6 @@ import re
+-from typing import Any, Literal
++from typing import Annotated, Any, Literal
+@@ -9 +9,15 @@ from uuid import UUID
+-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
++from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
++
++from .wardrobe_release import LOOK_ID
++
++LookId = Annotated[str, StringConstraints(strict=True, strip_whitespace=False, pattern=LOOK_ID)]
++
++
++def _supplied_look(value):
++    if value is None:
++        raise ValueError("Omit look_id when no outfit is selected")
++    return value
++
++
++# Optional by absence only. Omission keeps the legacy request digest exact.
++SelectedLook = Annotated[LookId | None, BeforeValidator(_supplied_look), Field(exclude_if=lambda v: v is None)]
+@@ -278,0 +293 @@ class PresenceArrivalV2Request(PresenceArrivalRequest):
++    look_id: SelectedLook = None
+@@ -452,0 +468 @@ class DialogueV2ChatRequest(StrictModel):
++    look_id: SelectedLook = None
+@@ -527 +543 @@ class ProactiveConsentRequest(StrictModel):
+-    notice_version: Literal["proactive-cost-2", "proactive-cost-3"]
++    notice_version: Literal["proactive-cost-2", "proactive-cost-3", "phone-local-cost-1"]
+@@ -529 +545,11 @@ class ProactiveConsentRequest(StrictModel):
+-    duration: Literal["tab", "2h", "24h", "3d", "7d"] = "tab"
++    duration: Literal["tab", "2h", "24h", "3d", "7d", "30d"] = "tab"
++    local_nonce: str | None = Field(default=None, min_length=1, max_length=1024, repr=False)
++
++    @model_validator(mode="after")
++    def check_cost_duration(self):
++        if self.notice_version == "phone-local-cost-1":
++            if self.duration == "tab" or not self.local_nonce:
++                raise ValueError("A local phone letter requires a retained line")
++        elif self.duration == "30d" or self.local_nonce is not None:
++            raise ValueError("Ordinary proactive consent lasts at most seven days")
++        return self
+@@ -532,0 +559 @@ class ProactiveMessageRequest(StrictModel):
++    look_id: SelectedLook = None
+@@ -550,0 +578 @@ class LetterRequest(StrictModel):
++    look_id: SelectedLook = None
+@@ -562 +590 @@ class LetterRequest(StrictModel):
+-    notice_version: Literal["proactive-cost-3"]
++    notice_version: Literal["proactive-cost-3", "phone-local-cost-1"]
+diff --git a/public_main.py b/public_main.py
+index c3e416783fa1623cfe934e71cba9c6f864f850bc..4413e46ed9dc4cf93c721237df1219fc9121d0c2 100644
+--- a/public_main.py
++++ b/public_main.py
+@@ -45,0 +46 @@ from .voice_survey import install_voice_survey_routes, voice_survey_config
++from .wardrobe_release import UnknownLook, resolve as resolve_look
+@@ -335 +336 @@ def _error_response(
+-    if request.url.path.startswith(("/public/v2/world/", "/public/v2/chat/image/")):
++    if request.url.path.startswith(("/public/v2/world/", "/public/v2/chat/image/", "/public/v2/letters/device/")):
+@@ -788,0 +790 @@ def create_app(
++    app.state.wardrobe = wardrobe
+@@ -1102 +1104 @@ def create_app(
+-                            "/public/v2/account", "/public/v2/records", "/public/v2/letters/hosted",
++                            "/public/v2/account", "/public/v2/records", "/public/v2/letters/hosted", "/public/v2/letters/device",
+@@ -1837,0 +1840 @@ def create_app(
++        worn = resolve_look(app.state.wardrobe, payload.character_id, payload.look_id)
+@@ -1840,0 +1844,2 @@ def create_app(
++            if worn:
++                prepared["worn_look"] = worn
+@@ -1988,0 +1994 @@ def create_app(
++        worn = None
+@@ -2000,0 +2007 @@ def create_app(
++            worn = resolve_look(app.state.wardrobe, envelope.chat.character_id, envelope.look_id)
+@@ -2005,0 +2013 @@ def create_app(
++                **({"worn_look": worn} if worn else {}),
+@@ -3038,0 +3047,4 @@ def create_app(
++    @app.exception_handler(UnknownLook)
++    async def invalid_look(request: Request, _exc: UnknownLook):
++        return _error_response(request, "invalid_look", 422, stage="content_validation", retryable=False)
++
+diff --git a/public_providers.py b/public_providers.py
+index 9dbdcba09d979465fe724fa1c89a5a0830458b87..03ff3e923fab64af8b93f0cd139ce27f519b1586 100644
+--- a/public_providers.py
++++ b/public_providers.py
+@@ -19 +19,6 @@ from .openai_completion import CompletionRequest, ProviderFailure
+-from .relay_completion import RelayReplyError, normalise_relay_completion
++from .relay_completion import (
++    RelayReplyError,
++    echoes_credential,
++    normalise_relay_completion,
++    relay_observation,
++)
+@@ -264 +269,2 @@ class ProviderRequestError(RuntimeError):
+-    def __init__(self, code: str, status_code: int = 502, *, failure: ProviderFailure | None = None):
++    def __init__(self, code: str, status_code: int = 502, *, failure: ProviderFailure | None = None,
++                 counts: dict[str, int] | None = None):
+@@ -265,0 +272 @@ class ProviderRequestError(RuntimeError):
++        self.counts = counts or {}
+@@ -367,2 +374,10 @@ async def discover_model_catalogue(
+-    if spec.kind == "relay" and (not isinstance(records, list) or payload.get("error")):
+-        raise ProviderRequestError("provider_model_discovery_failed")
++    filtered = False
++    if spec.kind == "relay":
++        if not isinstance(records, list) or payload.get("error"):
++            raise ProviderRequestError("provider_model_discovery_failed")
++        # Filter before ranking. A model id can be copied to several fields
++        # in the cached catalogue, then to a request snapshot on the phone.
++        clean = [row for row in records if not (isinstance(row, dict) and isinstance(row.get("id"), str)
++                                                 and echoes_credential(row["id"], api_key))]
++        filtered = len(clean) != len(records)
++        records = clean
+@@ -370,0 +386,6 @@ async def discover_model_catalogue(
++    if filtered and not catalogue["models"]:
++        raise ProviderRequestError("provider_model_discovery_failed")
++    if spec.kind == "relay" and api_key.isdecimal():
++        for row in catalogue["model_details"]:
++            if api_key in str(row["created"]):
++                row["created"] = None
+@@ -433 +454 @@ async def simple_completion(
+-                response = normalise_relay_completion(response)
++                response = normalise_relay_completion(response, api_key=api_key)
+@@ -435 +456,5 @@ async def simple_completion(
+-                raise ProviderRequestError(str(exc)) from None
++                if exc.counts and on_provider_response is not None:
++                    # Preserve only safe usage for the already reserved call.
++                    usage_only = httpx.Response(response.status_code, json={"usage": exc.counts})
++                    await on_provider_response(usage_only)
++                raise ProviderRequestError(str(exc), counts=exc.counts) from None
+@@ -437 +462,2 @@ async def simple_completion(
+-            await on_provider_response(response)
++            observed = relay_observation(response, api_key) if spec.kind == "relay" else response
++            await on_provider_response(observed)
+diff --git a/public_service.py b/public_service.py
+index bb8431418a8f815f26ccbf10a92acfdf0aac4b5d..30512e97e671ff77faa07f078504885fc3adfa35 100644
+--- a/public_service.py
++++ b/public_service.py
+@@ -1945,0 +1946 @@ class PublicChatService:
++                        **({"worn_look": prepared["worn_look"]} if typed_arrival and prepared.get("worn_look") else {}),
+@@ -1970 +1971 @@ class PublicChatService:
+-                    usage={"provider_calls": budget.provider_calls},
++                    usage={**exc.counts, "provider_calls": budget.provider_calls},
+@@ -2382,0 +2384 @@ class PublicChatService:
++                            **({"worn_look": v2_context["worn_look"]} if v2_context.get("worn_look") else {}),
+@@ -2413,0 +2416 @@ class PublicChatService:
++                    result={"usage": exc.counts},
+@@ -2840,0 +2844,3 @@ class PublicChatService:
++        error = _public_error_payload(request.request_id, code, error_stage)
++        if provider.kind == "relay" and code == "provider_invalid_response":
++            error["retryable"] = False
+@@ -2864,5 +2870 @@ class PublicChatService:
+-            "error": _public_error_payload(
+-                request.request_id,
+-                code,
+-                error_stage,
+-            ),
++            "error": error,
+diff --git a/public_store.py b/public_store.py
+index ef95ea3adf9073e5a767e991093bbdcd795903f6..3a52e9f06fd7860ea843f8243f7296997a39a87c 100644
+--- a/public_store.py
++++ b/public_store.py
+@@ -42,0 +43,29 @@ def _utcnow() -> datetime:
++def _extend_cutoff(connection: Connection, subject: str, cutoff: datetime, expires: datetime) -> datetime:
++    """Return the concurrent winner while preserving both high-water marks."""
++    result = connection.execute(
++        text("""INSERT INTO public_credential_revocation (subject_hash, revoked_before, expires_at)
++            VALUES (:subject, :cutoff, :expires)
++            ON CONFLICT (subject_hash) DO UPDATE SET
++                revoked_before = CASE WHEN public_credential_revocation.revoked_before < EXCLUDED.revoked_before
++                    THEN EXCLUDED.revoked_before ELSE public_credential_revocation.revoked_before END,
++                expires_at = CASE WHEN public_credential_revocation.expires_at < EXCLUDED.expires_at
++                    THEN EXCLUDED.expires_at ELSE public_credential_revocation.expires_at END
++            RETURNING revoked_before"""),
++        {"subject": subject, "cutoff": cutoff, "expires": expires},
++    ).scalar_one()
++    instant = datetime.fromisoformat(result) if isinstance(result, str) else result
++    return instant.astimezone(UTC)
++
++
++def pin_credential_cutoff(connection: Connection, subject_hash: str, expires_at: datetime) -> datetime:
++    """Keep a later 2.0 revocation through this explicitly authorized envelope.
++
++    2.0 only requests eight days, but honors a longer existing expiry. An
++    epoch placeholder cannot revoke any issued envelope. The caller checks
++    the returned cutoff before granting permission.
++    """
++    if not expires_at.tzinfo:
++        raise ValueError("Credential expiry must be timezone-aware")
++    return _extend_cutoff(connection, subject_hash, datetime(1970, 1, 1, tzinfo=UTC), expires_at.astimezone(UTC))
++
++
+@@ -353,0 +383,4 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
++    def pin_credential_cutoff(self, subject_hash: str, expires_at: datetime) -> datetime:
++        with self.begin() as connection:
++            return pin_credential_cutoff(connection, subject_hash, expires_at)
++
+@@ -358 +391,3 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
+-        expires_at = revoked_before + timedelta(days=8)
++        # A retained envelope can live for 30 days. Older clients and workers
++        # share this content-free cutoff and delete rows at their stored expiry.
++        expires_at = revoked_before + timedelta(days=31)
+@@ -360,12 +395 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
+-            connection.execute(
+-                text(
+-                    "INSERT INTO public_credential_revocation "
+-                    "(subject_hash, revoked_before, expires_at) VALUES (:subject, :cutoff, :expires) "
+-                    "ON CONFLICT (subject_hash) DO UPDATE SET "
+-                    "revoked_before = CASE WHEN public_credential_revocation.revoked_before < EXCLUDED.revoked_before "
+-                    "THEN EXCLUDED.revoked_before ELSE public_credential_revocation.revoked_before END, "
+-                    "expires_at = CASE WHEN public_credential_revocation.expires_at < EXCLUDED.expires_at "
+-                    "THEN EXCLUDED.expires_at ELSE public_credential_revocation.expires_at END"
+-                ),
+-                {"subject": subject_hash, "cutoff": revoked_before, "expires": expires_at},
+-            )
++            _extend_cutoff(connection, subject_hash, revoked_before, expires_at)
+diff --git a/relay_completion.py b/relay_completion.py
+index 1b47b2819cf9027e670e638121efbfee229dad5d..9c78ebbee9c44ffce388cf5c41a1745817e2d68a 100644
+--- a/relay_completion.py
++++ b/relay_completion.py
+@@ -4,0 +5 @@ from __future__ import annotations
++import re
+@@ -16,0 +18,62 @@ class RelayReplyError(ValueError):
++    def __init__(self, code: str, *, counts: dict[str, int] | None = None):
++        super().__init__(code)
++        self.counts = counts or {}
++
++
++_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
++_SIMPLE = dict(zip('"\\/bfnrt', '"\\/\b\f\n\r\t'))
++
++
++def _unescape(match: re.Match[str]) -> str:
++    return chr(int(match[1], 16)) if match[1] else _SIMPLE[match[2]]
++
++
++def echoes_credential(text: str, api_key: str) -> bool:
++    """Inspect the projected text, including escaped strings inside the dialogue JSON.
++
++    HTTP JSON / SSE is already decoded. Two bounded passes cover a nested
++    quoted envelope without guessing a key prefix or rejecting short replies.
++    No decoded text is ever returned, persisted, logged or used for display.
++    """
++    if not api_key or len(text) < len(api_key):
++        return False
++    if api_key in text:
++        return True
++    for _ in range(2):
++        if "\\" not in text:
++            break
++        text, changes = _ESCAPE.subn(_unescape, text)
++        if not changes:
++            break
++        if api_key in text:
++            return True
++    return False
++
++
++def relay_counts(usage: Any, api_key: str) -> dict[str, int]:
++    """Physical requests are counted by our budget, never by the gateway."""
++    usage = usage if isinstance(usage, dict) else {}
++    counts = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "input_tokens",
++                                          "output_tokens", "total_tokens")
++              if type(usage.get(key)) is int and 0 <= usage[key] <= 2**53 - 1}
++    counts.update(cache_counts(usage))
++    if api_key.isdecimal():
++        counts = {field: n for field, n in counts.items() if api_key not in str(n)}
++    return counts
++
++
++def relay_observation(response: httpx.Response, api_key: str) -> httpx.Response:
++    """Give the budget observer no reference to the request or upstream headers."""
++    if response.is_success:
++        # Already normalized. The group budget checks the shape of the choices
++        # as well as the safe counters before marking a response confirmed.
++        return httpx.Response(response.status_code, content=response.content, headers={
++            "Content-Type": "application/json",
++        })
++    try:
++        payload = response.json()
++    except (ValueError, RecursionError):
++        payload = None
++    usage = payload.get("usage") if isinstance(payload, dict) else None
++    return httpx.Response(response.status_code, json={"usage": relay_counts(usage, api_key)})
++
+@@ -32 +95 @@ def _text(content: Any) -> str:
+-def normalise_relay_completion(response: httpx.Response) -> httpx.Response:
++def normalise_relay_completion(response: httpx.Response, *, api_key: str) -> httpx.Response:
+@@ -65,6 +128,3 @@ def normalise_relay_completion(response: httpx.Response) -> httpx.Response:
+-    # Physical requests are counted by our budget, never by the gateway.
+-    usage = usage if isinstance(usage, dict) else {}
+-    counts = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "input_tokens",
+-                                         "output_tokens", "total_tokens")
+-              if type(usage.get(key)) is int and 0 <= usage[key] <= 2**53 - 1}
+-    counts.update(cache_counts(usage))
++    counts = relay_counts(usage, api_key)
++    if echoes_credential(content, api_key):
++        raise RelayReplyError("provider_invalid_response", counts=counts)
+diff --git a/wardrobe_release.py b/wardrobe_release.py
+index 27fa7f4350fb521fa6faddcf877492fd11ce3cff..79279690da57e34e1a2afd14b99f70ace8d4e0e6 100644
+--- a/wardrobe_release.py
++++ b/wardrobe_release.py
+@@ -10,0 +11,2 @@ import re
++from types import MappingProxyType
++from typing import NamedTuple
+@@ -19,0 +22,27 @@ OBJECT = re.compile(r"([a-f0-9]{64})\.(?:atlas|json|png|webp)")
++LOOK_ID = r"^look-[a-z0-9-]{1,36}$"
++
++
++class WornLook(NamedTuple):
++    character_id: str
++    title: str
++    armor: str
++
++    def note(self) -> str:
++        outfit = f"装甲「{self.armor}」"
++        if self.title != self.armor:
++            outfit += f"的时装「{self.title}」"
++        return (f"\n你此刻穿着{outfit}。话题相关时才自然提起。"
++                "只依据已知资料谈外观，不从名字推断颜色、材质、配件或经历。保持你本来的身份、称呼和性格。")
++
++
++class UnknownLook(ValueError):
++    """A syntactically valid reference lacks a current, owner-matched release."""
++
++
++def resolve(wardrobe: Wardrobe | None, character_id: str, look_id: str | None) -> WornLook | None:
++    if look_id is None:
++        return None
++    look = wardrobe.looks.get(look_id) if isinstance(wardrobe, Wardrobe) else None
++    if not look or look.character_id != character_id:
++        raise UnknownLook("invalid_look")
++    return look
+@@ -42 +71,4 @@ class Wardrobe:
+-        data = json.loads(manifest.read_bytes())
++        raw = manifest.read_bytes()
++        if hashlib.sha256(raw).hexdigest() != CATALOG:
++            raise ValueError("Wardrobe catalog changed during verification")
++        data = json.loads(raw)
+@@ -60 +92,16 @@ class Wardrobe:
+-        self.config = {"base": BASE, "manifest": {
++        # Bind prompt data once, from the bytes authenticated above. The
++        # request cannot supply labels, asset URLs or another person's outfit.
++        looks = {}
++        for character_id, items in data["characters"].items():
++            if not isinstance(items, list) or not items:
++                raise ValueError("Missing wardrobe looks")
++            for item in items:
++                if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
++                        or not re.fullmatch(LOOK_ID, item["id"]) or item["id"] in looks
++                        or any(not isinstance(item.get(field), str) or not item[field].strip()
++                               or not item[field].isprintable() or len(item[field]) > 26
++                               for field in ("title", "armor"))):
++                    raise ValueError("Invalid wardrobe look")
++                looks[item["id"]] = WornLook(character_id, item["title"], item["armor"])
++        self.looks = MappingProxyType(looks)
++        self.config = {"base": BASE, "worn_looks": True, "manifest": {

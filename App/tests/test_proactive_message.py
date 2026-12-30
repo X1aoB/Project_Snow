@@ -363,7 +363,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
     async def test_phone_letters_cannot_use_the_foreground_look(self):
         from tests.worn_look_fixtures import selections
         self.app.state.wardrobe = selections(self.scene.other.character_id)
-        payload, sending = await self.letter(look_id="look-test-0", consent_token="phl1.synthetic")
+        payload, sending = await self.letter(look_id="look-test-0", consent_token=f"phl1.{uuid4()}")
         with self.assertRaises(HTTPException) as caught:
             await sending
         self.assertEqual(caught.exception.detail["code"], "invalid_look")

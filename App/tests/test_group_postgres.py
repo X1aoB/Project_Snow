@@ -40,8 +40,9 @@ def migrate(engine):
 @pytest.fixture
 def legacy_package(tmp_path,monkeypatch,request):
     """Load a prior release and its relative dependencies in a distinct package."""
-    root=Path(__file__).resolve().parents[2]
-    snapshot=subprocess.check_output(["git","archive",getattr(request, "param", BASE),"App/backend/snow_app"],cwd=root)
+    from tests.legacy_210_source import archive as source_archive
+
+    snapshot = source_archive(getattr(request, "param", BASE))
     package_name="legacy_snow_"+uuid4().hex
     directory=tmp_path/package_name
     prefix="App/backend/snow_app/"

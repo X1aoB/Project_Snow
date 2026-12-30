@@ -159,6 +159,11 @@ jobs:
             App/requirements-test.txt
       - run: pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
       - run: pip install playwright numpy pillow
+      - name: Install Chinese fonts for the real line wrapping and pagination checks
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends fonts-noto-cjk
+          fc-match -f '%{family}\n' 'sans-serif:lang=zh-cn' | grep -i 'CJK'
       - name: Verify preinstalled Chrome for Playwright
         run: |
           command -v google-chrome
@@ -265,7 +270,7 @@ jobs:
           SNOW_TEST_CADDY_IMAGE: caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
           SNOW_TEST_PYTHON_IMAGE: python@sha256:09f7da3bc104798d0afb40bc08d23ab2da20a76130cec1f2ef170848f5d85217
         run: |
-          pip install --require-hashes -r requirements-test.txt
+          pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
           python -m pytest -q tests/test_caddy_routing_integration.py
       - name: Validate shell and deployment contracts
         run: |
@@ -292,8 +297,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: App/requirements-test.txt
-      - run: pip install --require-hashes -r requirements-test.txt
+          cache-dependency-path: |
+            App/requirements-public.txt
+            App/requirements-test.txt
+      - run: pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
       - name: Pull the production squid image by digest
         run: docker pull "$SNOW_TEST_SQUID_IMAGE"
       - name: Egress ACLs through a real squid with no network
