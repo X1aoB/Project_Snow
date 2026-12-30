@@ -64,7 +64,8 @@ def test_isolated_210_build_matches_api_assets_and_head_but_cannot_be_signed_as_
     assert summary["source_commit"] == git(repo, "rev-parse", "HEAD")
     assert summary["frontend"]["version"] == summary["app_version"] == version
     assert summary["migration_head"] == "20261230_0030"
-    assert summary["privacy_policy"]["version"] == "2.0.0"
+    assert summary["privacy_policy"]["version"] == version
+    assert summary["privacy_policy"]["effective_at"] == "2026-12-30"
     assert summary["asset_count"] > 0 and summary["entry"].startswith("/app.")
     assert (target / "public-ui/public_frontend/ui/review.js").is_file()
     assert (target / "public-ui/public_frontend/ui/world-owner.js").is_file()

@@ -81,8 +81,8 @@ def probe():
                 and build["frontend"]["track"] == "current" and build["frontend"]["version"] == VERSION
                 and build["app_version"] == config["app_version"] == VERSION, "candidate version mismatch")
         require(config["state_schema"] == "public-state-2" and config["history_schema"] == "indexeddb-v4"
-                and config["privacy_policy"]["version"] == "2.0.0"
-                and config["privacy_policy"]["effective_at"] == "2026-12-20", "contract drift")
+                and config["privacy_policy"]["version"] == VERSION
+                and config["privacy_policy"]["effective_at"] == "2026-12-30", "contract drift")
         require(config["accounts"]["enabled"] and config["heim_circle"]["enabled"]
                 and config["heim_circle"]["auto_enabled"] is True
                 and config["heim_circle"]["weather_enabled"] is True and config["heim_circle"]["cities"]

@@ -30,6 +30,18 @@ def application(output):
         return PublicSettings.from_environment()
 
 
+def test_release_snapshot_uses_its_pinned_privacy_policy_in_both_directions(builder):
+    source = BASE_SETTINGS
+    for version, date in (("2.0.0", "2026-12-20"), ("2.1.0", "2026-12-30"), ("2.0.0", "2026-12-20")):
+        template = (FLAGS / f"{version}.env").read_text("ascii")
+        result, source = build(builder, source=source, override=template, release=version)
+        assert result.returncode == 0
+        snapshot = settings(source)
+        assert snapshot["PUBLIC_PRIVACY_POLICY_VERSION"] == snapshot["PUBLIC_APP_VERSION"] == version
+        assert snapshot["PUBLIC_PRIVACY_EFFECTIVE_AT"] == date
+        assert source.count("PUBLIC_PRIVACY_POLICY_VERSION=") == source.count("PUBLIC_PRIVACY_EFFECTIVE_AT=") == 1
+
+
 def test_candidate_template_and_frozen_snapshot_read_back_without_implicit_opt_ins(builder):
     template = (FLAGS / "2.1.0.env").read_text("ascii")
     previous = (FLAGS / "2.0.0.env").read_text("ascii")

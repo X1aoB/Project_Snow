@@ -68,7 +68,13 @@ class PublicAnnouncementCatalogTests(TestCase):
         updates = {row["id"]: row for row in self.feed["updates"]}
         # Unlike json.loads, the release parser also rejects duplicate keys.
         self.assertEqual(set(parse_feed((APP_ROOT / "public_frontend/announcements.json").read_bytes())), set(updates))
+        self.assertEqual(self.feed["updates"][0]["id"], "snow-2-1-0-release")
+        newest = updates["snow-2-1-0-release"]
+        self.assertEqual(newest["version"], "2.1.0")
+        self.assertNotIn("requires", newest)
         release = updates["snow-2-0-0-release"]
+        self.assertGreater(datetime.fromisoformat(newest["published_at"]),
+                           datetime.fromisoformat(release["published_at"]))
         self.assertNotIn("requires", release)
         self.assertEqual(release["version"], "2.0.0")
         self.assertIn("正式发布", release["title"])

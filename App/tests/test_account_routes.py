@@ -709,7 +709,7 @@ def test_the_switch_is_off_by_default(tmp_path):
 
 
 def test_new_terms_do_not_auto_accept_or_end_an_existing_session(site, monkeypatch):
-    old = {"terms": "2026-12-10", "privacy": "2026-12-10"}
+    old = {"terms": "2026-12-20", "privacy": "2026-12-20"}
     device, later = site.browser(), site.browser()
     with monkeypatch.context() as previous:
         for key, value in old.items():
@@ -721,8 +721,8 @@ def test_new_terms_do_not_auto_accept_or_end_an_existing_session(site, monkeypat
     current = device.get()
     assert current["signed_in"] and current["session_id"] == before["session_id"]
     assert current["accepted"] == {"terms": False, "privacy": False, "key_hosting": False}
-    assert current["documents"]["privacy"] == current["documents"]["terms"] == "2026-12-20"
-    assert current["documents"]["key_hosting"] == "2026-12-08"
+    assert current["documents"]["privacy"] == current["documents"]["terms"] == "2026-12-30"
+    assert current["documents"]["key_hosting"] == "2026-12-30"
     code = later.code("existing@example.test")
     proof = dict(method="code", challenge_id=code["challenge_id"], code=code["preview_code"])
     assert later.post(PREFIX + "/sign-in", 422, **proof, accepted=old) == "agreement_required"

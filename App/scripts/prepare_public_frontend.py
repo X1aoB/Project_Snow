@@ -328,9 +328,11 @@ def _prepare(app_root: Path, output: Path, *, candidate_210: bool) -> tuple[dict
     if candidate_210:
         selector = _blob(repo, source_commit, "App/" + CANDIDATE_210_SELECTOR)
         candidate = _json(selector)
-        _require(config.get("edition") == "current" and config.get("current_version") == "2.0.0"
-                 and candidate == {**config, "current_version": "2.1.0"}, "invalid 2.1.0 preview selector")
-        config = candidate
+        # Preserve a distinct selector hash when the two builds contain
+        # identical static files. Release binding checks this input as well.
+        _require(config.get("edition") == "current" and config.get("current_version") == "2.1.0"
+                 and candidate == {**config, "preview_only": True}
+                 and candidate.get("preview_only") is True, "invalid 2.1.0 preview selector")
     _require(
         set(config) == {"schema_version", "edition", "compat_version", "current_version"},
         "invalid UI selector fields",

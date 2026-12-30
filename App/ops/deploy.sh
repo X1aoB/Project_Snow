@@ -1302,11 +1302,14 @@ PUBLIC_GROUP_PROACTIVE_V1 PUBLIC_GROUP_STICKERS_V1 PUBLIC_GROUP_SHARED_MEMORY_V1
     printf 'PUBLIC_STICKER_VERSION=%s\nPUBLIC_STICKER_ROOT=%s\n' \
       "$candidate_sticker_version" "$candidate_sticker_root" || return 1
     printf 'TURNSTILE_SITE_KEY=%s\n' "$public_turnstile_site_key" || return 1
+    # Bind policy to the manifest version, not to a previous environment.
+    case "$candidate_app_version" in
+      2.1.0) printf '%s\n' 'PUBLIC_PRIVACY_POLICY_VERSION=2.1.0' 'PUBLIC_PRIVACY_EFFECTIVE_AT=2026-12-30' || return 1 ;;
+      *) printf '%s\n' 'PUBLIC_PRIVACY_POLICY_VERSION=2.0.0' 'PUBLIC_PRIVACY_EFFECTIVE_AT=2026-12-20' || return 1 ;;
+    esac
     printf '%s\n' \
       'PUBLIC_TURNSTILE_HOSTNAME=snow.xiaob.dev' \
       'PUBLIC_TURNSTILE_MAX_AGE_SECONDS=300' \
-      'PUBLIC_PRIVACY_POLICY_VERSION=2.0.0' \
-      'PUBLIC_PRIVACY_EFFECTIVE_AT=2026-12-20' \
       'PUBLIC_ATTRIBUTION_URL=/public/v1/attributions' \
       'PUBLIC_MAX_PROVIDER_CALLS_PER_ACTION=2' \
       'PUBLIC_BYOK_LIFETIME_HOURS=12' || return 1

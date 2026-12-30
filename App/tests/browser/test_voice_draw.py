@@ -404,9 +404,9 @@ def test_slow_preview_cannot_interrupt_a_new_choice_or_start_after_cancellation(
 def test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt(visitor, site):
     me = visitor(phone=True)
     me.until("return !!host.state.update")
-    assert me.run("return host.state.update.id") == "snow-2-0-0-release"
+    assert me.run("return host.state.update.id") == "snow-2-1-0-release"
     me.run("host.go('page', 'about')")
-    me.page.locator(".pbody details[open]").filter(has_text="自己的百炼").wait_for()
+    me.page.locator(".pbody details[open]").filter(has_text="海姆圈").wait_for()
     voice = me.page.locator(".pbody details").filter(has_text="给她挑个声音")
     assert voice.count() == 1 and not voice.evaluate("el => el.open")
     voice.locator("summary").click()
@@ -419,7 +419,7 @@ def test_draw_notice_follows_the_live_catalogue_and_keeps_its_read_receipt(visit
         if (!selected.length || off.updates.some(item => selected.includes(item)) ||
             empty.updates.some(item => selected.includes(item))) return false;
         // Replay the preceding release, when this optional notice was the newest.
-        const preceding = feed => ({...feed, updates: feed.updates.filter(item => item.id !== 'snow-2-0-0-release')});
+        const preceding = feed => ({...feed, updates: feed.updates.filter(item => !['snow-2-0-0-release', 'snow-2-1-0-release'].includes(item.id))});
         if (unreadUpdate(preceding(original), host.localPreferences)?.requires !== 'voice_draw') return false;
         markUpdateRead(preceding(original), host.localPreferences);
         markUpdateRead(preceding(off), host.localPreferences);

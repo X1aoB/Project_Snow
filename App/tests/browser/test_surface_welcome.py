@@ -201,6 +201,9 @@ def test_live_anchor_follows_scroll_rotation_replacement_and_cleanup(visitor, si
 def test_late_home_feed_restores_only_the_replaced_tour_launcher(visitor, site, exit_to):
     me = visitor(phone=True, viewport={"width": 320, "height": 568}, reduced_motion="no-preference")
     me.scene_settled()
+    # Do not let the first document consume the one-shot handler intended
+    # for the reload. Scene settlement and home news complete independently.
+    me.until("return !!host.state.update && host.state.birthdayCalendar?.length === 22")
     p, held = me.page, []
     p.route("**/announcements.json", lambda route: held.append(route), times=1)
     try:

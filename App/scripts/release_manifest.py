@@ -105,8 +105,8 @@ def read_public_versions(app_root: Path) -> tuple[str, str, str, str]:
             "public environment must define application, data, avatar media and sticker versions"
         )
     frontend = json.loads((app_root / "config" / "public_frontend_release.json").read_text(encoding="utf-8"))
-    if app_version != "2.0.0" or frontend.get("current_version") != app_version or frontend.get("edition") != "current":
-        raise ValueError("Forward releases are frozen at 2.0.0 for both the API and web UI")
+    if app_version != "2.1.0" or frontend.get("current_version") != app_version or frontend.get("edition") != "current":
+        raise ValueError("Forward releases are frozen at 2.1.0 for both the API and web UI")
     return app_version, data_version, media_version, sticker_version
 
 
@@ -185,15 +185,22 @@ def _read_frontend_binding(
     # The release host reconstructs this from the verified target checkout; it
     # has no CI build directory. CI additionally verifies the exact Docker input.
     if __package__:
-        from .prepare_public_frontend import prepare, verify_bundle
+        from .prepare_public_frontend import MANIFEST_FILE, prepare, verify_bundle
     else:
-        from prepare_public_frontend import prepare, verify_bundle
+        from prepare_public_frontend import MANIFEST_FILE, prepare, verify_bundle
 
     with TemporaryDirectory(prefix="project-snow-frontend-manifest-") as temporary:
         output = Path(temporary) / "public-ui"
         identity = prepare(app_root, output)
         if verify_bundle(output, expected_source_commit=commit_sha) != identity:
             raise ValueError("Generated frontend identity differs from its verified bundle")
+        # Same static bytes may be present in a preview. Bind the verified
+        # input provenance too, including the exact selector from HEAD.
+        if frontend_bundle is not None and (
+            verify_bundle(frontend_bundle, expected_source_commit=commit_sha) != identity
+            or (frontend_bundle / MANIFEST_FILE).read_bytes() != (output / MANIFEST_FILE).read_bytes()
+        ):
+            raise ValueError("Prepared frontend bundle differs from the trusted source selection")
     if (
         not isinstance(identity, dict)
         or set(identity) != {"schema_version", "track", "version", "bundle_sha256"}
@@ -205,11 +212,6 @@ def _read_frontend_binding(
         or not SHA256_PATTERN.fullmatch(identity["bundle_sha256"])
     ):
         raise ValueError("Invalid selected frontend identity")
-    if (
-        frontend_bundle is not None
-        and verify_bundle(frontend_bundle, expected_source_commit=commit_sha) != identity
-    ):
-        raise ValueError("Prepared frontend bundle differs from the trusted source selection")
     return {name: identity[name] for name in ("track", "version", "bundle_sha256")}
 
 
