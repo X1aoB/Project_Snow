@@ -28,6 +28,7 @@ PREVIOUS_SHA = "a462c055083597d5295f7df7d4f5a1cc875d2e73860b6a5f26c892e2b397edb9
 ELEVEN = "ff5ec51fef8c5a8e36ba9a0b90b34923bd39ef5f"
 ELEVEN_SHA = "b47432c3ea394669c51780fccaab9f67719b5ba02e0c415c1645bd74494f28e0"
 TWELVE = "ac15c4f74025b36bcf5a1b7b72a1ad258acf3b83"
+TWELVE_SHA = "8a3ff9cf3d15fa7171c3f1f3b09b8f6fccc8425c103474f4f1257d7e7bb58630"
 sys.path.insert(0, str(APP))
 from mobile.personal import release  # noqa: E402
 
@@ -41,9 +42,14 @@ def verify(args):
     assert release.digest(args.previous) == PREVIOUS_SHA
     assert release.digest(args.nine) == NINE_SHA
     assert release.digest(args.eleven) == ELEVEN_SHA
-    assert release.digest(args.twelve) == args.twelve_sha256
+    assert release.digest(args.twelve) == args.twelve_sha256 == TWELVE_SHA
     assert args.candidate.name == release.APK and release.CODE == 13
-    release.verify_apk(args.candidate, args.tools)
+    assert args.feed == args.candidate.parent / "current.json"
+    release.verify(
+        args.candidate.parent, base=args.base, revision=git("rev-parse", args.source).decode().strip(),
+        receipt=args.receipt, receipt_sha256=args.receipt_sha256, apk_sha256=args.apk_sha256,
+        jdk=args.jdk, tools=args.tools, with_feed=True,
+    )
     verify_args = [args.jdk / "bin/java.exe", "-jar", args.tools / "lib/apksigner.jar", "verify"]
     certificates = []
     for apk, number in ((args.nine, 9), (args.previous, 10), (args.eleven, 11), (args.twelve, 12),
@@ -172,7 +178,8 @@ def run(args):
                 if case == "ChannelNineTest":
                     assert evidence["from"] == number and evidence["to"] == target_feed["code"]
                     assert evidence["legacy_gate"] == (mode == "stale")
-                    assert evidence["sha256"] == target_feed["sha256"] and not evidence["installation_executed"]
+                    assert evidence["sha256"] == target_feed["sha256"]
+                    assert not evidence["installation_executed"]
                     assert evidence["synthetic_target"] == (number == release.CODE)
                 check_save(args.output / (label + ".json"), evidence)
                 report["tests"][label] = evidence
@@ -183,7 +190,10 @@ def run(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--twelve-sha256", required=True, help="SHA-256 from the accepted code 12 release receipt")
-    for name in ("nine", "previous", "eleven", "twelve", "candidate", "feed", "jdk", "tools", "frameworks", "init", "site", "output"):
+    p.add_argument("--receipt-sha256", required=True, help="Independent pre-sign audit pin")
+    p.add_argument("--apk-sha256", required=True, help="Reviewed signed candidate pin")
+    for name in ("nine", "previous", "eleven", "twelve", "candidate", "feed", "jdk", "tools",
+                 "frameworks", "init", "site", "output", "base", "receipt"):
         p.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=name != "init")
     p.add_argument("--source", default="HEAD")
     run(p.parse_args())

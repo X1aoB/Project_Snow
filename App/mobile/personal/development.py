@@ -20,24 +20,8 @@ from mobile.personal import pack, release
 from scripts import candidate_assets_210
 from scripts.build_output import finish_directory
 
-BASE_DIGEST = "ba78f4b717f1f3ede1652c13370d3abc8d6cdbc288916be3eaf0d3fdaf995ed5"
-
-
-def write_asset(root: Path, files: dict, url: str, data: bytes, expected: str | None = None):
-    if (not url.startswith("/") or not all(map(pack.PART.fullmatch, url[1:].split("/")))
-            or ".." in url or not 0 < len(data) <= 16 * 1024 * 1024):
-        raise ValueError("unexpected asset")
-    digest = pack.sha(data)
-    if expected is not None and digest != expected or url in files and files[url] != digest:
-        raise ValueError("altered or conflicting asset")
-    if url in files:
-        return False
-    target = root / "resident" / url[1:]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as out:
-        out.write(data)
-    files[url] = digest
-    return True
+BASE_DIGEST = pack.BASE_DIGEST
+write_asset = pack.write_asset
 
 
 def build(base: Path, revision: str, destination: Path, reference: Path | None = None,
@@ -75,32 +59,15 @@ def build(base: Path, revision: str, destination: Path, reference: Path | None =
                     raise ValueError("reference differs from candidate UI")
             additions = preview.files.items()
             index["candidate"] = preview.provenance
-        files, entries = {}, []
-        for url, expected in index["files"].items():
-            source = base / "resident" / url[1:]
-            if source.is_symlink() or not source.resolve().is_relative_to(base.resolve()):
-                raise ValueError("unexpected baseline path")
-            write_asset(root, files, url, source.read_bytes(), expected)
-        added = {"count": 0, "bytes": 0}
-        for url, data in additions:
-            if pack.ENTRY.fullmatch(url):
-                entries.append(url)
-            if write_asset(root, files, url, data):
-                added["count"] += 1
-                added["bytes"] += len(data)
-        if len(entries) != 1 or entries[0] in index["files"]:
-            raise ValueError("expected one new web entry")
+        index = pack.overlay(base, index, revision, additions, root)
+        entry = index["entry"]
         if preview is None or reference is not None:
-            if f'src="{entries[0]}"' not in (site / "public_frontend/index.html").read_text("utf8"):
+            if f'src="{entry}"' not in (site / "public_frontend/index.html").read_text("utf8"):
                 raise ValueError("expected one new web entry")
-        index["public200"] = {"source": index["source"], "entry": index["entry"], "index": BASE_DIGEST}
-        index["sets"]["public200"] = index["sets"]["ui"]
-        index["sets"]["ui"] = added
-        index.update(entry=entries[0], source=revision, files=files)
         raw = json.dumps(index, sort_keys=True, separators=(",", ":")).encode()
         (root / "pack.json").write_bytes(raw)
         finish_directory(root, destination)
-    result = {"source": revision, "index": pack.sha(raw), "entry": entries[0], "files": len(files)}
+    result = {"source": revision, "index": pack.sha(raw), "entry": entry, "files": len(index["files"])}
     if preview is not None:
         result["candidate"] = preview.provenance
     return result

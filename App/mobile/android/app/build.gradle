@@ -9,22 +9,34 @@ def phoneUsbRes = providers.gradleProperty('phoneUsbRes').orNull
 def entryScreens = providers.gradleProperty('entryScreens').orNull == 'true'
 def phonePack = providers.gradleProperty('phonePack').orNull
 def developmentIndex = providers.gradleProperty('developmentIndex').orNull
+def releaseIndex = providers.gradleProperty('releaseIndex').orNull
+if (developmentIndex != null && releaseIndex != null) {
+    throw new GradleException('Use only one Android pack channel')
+}
 def frontEntry = ''
 if (phonePack != null) {
     def receipt = new File(file(phonePack), 'pack.json')
     def index = new groovy.json.JsonSlurper().parse(receipt)
     frontEntry = index.entry
-    def original = index
+    def original = index.public200
     def baseline = 'ba78f4b717f1f3ede1652c13370d3abc8d6cdbc288916be3eaf0d3fdaf995ed5'
     def checksum = java.security.MessageDigest.getInstance('SHA-256').digest(receipt.bytes).encodeHex().toString()
-    if (checksum != (developmentIndex ?: baseline)) throw new GradleException('Unexpected resident pack digest')
-    if (developmentIndex != null) {
-        original = index.public200
-        if (original?.index != baseline || !(index.source ==~ /[0-9a-f]{40}/) ||
-                !(frontEntry ==~ /\/app\.[a-f0-9]{16}\.js/) ||
-                !index.files[frontEntry]?.startsWith(frontEntry.substring(5,21)) || frontEntry == original.entry) {
-            throw new GradleException('Invalid development entry')
+    if (checksum != (developmentIndex ?: releaseIndex)) throw new GradleException('Unexpected resident pack digest')
+    if (original?.index != baseline || !(index.source ==~ /[0-9a-f]{40}/) ||
+            !(frontEntry ==~ /\/app\.[a-f0-9]{16}\.js/) ||
+            !index.files[frontEntry]?.startsWith(frontEntry.substring(5,21)) || frontEntry == original.entry) {
+        throw new GradleException('Invalid 2.1.0 resident entry')
+    }
+    if (releaseIndex != null) {
+        def proof = index.release
+        if (index.containsKey('candidate') || proof?.app_version != '2.1.0' ||
+                proof.source_commit != index.source || proof.entry != frontEntry ||
+                !(proof.selector_sha256 ==~ /[0-9a-f]{64}/) || !(proof.bundle_sha256 ==~ /[0-9a-f]{64}/) ||
+                !(proof.ui_assets_sha256 ==~ /[0-9a-f]{64}/)) {
+            throw new GradleException('Expected a public 2.1.0 release pack')
         }
+    } else if (index.containsKey('release')) {
+        throw new GradleException('Do not mix development and release inputs')
     }
     if (original.entry != '/app.d5b4db52fe7918f4.js' ||
             original.source != '00b14ed336e6a7449b142e719e3bcb8c6cd5fe2c' ||
@@ -40,7 +52,9 @@ if (phonePack != null) {
             !index.files.containsKey(frontEntry) || !index.files.containsKey(index.rollback.entry)) {
         throw new GradleException('Invalid resident front-end entry')
     }
-} else if (developmentIndex != null) throw new GradleException('An exact development pack is required')
+} else if (developmentIndex != null || releaseIndex != null) {
+    throw new GradleException('An exact resident pack is required')
+}
 if (phoneUsbRes != null) {
     def dir = file(phoneUsbRes)
     if (!dir.isDirectory() || fileTree(dir).files != [new File(dir, 'raw/usb_host.der')] as Set ||
@@ -78,6 +92,7 @@ android {
             // Signed offline using the Windows user's private release keystore.
             debuggable false
             buildConfigField 'String', 'PACK_ENTRY', '"' + frontEntry + '"'
+            buildConfigField 'String', 'PACK_DIGEST', '"' + (releaseIndex ?: '') + '"'
             buildConfigField 'String', 'SNOW_ORIGIN', '"https://snow.xiaob.dev"'
         }
         debug {

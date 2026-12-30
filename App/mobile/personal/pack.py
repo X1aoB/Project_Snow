@@ -25,6 +25,7 @@ if not __package__:
 from mobile.personal.media import MEDIA_VERSIONS, media, pinned
 
 REPO = Path(__file__).resolve().parents[3]
+BASE_DIGEST = "ba78f4b717f1f3ede1652c13370d3abc8d6cdbc288916be3eaf0d3fdaf995ed5"
 FRONTEND = "00b14ed336e6a7449b142e719e3bcb8c6cd5fe2c"
 PUBLIC_146 = "ca04105c28056e68367481be02f99f7afd0e835c"
 PUBLIC_146_ENTRY = "/app.877248a1b7e045cb.js"
@@ -49,6 +50,52 @@ ENTRY = re.compile(r"/app\.[a-f0-9]{16}\.js")
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def write_asset(root: Path | None, files: dict, url: str, data: bytes, expected: str | None = None):
+    if (not url.startswith("/") or not all(map(PART.fullmatch, url[1:].split("/")))
+            or ".." in url or not 0 < len(data) <= 16 * 1024 * 1024):
+        raise ValueError("unexpected asset")
+    digest = sha(data)
+    if expected is not None and digest != expected or url in files and files[url] != digest:
+        raise ValueError("altered or conflicting asset")
+    if url in files:
+        return False
+    if root is not None:
+        target = root / "resident" / url[1:]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as out:
+            out.write(data)
+    files[url] = digest
+    return True
+
+
+def overlay(base: Path, index: dict, revision: str, additions, root: Path | None = None) -> dict:
+    """Extend the pinned 2.0 inventory. A read-only rebuild checks bytes without copying the pack."""
+    files, entries = {}, []
+    baseline = base.resolve()
+    for url, expected in index["files"].items():
+        source = base / "resident" / url[1:]
+        if source.is_symlink() or not source.resolve().is_relative_to(baseline):
+            raise ValueError("unexpected baseline path")
+        write_asset(root, files, url, source.read_bytes(), expected)
+    added = {"count": 0, "bytes": 0}
+    for url, data in additions:
+        if ENTRY.fullmatch(url):
+            entries.append(url)
+        if write_asset(root, files, url, data):
+            added["count"] += 1
+            added["bytes"] += len(data)
+    if len(entries) != 1 or entries[0] in index["files"]:
+        raise ValueError("expected one new web entry")
+    return {
+        **index,
+        "public200": {"source": index["source"], "entry": index["entry"], "index": BASE_DIGEST},
+        "sets": {**index["sets"], "public200": index["sets"]["ui"], "ui": added},
+        "source": revision,
+        "entry": entries[0],
+        "files": files,
+    }
 
 
 def export_site(work: Path, *, revision=FRONTEND, reference=False) -> dict:
@@ -155,7 +202,8 @@ def artwork(folder: Path):
             yield kind, "/media/" + path, data
 
 
-def frontends(current: Path, public146: Path, prior: Path, deployed: Path, previous: Path, legacy: Path, *, reference: bool):
+def frontends(current: Path, public146: Path, prior: Path, deployed: Path, previous: Path, legacy: Path,
+              *, reference: bool):
     """All signed entries share only byte-identical immutable dependencies."""
     files = {}
     for kind, folder, revision, entry in (

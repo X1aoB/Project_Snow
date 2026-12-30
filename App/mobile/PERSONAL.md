@@ -1,6 +1,6 @@
-# 小吉终端 Android 2.1.0 开发候选
+# 小吉终端 Android 2.1.0 候选构建与核验
 
-正式包名沿用 `com.projectsnow.mobile`。本轮预留 `versionCode=13`，只构建内部调试包和未签名候选。调试包采用独立标识和本地入口，不能用于覆盖安装。下列复验过程不读取正式签名身份，不生成线上更新清单。
+正式包名沿用 `com.projectsnow.mobile`，`versionCode=13`。调试包采用独立标识和本地入口，不能用于覆盖安装。开发包、隔离预览和正式候选分开构建。只有 `release.py sign` 会读取既有 Windows 签名身份。所有步骤均在本地执行，不上传、不连接生产环境。
 
 ## 2.1.0 的来信与通知
 
@@ -27,7 +27,59 @@
 
 输入法已缩小窗口时 `--phone-ime` 为零，仅对剩余遮挡补偿 CSS 像素。原生层关闭强制反色，语音、动作显示和翻页由公共网页处理。用户点击受支持的图片入口后才能选择一张静态 JPEG、PNG 或 WebP，原图限制 12 MiB、长边 8192 像素、总计 2400 万像素。只读取本次选择的文档，无相册遍历权限。需分别在 WebView 91 和当前版本真机核对输入法、深色模式、四类聊天、通知与音频。
 
-## 本地构建与复验
+## 正式候选与更新文件
+
+在干净的最终提交上从仓库根目录运行。需要 Python 3.12、项目测试依赖、兼容 JDK、Android SDK 36、Build Tools 35.0.0、离线 Gradle 8.14.3 缓存和已核验的 Robolectric 框架包。`$python`、`$jdk`、`$sdk`、`$jars`、`$base` 均为绝对路径。将 `GRADLE_USER_HOME` 和 `ANDROID_USER_HOME` 指向隔离的本地构建环境。`$base` 是只读的 Android 2.0.0 公开资源目录，直接包含 `pack.json` 和 `resident`。索引 SHA-256 固定为 `ba78f4b717f1f3ede1652c13370d3abc8d6cdbc288916be3eaf0d3fdaf995ed5`。重建时保留原 3,911 项，逐项核对摘要，新增文件只能来自当前正式网页提交。
+
+以下命令使用 PowerShell 7.3 以上。为本次运行选用全新的 `$work` 绝对路径，可放在忽略的 `App/mobile/out` 下。保留既有审核记录、历史安装包和候选。先将 `$revision` 与待验收的完整提交号比对。`pack` 只接受已经提交的正式选择器 `config/public_frontend_release.json`，要求 `current` 和 `2.1.0`。`--reference` 可选，仅导出供隔离回环测试使用的配套后端和网页。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:JAVA_HOME = $jdk
+$env:ANDROID_HOME = $sdk
+$env:ANDROID_SDK_ROOT = $sdk
+$tools = Join-Path $sdk 'build-tools/35.0.0'
+$tool = 'App/mobile/personal/release.py'
+$revision = git rev-parse HEAD
+$src = @('--revision', $revision, '--base', $base)
+$pack = Join-Path $work 'pack'
+$reference = Join-Path $work 'reference'
+$receipt = Join-Path $work 'unsigned-audit.json'
+$candidate = Join-Path $work 'signed-candidate'
+$delivery = Join-Path $work 'delivery'
+$report = & $python -I -B -X utf8 $tool pack $pack @src --reference $reference | ConvertFrom-Json
+$index = $report.index
+$report | ConvertTo-Json -Depth 5
+& App/mobile/android/gradlew.bat -p App/mobile/android --offline --no-daemon --max-workers=2 -PpersonalRelease=true -PentryScreens=true "-PphonePack=$pack" "-PreleaseIndex=$index" "-PandroidJars=$jars" :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
+& $python -I -B -X utf8 $tool audit $receipt @src --index $index --tools $tools
+```
+
+核对网页提交、入口、资源总数、公开网页 `bundle_sha256`、索引、测试和 lint 报告。审计固定读取 `App/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk`，检查包名、版本、权限、调试与测试标志、文件对齐、原生代码中的资源摘要、桥接脚本和每个资源。回执还记录完整未签名 APK 摘要、所有 ZIP 文件内容的汇总摘要和预期证书。另存原始回执和命令返回的 `receipt_sha256`，在独立审核记录中固定后者。构建或审核输入变化时换新目录重做，不能根据待验文件临时填入摘要。
+
+通过签名前审核后，在原 Windows 签名环境中把 `$receiptSha` 设为单独保存的审核摘要。下列命令会重建正式索引，复查用于签名的 APK 副本和回执，再调用原有密钥。原身份不完整或证书不符时停止。不得生成新密钥或改用开发签名。
+
+```powershell
+$pins = $src + @('--tools', $tools, '--jdk', $jdk, '--receipt', $receipt, '--receipt-sha256', $receiptSha)
+& $python -I -B -X utf8 $tool sign $candidate @pins
+```
+
+签名后核验 v2、v3 各自的唯一签名者、旧版固定证书和未签名前后全部 ZIP 文件内容。候选目录只包含 APK、`release.json` 和 `SHA256SUMS.txt`。单独记录签名输出的 `sha256`，作为之后的 `$apkSha`。在原提交上复验，检查实际签名候选后再生成交付目录。
+
+```powershell
+& $python -I -B -X utf8 $tool verify $candidate @pins --apk-sha256 $apkSha
+& $python -I -B -X utf8 $tool feed $delivery @pins --candidate $candidate --apk-sha256 $apkSha
+& $python -I -B -X utf8 $tool verify $delivery @pins --apk-sha256 $apkSha --with-feed
+```
+
+`feed` 复用原签名 APK，不访问密钥。`current.json` 只包含旧客户端读取的 `version`、`package`、`code`、`sha256`、`signer_sha256`、`debuggable` 和 `apk_bytes`。官网应只提供如下两个同源、无重定向的文件，避免暴露本地审核记录。
+
+- `/downloads/android/Xiaoji-2.1.0-13.apk`
+- `/downloads/android/current.json`
+
+在本地候选中先放置并核对 APK，再放置清单。`personal_webview.py` 复测正式候选时传入 `--release-base $base --release-revision $revision`。`run_channel_tests.py` 的 `--candidate` 和 `--feed` 分别指向交付目录中的 APK 和清单，同时传入 `--base`、`--receipt`、`--receipt-sha256` 和 `--apk-sha256`。第 12 版 APK 摘要必须与 2.0.0 既有回执一致。按 `--help` 补齐第 9 至 12 版输入、框架包和隔离测试路径。自动化结果不能替代实际安装验收、人工审核或生产放行。
+
+## 开发包本地构建与复验
 
 从仓库根目录运行。使用 Android SDK 36、Build Tools 35.0.0、兼容 JDK、Python 3.12 和项目测试依赖。将 `$python`、`$buildTools`、`$base`、`$jars` 设为本机绝对路径。离线构建需先备好 Gradle 缓存和已校验的 Robolectric 框架包。可用下方 2.0 存档的 `pack.py` 命令重建 `$base`，该目录应直接包含 `pack.json` 和 `resident`。开发工具固定核对旧索引摘要，逐项核对原文件，并从指定的完整网页提交生成新增资源。选择尚不存在的 `$pack` 和 `$reference` 绝对路径，放在仓库忽略目录或独立测试目录。
 

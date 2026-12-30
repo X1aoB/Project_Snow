@@ -1054,7 +1054,10 @@ def browsercase(site, play, args, package, inventory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True)
-    parser.add_argument("--development-index", help="Expected unsigned development pack SHA-256")
+    channel = parser.add_mutually_exclusive_group()
+    channel.add_argument("--development-index", help="Expected unsigned development pack SHA-256")
+    channel.add_argument("--release-base", type=Path, help="Rebuild and verify the official 2.1.0 inventory")
+    parser.add_argument("--release-revision", help="Full release commit for --release-base")
     parser.add_argument(
         "--voice-draw", action="store_true", help="Public voice draw with the synthetic account"
     )
@@ -1090,6 +1093,10 @@ def main():
         help="Check the opt-in personal clock with a synthetic account",
     )
     args = parser.parse_args()
+    if bool(args.release_revision) != bool(args.release_base) or (args.baseline and args.release_base):
+        parser.error("use --release-base and --release-revision together for the 2.1.0 release")
+    if args.release_base:
+        args.release_base = args.release_base.resolve()
     if args.invitation:
         args.sync_only = True
     if args.native_audio and (args.engine != "chromium" or args.baseline):
@@ -1107,6 +1114,7 @@ def main():
             del os.environ[k]
     from playwright.sync_api import sync_playwright
 
+    from mobile.personal import release_pack
     from mobile.personal.media import MEDIA_VERSIONS
     from mobile.personal.release import verify_pack
     from mobile.tests.preview import build, offline
@@ -1121,7 +1129,10 @@ def main():
             assert args.apk_sha256 == "60a2532d2d7f00823fe31db72d1866c7f75c4aafb67ef4e5bb86b7b3f6b8776c"
             inventory = json.loads(package.read("assets/pack.json"))
         else:
-            inventory = verify_pack(package, development_digest=args.development_index)
+            resident = None
+            if args.release_base:
+                resident = release_pack.rebuild(args.release_base, args.release_revision)
+            inventory = verify_pack(package, development_digest=args.development_index, resident=resident)
         options = {k: args.media / v for k, v in MEDIA_VERSIONS.items()}
         with sync_playwright() as play:
             sys.addaudithook(offline)
