@@ -93,6 +93,8 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
 @media (max-width: 369px) {
   .group-composer.in-scene .composer-row { gap: 3px; }
   .group-composer.in-scene .composer-row textarea { padding-inline: 4px; }
+  /* Leave four large glyphs visible while optional photo controls are loading. */
+  .group-composer:not(.photos-available) .composer-row > .group-voice:not([hidden]) ~ textarea { padding-inline: 4px; }
   .group-composer .composer-row .cbtn.group-voice { width: var(--tool); padding: 0; }
   .group-composer .group-voice .i { display: block; }
   .group-composer .group-voice span { display: none; }
@@ -121,12 +123,8 @@ h3.step { margin-top: 2px; } .bx > .btn { margin-top: 8px; } .prose-line { margi
 .group-interval:disabled { opacity:.64; }
 /* Keep both the text line and Send intact at large type sizes. */
 @media (max-width:470px) {
-  /* Voice and stickers already use the tool row before the photo module loads. */
-  .group-composer:not(.in-scene) .composer-row,
   .group-composer.photos-available .composer-row { flex-wrap:wrap; }
-  .group-composer:not(.in-scene) .composer-row > .group-voice:not([hidden]) ~ textarea,
   .group-composer.photos-available .composer-row > textarea { flex:1 0 calc(100% - 48px); order:1; }
-  .group-composer:not(.in-scene) .composer-row > .csend,
   .group-composer.photos-available .composer-row > .csend { order:2; }
   .group-composer.photos-available .composer-row > .cbtn.wide:last-of-type { margin-left:auto; }
 }
