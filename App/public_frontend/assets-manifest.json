@@ -558,7 +558,6 @@
       "public_url": "/ui/chat-image.js",
       "dependencies": [
         "/modules/chat-image.mjs",
-        "/ui/chat-image.css",
         "/ui/dom.js"
       ],
       "required_html": false
@@ -1304,6 +1303,7 @@
         "/modules/snow-feature-runtime.js",
         "/ui/account-space.js",
         "/ui/activities.js",
+        "/ui/chat-image.css",
         "/ui/chat-image.js",
         "/ui/circle-home.js",
         "/ui/cloud.js",
