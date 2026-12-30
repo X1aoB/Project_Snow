@@ -1,0 +1,218 @@
+name: macOS 2.1.0 native ad-hoc smoke
+run-name: Native macOS smoke for the reviewed packaging branch
+
+# Use a single child of the reviewed target, adding only this file and the restore script.
+# Confirm both immutable values independently before pushing the packaging branch.
+'on':
+  push:
+    branches: ['codex/mac-smoke-210']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-smoke-210
+  cancel-in-progress: false
+
+env:
+  TARGET_SHA: 'f199af505e82642fd91b012891f4417e65a5f50d'
+  PAYLOAD_SHA256: 'd9e2db2283ef18bcebc83591042397d7d4e9a1390a3b4dd3cae3618b9d2793d7'
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  native:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'X1aoB/Project_Snow' &&
+      github.event.repository.fork == false &&
+      github.ref == 'refs/heads/codex/mac-smoke-210' &&
+      github.event.deleted == false &&
+      github.event.forced == false
+    name: macOS 15 native ${{ matrix.arch }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: macos-15
+            arch: arm64
+            runner_arch: ARM64
+            mach: arm64
+          - image: macos-15-intel
+            arch: x64
+            runner_arch: X64
+            mach: x86_64
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+      EXPECT_RUNNER: ${{ matrix.runner_arch }}
+      EXPECT_MACH: ${{ matrix.mach }}
+    steps:
+      - name: Require native GitHub-hosted hardware and preinstalled Android verifier
+        run: |
+          set -euo pipefail
+          command -v gpg >/dev/null
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == macOS ]]
+          [[ "$RUNNER_ARCH" == "$EXPECT_RUNNER" && "$(uname -m)" == "$EXPECT_MACH" ]]
+          [[ "$(sysctl -in sysctl.proc_translated)" != 1 ]]
+          [[ "$(sw_vers -productVersion)" == 15.* ]]
+          [[ -x "$JAVA_HOME/bin/java" && -f "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" ]]
+          [[ "$(df -k "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 5242880 ]]
+      - name: Check out only the package commit and its direct parent
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Check exact packaging delta and detach at the reviewed application commit
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(git rev-list -1 --parents HEAD)" == "$GITHUB_SHA $TARGET_SHA" ]]
+          script=.github/scripts/restore-android12.py
+          workflow=.github/workflows/mac-smoke-210.yml
+          expected="$(printf 'A\t%s\nA\t%s\n' "$script" "$workflow")"
+          [[ "$(git diff --no-renames --name-status "$TARGET_SHA" HEAD --)" == "$expected" ]]
+          [[ -f "$script" && ! -L "$script" && -f "$workflow" && ! -L "$workflow" ]]
+          work="$RUNNER_TEMP/mac-smoke-210"
+          mkdir -m 700 "$work"
+          install -m 500 "$script" "$work/restore.py"
+          git switch -q --detach "$TARGET_SHA"
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" && -z "$(git status --porcelain)" ]]
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - name: Check the native interpreters
+        run: |
+          set -euo pipefail
+          [[ "$(node -p 'process.platform + "-" + process.arch')" == "darwin-$ARCH" ]]
+          [[ "$(python -I -B -c 'import platform;print(platform.machine())')" == "$EXPECT_MACH" ]]
+      - name: Verify the public APK, both signature schemes and the full resource inventory
+        timeout-minutes: 8
+        run: python -I -S -B -X utf8 "$RUNNER_TEMP/mac-smoke-210/restore.py"
+      - name: Rebuild from Git and verify the independently pinned public payload
+        working-directory: App/client
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mac-smoke-210"
+          inputs=(--base "$work/base" --revision "$TARGET_SHA" --python "$(command -v python)")
+          node tools/pack.cjs "${inputs[@]}" >/dev/null
+          node tools/pack.cjs --verify "${inputs[@]}" --lock "$work/payload.lock" >/dev/null
+          node - "$work/payload.lock" <<'NODE'
+          const assert = require("node:assert/strict");
+          const { readLock } = require("./tools/payload-lock.cjs");
+          const lock = readLock({ "payload-lock": process.argv[2], "payload-sha256": process.env.PAYLOAD_SHA256 });
+          assert.equal(lock.payload.source, process.env.TARGET_SHA);
+          assert.equal(Object.hasOwn(lock.payload, "candidate"), false);
+          NODE
+      - name: Install the locked dependencies and native Electron
+        working-directory: App/client
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-fund --no-audit --silent >/dev/null 2>&1
+          node node_modules/electron/install.js >/dev/null 2>&1
+          git diff --quiet HEAD --
+      - name: Test the desktop shell and macOS bundle rules
+        working-directory: App/client
+        run: |
+          set -euo pipefail
+          npm test >/dev/null 2>&1
+          node --test mac/*.test.cjs >/dev/null 2>&1
+      - name: Exercise the native Electron synthetic branding fixture
+        working-directory: App/client
+        timeout-minutes: 3
+        run: npm run smoke:brand >/dev/null 2>&1
+      - name: Check native Mach-O files and build the local ad-hoc test image
+        working-directory: App/client
+        run: |
+          set -euo pipefail
+          [[ -z "$(git status --porcelain)" && "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          pins=(--arch "$ARCH" --payload-lock "$RUNNER_TEMP/mac-smoke-210/payload.lock" --payload-sha256 "$PAYLOAD_SHA256")
+          npm run package:mac -- --preflight "${pins[@]}" >/dev/null 2>&1
+          npm run package:mac -- "${pins[@]}" >/dev/null 2>&1
+      - name: Verify the mounted app's offline launch receipt and record only public checksums
+        working-directory: App/client
+        run: |
+          set -euo pipefail
+          [[ -z "$(git status --porcelain)" && "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          image="dist/Xiaoji-2.1.0-darwin-$ARCH-adhoc.dmg"
+          node tools/check-payload.cjs --artifact "$image" --receipt "$image.json" \
+            --payload-lock "$RUNNER_TEMP/mac-smoke-210/payload.lock" --payload-sha256 "$PAYLOAD_SHA256" >/dev/null
+          node - "$image.json" <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const r = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const { ARCH, PAYLOAD_SHA256, TARGET_SHA, GITHUB_STEP_SUMMARY } = process.env;
+          assert.equal(r.client.commit, TARGET_SHA);
+          assert.equal(r.client.clean, true);
+          assert.equal(r.payload.source, TARGET_SHA);
+          assert.equal(r.lockSha256, PAYLOAD_SHA256);
+          assert.equal(r.arch, ARCH);
+          assert.equal(r.mode, "adhoc");
+          assert.equal(r.notarized, false);
+          assert.equal(r.launch.offline, true);
+          assert.match(r.codeHash, /^[0-9a-f]{40}$/);
+          assert.match(r.sha256, /^[0-9a-f]{64}$/);
+          fs.appendFileSync(GITHUB_STEP_SUMMARY,
+            "### macOS " + ARCH + " ad-hoc smoke passed\n\n" +
+            "Target " + TARGET_SHA + "\n\nPayload lock " + PAYLOAD_SHA256 +
+            "\n\nTest DMG SHA-256 " + r.sha256 + "\n\nOnly the sealed test archive is eligible for temporary return.\n");
+          NODE
+      - name: Seal only the verified disk image and its verification receipt for the local owner
+        working-directory: App/client/dist
+        env:
+          RECIPIENT: '44A80181EDFCE36D3FC5F79D615C3F423DCDC826'
+        run: |
+          set -euo pipefail
+          umask 077
+          image="Xiaoji-2.1.0-darwin-$ARCH-adhoc.dmg"
+          sealed="$RUNNER_TEMP/snow-210-$ARCH.tar.gpg"
+          [[ -f "$image" && ! -L "$image" && -f "$image.json" && ! -L "$image.json" ]]
+          [[ ! -e "$sealed" && ! -L "$sealed" ]]
+          export GNUPGHOME
+          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/snow-gpg.XXXXXXXX")"
+          gpg --no-options --batch --no-tty --import >/dev/null 2>&1 <<'PUBLIC_KEY'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mDMEazUHahYJKwYBBAHaRw8BAQdAGm4VbIlOFpgbJti2hVUZhQ6oIPDrZL662/KR
+          9bK/uiu0KFhpYW9qaSAyLjEuMCB0ZW1wb3JhcnkgTWFjIHRlc3QgZGVsaXZlcnmI
+          tQQTFgoAXRYhBESoAYHt/ONtP8X3nWFcP0I9zcgmBQJrNQdqGxSAAAAAAAQADm1h
+          bnUyLDIuNSsxLjEyLDIsMQIbAQUJAAk6gAULCQgHAgIiAgYVCgkICwIEFgIDAQIe
+          BwIXgAAKCRBhXD9CPc3IJlNhAQDCJCCI/mJxF0ec+ZHcnKra13STYWCadHfXlu37
+          msx0NgD7Bth476I5LBr7t5nbCDOFqjWI0rADRVUTcWf/xffRgQO4OARrNQdrEgor
+          BgEEAZdVAQUBAQdAsaI3pTHF4SJ0K0IaANrACdrR7OHnZ8C6te21j0Ag5QIDAQgH
+          iJoEGBYKAEIWIQREqAGB7fzjbT/F951hXD9CPc3IJgUCazUHaxsUgAAAAAAEAA5t
+          YW51MiwyLjUrMS4xMiwyLDECGwwFCQAJOoAACgkQYVw/Qj3NyCbZeAD+Ocn4cx9F
+          AOKj5772VotTbcz6MqtDrs/GNEcdn1m0NwsA/0jOt83MksGYWg4nSWz+f00jTN3q
+          evaFuFWUKLZoXH4A
+          =cgkR
+          -----END PGP PUBLIC KEY BLOCK-----
+          PUBLIC_KEY
+          actual="$(gpg --no-options --batch --with-colons --list-keys 2>/dev/null | awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}')"
+          [[ "$actual" == "$RECIPIENT" ]]
+          COPYFILE_DISABLE=1 /usr/bin/tar --format ustar -cf - "$image" "$image.json" |
+            gpg --no-options --batch --no-tty --no-auto-key-locate --trust-model always \
+              --recipient "$RECIPIENT" --cipher-algo AES256 --compress-algo none \
+              --output "$sealed" --encrypt
+          [[ -s "$sealed" && ! -L "$sealed" ]]
+          shasum -a 256 "$sealed" | awk '{print "Sealed archive SHA-256 " $1}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Return a one-day encrypted test artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: snow-210-${{ matrix.arch }}-sealed
+          path: ${{ runner.temp }}/snow-210-${{ matrix.arch }}.tar.gpg
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
