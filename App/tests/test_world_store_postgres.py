@@ -131,8 +131,7 @@ def test_one_winning_penalty_one_appeal_and_one_alert_per_event(accounts, engine
     first, second = race(lambda: a(moderation.appeal, appeal), lambda: a(moderation.appeal, appeal))
     assert first == second
     with engine.connect() as db:
-        assert sorted(db.execute(text("SELECT kind FROM acct_world_email_outbox")).scalars()) == [
-            "appeal", "report"]
+        assert not db.execute(text("SELECT 1 FROM acct_world_email_outbox")).first()
     wins = race(lambda: decide(accounts, case, "restore"), lambda: decide(accounts, case, "uphold"))
     assert wins.count("world_case_conflict") == 1
     assert a(Square.feed)["violation_count"] == int(bool(a(Square.feed)["mute"]))

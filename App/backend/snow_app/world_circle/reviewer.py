@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ..accounts.routes import problem
 from ..accounts.store import AccountError, AccountStore, Session, SignIn, normalize_email
-from . import mode, moderation
+from . import mode, moderation, penalties
 from .access import Database
 
 PAIR_MS = 120_000
@@ -77,6 +77,29 @@ def grant_for(accounts: AccountStore, session: Session) -> str | None:
         return None
     with accounts._begin() as db:
         return db.execute(text(_GRANT), {"owner": session.account_id}).scalar_one_or_none()
+
+
+def notices(accounts: AccountStore, session: Session) -> dict[str, int]:
+    """Only aggregate open cases for this active owner. Never load report bodies."""
+    if not session.admin or session.closing:
+        raise problem("review_unavailable", 403)
+    with accounts._begin() as db:
+        tx = Database(db, accounts, write=False)
+        # Bind the numbers to a live seat and session in the same snapshot.
+        # Use the moderation projection so that expired posts do not appear
+        # while a still-appealable sanction survives deletion of the post.
+        row = tx.query(f"""SELECT
+              (SELECT COUNT(*) FROM (SELECT 1 FROM {penalties.CASES}
+                  WHERE c.status='pending' LIMIT 100) AS open_reports) AS reports,
+              (SELECT COUNT(*) FROM (SELECT 1 FROM {penalties.CASES}
+                  WHERE c.status='appealing' LIMIT 100) AS open_appeals) AS appeals
+            {_ACTIVE} AND g.account_id=:owner
+              AND EXISTS (SELECT 1 FROM acct_session s WHERE s.account_id=g.account_id
+              AND s.session_id=:sid AND s.expires_ms>:clock)""",
+            owner=session.account_id, sid=session.session_id, clock=tx.now).first()
+        if row is None:
+            raise problem("review_unavailable", 403)
+        return {"reports": row.reports, "appeals": row.appeals}
 
 
 def _login(db, owner, session_id):

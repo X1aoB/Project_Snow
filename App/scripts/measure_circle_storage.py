@@ -48,7 +48,6 @@ from backend.snow_app.heim_circle.store import Feed, fingerprint  # noqa: E402
 from backend.snow_app.world_circle import contracts as world  # noqa: E402
 from backend.snow_app.world_circle import moderation, rules  # noqa: E402
 from backend.snow_app.world_circle.admin import review  # noqa: E402
-from backend.snow_app.world_circle.mailer import WorldMailer  # noqa: E402
 from backend.snow_app.world_circle.retention import purge as expire_world  # noqa: E402
 from backend.snow_app.world_circle.store import Square, transact  # noqa: E402
 
@@ -448,9 +447,6 @@ def world_month(engine, accounts, sessions, path, advance, begin):
             review(accounts, moderation.decide, world.Decision(case_id=case, action="restore",
                    text=prose(lengths["decision"])))
     queued = snapshot(engine, "world")
-    mail = WorldMailer(engine, "synthetic@example.test", "owner@example.test", lambda _: None)
-    while mail.run_once(now_ms=accounts.now_ms()):
-        pass
     advance(begin + 30)
     return queued
 

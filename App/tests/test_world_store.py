@@ -433,7 +433,7 @@ def test_new_categories_legacy_reason_rotation_and_private_context(accounts, eng
     with engine.connect() as db:
         assert db.execute(text("SELECT reason FROM acct_world_case")).scalar_one() == "other"
         assert db.execute(text("SELECT reason FROM acct_world_report")).scalars().all() == ["other", "other"]
-        assert db.execute(text("SELECT COUNT(*) FROM acct_world_email_outbox")).scalar_one() == 2
+        assert db.execute(text("SELECT COUNT(*) FROM acct_world_email_outbox")).scalar_one() == 0
     assert b(moderation.cases)["items"][0]["reason"] == "politics"
     assert c(moderation.cases)["items"][0]["reason"] == "illegal"
     decide(accounts, case, "mute_7d")
@@ -444,7 +444,7 @@ def test_new_categories_legacy_reason_rotation_and_private_context(accounts, eng
     for secret in (payload.title, payload.text, appeal.text, ask.text, "合成审核意见"):
         assert secret not in raw
     with engine.connect() as db:
-        assert db.execute(text("SELECT COUNT(*) FROM acct_world_email_outbox")).scalar_one() == 3
+        assert db.execute(text("SELECT COUNT(*) FROM acct_world_email_outbox")).scalar_one() == 0
     accounts.keys = KeyRing(NEW_KEY | OLD_KEY)
     while accounts.reseal(limit=1):
         pass

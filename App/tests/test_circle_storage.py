@@ -114,5 +114,5 @@ def test_storage_on_a_fresh_local_cluster():
     assert contents["acct_world_report"]["rows"] == contents["acct_world_case"]["rows"] == 4
     assert contents["acct_world_penalty"]["rows"] == 2 and contents["acct_world_category"]["rows"] == 3
     assert contents["acct_world_email_outbox"]["rows"] == 0
-    assert world["day30_queued"]["tables"]["acct_world_email_outbox"]["rows"] == 5
+    assert world["day30_queued"]["tables"]["acct_world_email_outbox"]["rows"] == 0
     assert all(key not in json.dumps(report) for key in ("postgresql://", "payload_cipher", sizing.prose(5)))

@@ -1,4 +1,4 @@
-"""The only process that sends feedback, world moderation notices, and sealed sign-in codes.
+"""The only process that sends feedback and sealed sign-in codes.
 
 Its database role sees only the mail queues and feedback text, never cases, accounts or conversations.
 """
@@ -17,7 +17,6 @@ from .accounts.store import AccountStore
 from .config import PublicSettings
 from .feedback_mailer import FeedbackMailer
 from .public_store import PublicStore, PublicStoreUnavailable
-from .world_circle.mailer import WorldMailer
 
 LOGGER = logging.getLogger("snow.mail")
 
@@ -47,17 +46,6 @@ def code_mailer(settings: PublicSettings, engine) -> CodeMailer | None:
     return CodeMailer(AccountStore(engine, KeyRing(settings.account_keys)), sender, smtp_sender(*mailbox))
 
 
-def world_mailer(settings: PublicSettings, engine) -> WorldMailer | None:
-    # The dedicated mail service has only the feedback mailbox settings. The API
-    # enqueues an event only on a new report or appeal while the forum is enabled.
-    mailbox = (settings.feedback_smtp_host, settings.feedback_smtp_port,
-               settings.feedback_smtp_username, settings.feedback_smtp_password)
-    if engine is None or not (all(mailbox) and settings.feedback_email_from and settings.feedback_email_to):
-        return None
-    return WorldMailer(engine, settings.feedback_email_from, settings.feedback_email_to,
-                       smtp_sender(*mailbox))
-
-
 def deliver_codes(mailer: CodeMailer, stopped: threading.Event) -> None:
     """Somebody is looking at the sign-in page and waiting, so this looks every second."""
     while not stopped.is_set():
@@ -73,7 +61,6 @@ def main() -> None:
     settings = PublicSettings.from_environment()
     store = PublicStore(settings.database_url)
     mailer, codes = FeedbackMailer(settings, store), code_mailer(settings, store.engine)
-    world = world_mailer(settings, store.engine)
     stopped = threading.Event()
 
     def stop(_signum: int, _frame: object) -> None:
@@ -92,13 +79,6 @@ def main() -> None:
             mailer.run_once(limit=10)
         except PublicStoreUnavailable:
             pass
-        if world:
-            try:
-                for _ in range(10):
-                    if stopped.is_set() or not world.run_once():
-                        break
-            except SQLAlchemyError:
-                LOGGER.warning("world_mail_queue_unavailable")
         stopped.wait(30)
 
 

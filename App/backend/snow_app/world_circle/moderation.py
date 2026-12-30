@@ -31,14 +31,8 @@ def _reason(tx, row, reporter=None):
     return detail["category"]
 
 
-def _notify(tx, kind):
-    if tx.direct:
-        # Owner-only management is in-app. No external moderation or mail outbox.
-        return
-    tx.query("""INSERT INTO acct_world_email_outbox (mail_id,kind,next_ms)
-        VALUES (:id,:kind,:now)""", id=uuid4().hex, kind=kind, now=tx.now)
-
-
+# Both publishing modes use the case queue itself for in-app reminders.
+# Never create an outbox entry, even for a replay or a historical client.
 def _pending(tx, target, reason):
     # All callers hold the world write cursor. Owner cleanup can create a
     # case without fabricating a player report or notifying anyone.
@@ -73,7 +67,6 @@ def report(tx: Viewer, payload: api.Report):
               reason=legacy, created_ms=tx.now)
     if payload.reason in _NEW:
         tx.insert("report_category", {}, case_id=case_id, player_id=tx.player, category=payload.reason)
-    _notify(tx, "report")
     return {"case_id": case_id}
 
 
@@ -135,7 +128,6 @@ def appeal(tx: Viewer, payload: api.Appeal):
         tx.record_action("appeal")
         history["appeal"] = {"text": payload.text, "created_ms": tx.now}
         penalties.advance(tx, row, penalties.record(tx, row), "appealing", history)
-        _notify(tx, "appeal")
     elif history.get("appeal", {}).get("text") != payload.text:
         raise problem("world_case_conflict", 409)
     return {"case_id": payload.case_id}

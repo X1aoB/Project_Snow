@@ -1,7 +1,9 @@
-"""Synthetic mailbox. No SMTP connection or application database."""
+"""World cases stay in the app, including while the old mailbox still has outstanding rows."""
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from sqlalchemy import event, text
+from sqlalchemy import text
 
 from backend.snow_app import feedback_worker
 from backend.snow_app.world_circle import contracts as api
@@ -12,8 +14,7 @@ from tests.test_public_api import _settings
 from tests.test_world_store import decide, players, world_terms  # noqa: F401
 
 
-def test_only_one_alert_per_report_and_appeal(
-        accounts, engine, monkeypatch, caplog):  # noqa: F811
+def test_no_mail_queued_for_reports_or_appeals_even_on_legacy_repeat(accounts, engine):  # noqa: F811
     author, reporter, _ = players(accounts)
     root = author.post("合成的秘密原文")
     report = api.Report(post_id=root, reason="politics", text="合成举报说明")
@@ -22,52 +23,29 @@ def test_only_one_alert_per_report_and_appeal(
     decide(accounts, case, "mute_7d")
     appeal = api.Appeal(case_id=case, text="合成申诉理由")
     assert author(moderation.appeal, appeal) == author(moderation.appeal, appeal)
-    settings = replace(_settings(), **ADMIN, feedback_email_to="owner@example.test")
-    sent = []
-    monkeypatch.setattr(feedback_worker, "smtp_sender", lambda *args: sent.append)
-    assert feedback_worker.world_mailer(replace(settings, feedback_email_to=""), engine) is None
-    mailer = feedback_worker.world_mailer(settings, engine)
-    statements = []
-
-    def collect(_db, _cursor, sql, *_):
-        statements.append(sql)
-
-    event.listen(engine, "before_cursor_execute", collect)
-    try:
-        assert mailer.run_once(now_ms=accounts.now_ms())
-        assert mailer.run_once(now_ms=accounts.now_ms())
-        assert not mailer.run_once(now_ms=accounts.now_ms())
-    finally:
-        event.remove(engine, "before_cursor_execute", collect)
-    assert all("acct_world_email_outbox" in sql for sql in statements)
-    assert len(sent) == 2 and {"举报", "申诉"} == {str(m["Subject"])[-2:] for m in sent}
-    for message in sent:
-        assert message["To"] == settings.feedback_email_to
-        assert message["Auto-Submitted"] == "auto-generated"
-        for secret in ("合成", "同名", "politics", "涉政", case, root, author.me["player_id"],
-                       reporter.me["player_id"], report.text, appeal.text):
-            assert secret not in str(message) + message.get_content() + caplog.text
+    with engine.connect() as db:
+        assert not db.execute(text("SELECT 1 FROM acct_world_email_outbox")).first()
+        assert db.execute(text("SELECT status FROM acct_world_case")).scalar_one() == "appealing"
 
 
-def test_alert_retry_is_delayed_and_uses_same_message_id(
-        accounts, engine, monkeypatch, caplog):  # noqa: F811
-    now = accounts.now_ms()
+def test_feedback_worker_leaves_old_alerts_untouched(engine, monkeypatch):  # noqa: F811
     with engine.begin() as db:
         db.execute(text("""INSERT INTO acct_world_email_outbox (mail_id,kind,next_ms)
-            VALUES ('synthetic','appeal',:now)"""), {"now": now})
-    attempted = []
-
-    def flaky(message):
-        attempted.append(message["Message-ID"])
-        if len(attempted) == 1:
-            raise OSError("synthetic-private-error")
-
-    monkeypatch.setattr(feedback_worker, "smtp_sender", lambda *args: flaky)
+            VALUES ('old','report',1)"""))
     settings = replace(_settings(), **ADMIN, feedback_email_to="owner@example.test")
-    mailer = feedback_worker.world_mailer(settings, engine)
-    assert mailer.run_once(now_ms=now)
-    assert not mailer.run_once(now_ms=now + 59_999)
-    assert mailer.run_once(now_ms=now + 60_000)
-    assert not mailer.run_once(now_ms=now + 600_000)
-    assert len(attempted) == 2 and attempted[0] == attempted[1]
-    assert "synthetic-private-error" not in caplog.text
+    stop = Mock()
+    stop.is_set.side_effect = [False, True]
+    feedback = Mock()
+    smtp = Mock()
+    monkeypatch.setattr(feedback_worker, "PublicSettings", SimpleNamespace(from_environment=lambda: settings))
+    monkeypatch.setattr(feedback_worker, "PublicStore", lambda *_: SimpleNamespace(engine=engine))
+    monkeypatch.setattr(feedback_worker, "FeedbackMailer", lambda *args: feedback)
+    monkeypatch.setattr(feedback_worker, "code_mailer", lambda *args: None)
+    monkeypatch.setattr(feedback_worker, "threading", SimpleNamespace(Event=lambda: stop))
+    monkeypatch.setattr(feedback_worker.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(feedback_worker, "smtp_sender", smtp)
+    feedback_worker.main()
+    smtp.assert_not_called()
+    feedback.run_once.assert_called_once_with(limit=10)
+    with engine.connect() as db:
+        assert db.execute(text("SELECT attempts FROM acct_world_email_outbox")).scalar_one() == 0

@@ -15,7 +15,7 @@ if not __package__:
 from backend.snow_app.content_filter import load_filter, read_local_file  # noqa: E402
 from ops.letter_worker import launch  # noqa: E402
 
-FEATURES = ("world", "world_mail", "heim_auto", "heim_worker", "weather", "letters")
+FEATURES = ("world", "heim_auto", "heim_worker", "weather", "letters")
 FLAGS = APP / "ops/candidate-flags/2.1.0.env"
 DATA = APP / "config/public_knowledge/data_release.json"
 DIRECT = "PUBLIC_WORLD_DIRECT_V1"
@@ -44,7 +44,6 @@ SERVICE_KEYS = {
 MANUAL = {
     "world": ["rights_rules_and_false_positives", "private_review_access_and_reauthentication",
               "moderator_grant_decision_and_appeal", "read_only_filter_mount_and_pin"],
-    "world_mail": ["restricted_queue_role", "review_recipient_and_smtp_tls", "anonymous_outbox_delivery"],
     "heim_auto": ["heim_auto_v1_cost_consent", "line_model_session_and_limits", "receipts_and_revocation"],
     "heim_worker": ["matching_data_keys_providers_and_weather", "hosted_line_and_background_consent",
                     "heim_heartbeat_and_single_claim"],
@@ -163,9 +162,7 @@ def report(*, inventory=None, world_filter=None, letter_config=None, only=()):
     def api(switches, required):
         return settings("api", required) | {"api." + name for name in switches - enabled}
 
-    mail = settings("mail", MAIL)
-    if not 1 <= plan.get("smtp_port", 465) <= 65535:
-        mail.add("mail.PUBLIC_FEEDBACK_SMTP_PORT")
+    # Accept historical inventories but never require an SMTP route for a world case.
     pin = plan.get("filter_sha256")
     direct = DIRECT in enabled and "PUBLIC_WORLD_CIRCLE_V1" in enabled
     checks = MANUAL.copy()
@@ -184,7 +181,7 @@ def report(*, inventory=None, world_filter=None, letter_config=None, only=()):
             filters.add("api.PUBLIC_WORLD_FILTER_SHA256")
         if FILTER not in plan["api"]:
             filters.add("api." + FILTER)
-        world = api(PRIVATE, KEYS) | settings("admin", PRIVATE | KEYS) | filters | mail
+        world = api(PRIVATE, KEYS) | settings("admin", PRIVATE | KEYS) | filters
     auto = api(AUTO, GENERATION | {"PUBLIC_CREDENTIAL_KEY_FILE"})
     use_filter = not direct and bool(pin or FILTER in plan["api"] or "PUBLIC_WORLD_CIRCLE_V1" in enabled)
     if use_filter:
@@ -211,7 +208,7 @@ def report(*, inventory=None, world_filter=None, letter_config=None, only=()):
         weather.add("weather.failure_budget_risk")
     profile, apns = _letters(letter_config)
     letters = api(LETTERS, GENERATION) | profile
-    missing = dict(world=world, world_mail=mail, heim_auto=auto, heim_worker=worker,
+    missing = dict(world=world, heim_auto=auto, heim_worker=worker,
                    weather=weather, letters=letters)
     return {
         "scope": "offline_inventory_only",

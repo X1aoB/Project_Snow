@@ -12,6 +12,18 @@ def install(app, settings, gate):
     if not settings.world_circle_v1:
         return
 
+    if settings.world_direct_v1:
+        from . import reviewer
+
+        @app.post(PREFIX + "/review-notice")
+        async def review_notice(request: Request, payload: api.Rules):
+            session = signed_in(request)
+            if request.headers.getlist("X-Snow-Record-Session") != [session.session_id]:
+                raise problem("record_session_changed", 409)
+            if request.query_params or "X-Snow-Recovery-Only" in request.headers:
+                raise problem("invalid_request")
+            return await gate.runtime.run(reviewer.notices, gate.accounts, session)
+
     def register(name, model, operation):
         async def endpoint(request: Request, payload: model):
             session = signed_in(request)

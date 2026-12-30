@@ -127,6 +127,7 @@ def test_online_owner_can_clean_once_with_restricted_api_role(database, accounts
     reviewer.owner_grant(owner, OWNER, action="grant")
     session = accounts.resolve(login.token)
     grant = reviewer.grant_for(accounts, session)
+    assert reviewer.notices(accounts, session) == {"reports": 0, "appeals": 0}
     key = reviewer.issue(accounts, session, grant, sign_up(accounts, OWNER), online=True)["ticket"]
 
     def publish(op, request):

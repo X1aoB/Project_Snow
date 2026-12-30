@@ -242,6 +242,28 @@ def test_owner_alone_manages_unreported_content_and_appeals_without_entering_wor
         assert db.execute(text("SELECT COUNT(*) FROM acct_world_email_outbox")).scalar_one() == 0
 
 
+def test_only_granted_owner_sees_live_case_counts_without_a_review_ticket(direct):
+    web, a, b, send = direct, direct.a, direct.b, direct.send
+    join(web, a, b)
+    assert send(web.c, "review-notice", 403) == "review_unavailable"
+    grant(web)
+    assert send(b, "review-notice", 403) == "review_unavailable"
+    assert send(web.c, "review-notice") == {"reports": 0, "appeals": 0}
+    post = send(a, "post", request_id=rid(), text="样本")["post"]["post_id"]
+    for _ in range(2):
+        send(b, "report", post_id=post, reason="spam", text="模拟举报")
+    assert send(web.c, "review-notice") == {"reports": 1, "appeals": 0}
+    key = unlock(web)
+    decision = owner(web, key, "cleanup", post_id=post, reason="abuse", text="模拟处理")
+    assert send(web.c, "review-notice") == {"reports": 0, "appeals": 0}
+    send(a, "appeal", case_id=decision["case_id"], text="模拟申诉")
+    assert send(web.c, "review-notice") == {"reports": 0, "appeals": 1}
+    reviewer.owner_grant(web.site.accounts, PROOF["email"], action="revoke")
+    assert send(web.c, "review-notice", 403) == "review_unavailable"
+    with web.site.accounts._begin() as db:
+        assert not db.execute(text("SELECT 1 FROM acct_world_email_outbox")).first()
+
+
 def test_owner_cleanup_joins_real_reports_and_keeps_reporter_anonymous(direct):
     web, a, b, send = direct, direct.a, direct.b, direct.send
     grant(web)

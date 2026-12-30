@@ -95,7 +95,7 @@ def test_owner_mode_does_not_open_filter_or_depend_on_mail_or_private_admin(tmp_
     result = check.report(inventory=inventory)["features"]
     for key in ("world", "heim_auto", "weather"):
         assert result[key]["missing"] == [] and result[key]["manual_checks"]
-    assert result["world_mail"]["missing"] and result["heim_worker"]["missing"]
+    assert "world_mail" not in result and result["heim_worker"]["missing"]
     unused = tmp_path / "must-not-open"
     assert check.report(inventory=inventory, world_filter=unused)["features"]["world"]["missing"] == [
         "world.unexpected_filter_configuration"]
@@ -175,11 +175,9 @@ def test_real_worker_dependencies_review_mode_and_failure_budget(tmp_path):
     worker.write_text(source.replace(version, "wrong-version"), encoding="utf-8")
     result = check.report(inventory=_write(tmp_path / "inventory.json", plan), world_filter=words,
                           letter_config=worker)["features"]
-    assert set(result["world_mail"]["missing"]) == {
-        "mail.PUBLIC_FEEDBACK_EMAIL_TO", "mail.PUBLIC_FEEDBACK_SMTP_PORT",
-    }
+    assert "world_mail" not in result
     assert set(result["world"]["missing"]) == {
-        "admin.PUBLIC_WORLD_REVIEW_V1", *result["world_mail"]["missing"],
+        "admin.PUBLIC_WORLD_REVIEW_V1",
     }
     assert set(result["heim_worker"]["missing"]) == {
         "api.PUBLIC_HEIM_CIRCLE_V1", "heim_worker.weather_mismatch", "heim_worker.filter_mismatch",

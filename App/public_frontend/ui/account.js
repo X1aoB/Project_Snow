@@ -184,7 +184,9 @@ export async function accountPage(host, redraw) {
     h("section.grp.card", {}, face(host), h("div", {}, h("b", {}, who.username || "分析员"), h("small", {}, [who.email && masked(who.email), `已登录 ${sessions.length} 台设备`, who.role === "admin" && "管理员"].filter(Boolean).join(" · "))),
       h("button.btn.sm", { "aria-haspopup": "menu", onclick: ways }, "管理登录方式"), h("button.btn.sm", { onclick: leave }, "退出")),
     me.world_review?.available && who.role === "admin" ? group(me.world_review.online ? "世界圈管理" : "审核中心",
-      row("世界圈", me.world_review.online ? "验证身份后，可移除帖子和评论、处理举报和申诉。" : "验证身份后，在私有审核台处理举报和申诉。",
+      row("世界圈", me.world_review.online ? [
+        h("span.world-notice", { role: "status" }, "仅站长"), "　验证身份后可处理帖子、评论、举报和申诉。"
+      ] : "验证身份后，在私有审核台处理举报和申诉。",
         h("button.btn.sm", { onclick: attempt(async () => (await loadOptionalModule("/ui/review.js")).openReview(host)) },
           me.world_review.online ? "打开世界圈管理" : "打开审核中心"))) : null,
     cloudGroup, files, devices, safety];

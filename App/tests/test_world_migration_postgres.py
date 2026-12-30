@@ -170,13 +170,9 @@ def test_0024_0026_0024_legacy_posts_and_new_side_tables(
     refused(404, "world_entry_missing", old, b, old_store.Square.publish, pre_expansion)
 
 
-def test_world_mail_worker_can_only_consume_the_opaque_queue(database):  # noqa: F811
-    from concurrent.futures import ThreadPoolExecutor
-
+def test_legacy_queue_remains_isolated_from_cases_after_retiring_world_mail(database):  # noqa: F811
     from sqlalchemy import create_engine
     from sqlalchemy.exc import DBAPIError
-
-    from backend.snow_app.world_circle.mailer import WorldMailer
 
     migrate(database)
     with database.begin() as db:
@@ -185,12 +181,11 @@ def test_world_mail_worker_can_only_consume_the_opaque_queue(database):  # noqa:
             VALUES (:id,'report',1)"""), {"id": uuid4().hex})
     engine = create_engine(database.url, connect_args={"options":
         f"-c search_path={schema},public -c role=project_snow_feedback_mailer -c statement_timeout=5000"})
-    sent = []
-    worker = WorldMailer(engine, "no-reply@example.test", "owner@example.test", sent.append)
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            assert sorted(pool.map(lambda _: worker.run_once(now_ms=2), range(2))) == [False, True]
-        assert len(sent) == 1
+        # The old migration stays readable for rollback. The running mailer
+        # never polls this table or receives access to moderation data.
+        with engine.connect() as db:
+            assert db.execute(text("SELECT attempts FROM acct_world_email_outbox")).scalar_one() == 0
         for table in WORLD_TABLES | (WORLD_FORUM_TABLES - {"acct_world_email_outbox"}):
             with engine.connect() as db, pytest.raises(DBAPIError):
                 db.execute(text(f"SELECT * FROM {table}"))

@@ -53,7 +53,9 @@ class Browsers:
                 assert value not in response.text
         assert "synthetic-sensitive" not in response.text
         if status == 200:
-            if prefix == PREFIX:
+            if prefix == PREFIX and route == "review-notice":
+                assert set(response.json()) == {"reports", "appeals"}
+            elif prefix == PREFIX:
                 assert {"me", "unread", "server_ms"} <= response.json().keys()
                 assert response.json()["server_ms"] == self.site.accounts.now_ms()
             return response.json()

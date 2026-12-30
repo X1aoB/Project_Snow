@@ -463,6 +463,69 @@ const tourEntry = (host, mark) => door("小吉教程", "继续或回看", () => 
 // Already opened from the home screen, or inside an official app: nothing to add.
 const installEntry = (host, mark) => canInstall() ? door("添加到主屏幕", "", () => openInstallGuide(host), mark) : null;
 
+// Keep only the counts in the visible owner settings. No inbox in device
+// storage, service-worker push, email, or traffic from regular accounts.
+function watchCases(host, label) {
+  if (!label) return null;
+  const session = host.state.account?.session_id;
+  const original = label.textContent;
+  let timer, inflight, again = false, closed = false;
+  const current = () => {
+    const me = host.state.account;
+    return !closed && label.isConnected && me?.signed_in && me.session_id === session &&
+      me.account?.role === "admin" && me.world_review?.online && !me.account.purge_after_ms;
+  };
+  const render = (message, waiting = false) => {
+    label.classList.toggle("waiting", waiting);
+    if (label.textContent !== message) label.textContent = message;
+  };
+  function reset() {
+    clearTimeout(timer);
+    inflight?.abort();
+    render(original);
+  }
+  async function update() {
+    if (!current() || document.hidden || !navigator.onLine) return reset();
+    if (inflight) { again = true; return; }
+    clearTimeout(timer);
+    const controller = inflight = new AbortController();
+    let revoked = false;
+    try {
+      const { reports, appeals } = await host.v2("/world/review-notice", {
+        method: "POST", headers: { "X-Snow-Record-Session": session }, body: "{}",
+        signal: controller.signal, cache: "no-store", redirect: "error"
+      });
+      if (!current() || controller.signal.aborted || document.hidden) return;
+      if (![reports, appeals].every(n => Number.isInteger(n) && n >= 0 && n <= 100)) throw Error();
+      const count = n => n === 100 ? "99+" : n;
+      const labels = [reports && "举报 " + count(reports), appeals && "申诉 " + count(appeals)].filter(Boolean);
+      render(labels.join(" · ") || "暂无待处理", labels.length > 0);
+    } catch (error) {
+      revoked = [401, 403, 409].includes(error.httpStatus);
+      if (current()) render(original);
+    } finally {
+      inflight = null;
+      if (revoked) stop();
+      else if (current() && !document.hidden && navigator.onLine)
+        timer = setTimeout(update, again ? 0 : 60000);
+      again = false;
+    }
+  }
+  const refresh = host.on("world-cases-changed", update);
+  const changed = host.on("account-changed", () => { if (!current()) stop(); });
+  const events = [[document, "visibilitychange", update], [window, "pageshow", update],
+    [window, "pagehide", reset], [window, "online", update], [window, "offline", reset]];
+  function stop() {
+    if (closed) return;
+    closed = true;
+    reset(); refresh(); changed();
+    for (const [target, name, handler] of events) target.removeEventListener(name, handler);
+  }
+  for (const [target, name, handler] of events) target.addEventListener(name, handler);
+  void update();
+  return stop;
+}
+
 // ---------- 手机上的「我的」 ----------
 function mePage(host) {
   const { state } = host, me = state.account?.signed_in ? state.account : null, words = (options, value) => options.find(([id]) => id === value)?.[1] || "", view = state.featurePreferences?.viewPreferences || {}, page = name => () => host.go("page", name);
@@ -470,7 +533,7 @@ function mePage(host) {
   holder.innerHTML = host.analystAvatarMarkup();
   return [h("h1", { tabIndex: -1 }, "我的"),
     h("button.grp.card", { onclick: page("account") }, holder.content, h("div", {}, h("b", {}, me?.account.username || (me || !host.state.config?.accounts?.enabled ? "分析员" : "还没登录")), h("small", {}, me ? host.recordStatus() : host.state.config?.accounts?.enabled ? "登录或注册" : "")), icon("chev")),
-    me?.world_review?.available && me.account.role === "admin" ? group("", door(me.world_review.online ? "世界圈管理" : "审核中心", me.world_review.online ? "仅站长" : "世界圈",
+    me?.world_review?.available && me.account.role === "admin" ? group("", door(me.world_review.online ? "世界圈管理" : "审核中心", me.world_review.online ? h("span.world-notice", { role: "status" }, "仅站长") : "世界圈",
       () => manageWorld(host), "shield")) : null,
     group("", door("收藏夹", "", page("favorites"), "star"), door("用量", "", page("usage"), "bars"),
       tourEntry(host, "smile"), installEntry(host, "dev")),
@@ -483,7 +546,7 @@ const PAGES = { account: ["user", "账号与记录"], line: ["line", "通讯线�
 const nameOf = (host, id) => id === "account" && !host.state.config?.accounts?.enabled ? "聊天记录" : PAGES[id]?.[1] || "我的";
 const offered = (host, name) => name === "voices" ? drawOffered(host) : name === "me" || Object.hasOwn(PAGES, name);
 const REDRAWN_BY = { usage: ["account-changed"], view: ["voices-changed"], voices: ["voices-changed", "line-changed", "account-changed"], account: ["account-changed", "cloud-changed"], line: ["account-changed", "line-changed"], me: ["account-changed", "line-changed", "cloud-changed"] };
-let run = 0, listening = false, shown = { name: "", redraw: null }, stopBudget;
+let run = 0, listening = false, shown = { name: "", redraw: null }, stopBudget, stopCases;
 
 export async function showPage(host, root, wanted, initiator = document.activeElement) {
   const mine = ++run;
@@ -509,6 +572,8 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
       if (view !== "page" || location.hash !== shown.route) {
         stopBudget?.();
         stopBudget = null;
+        stopCases?.();
+        stopCases = null;
         ++run;
         // Invalidate the previous page before its login or sync callbacks can redraw over the next one.
         shown = { name: "", redraw: () => {} };
@@ -571,7 +636,9 @@ export async function showPage(host, root, wanted, initiator = document.activeEl
     content = [h("header.page-top", {}, back, title), ...content.filter(node => node !== title)];
   }
   stopBudget?.();
+  stopCases?.();
   body.replaceChildren(...content.filter(Boolean));
+  stopCases = watchCases(host, body.querySelector(".world-notice"));
   stopBudget = body.querySelector(".heim-budget")?.watchBudget();
   // A late response after navigation must not consume the unread notice.
   if (feed && body.querySelector(".release-note[open]")) {

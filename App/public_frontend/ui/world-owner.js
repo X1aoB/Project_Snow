@@ -225,6 +225,7 @@ export async function openOwner(host, session, current, { emergency = false } = 
         void run(async () => {
           if (item.case_id) await request("decide", { ...data, case_id: item.case_id, action });
           else await request("cleanup", { ...data, post_id: item.post_id, comment_id: item.comment_id });
+          host.emit("world-cases-changed");
           if (active()) await display(before, previous, "已处理。");
         }, true);
       }, remove ? ".danger" : ".primary")], onclose: () => { confirmBox = null; } });
