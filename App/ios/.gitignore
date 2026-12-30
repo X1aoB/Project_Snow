@@ -1,0 +1,15 @@
+/Generated/
+/.build/
+/.swiftpm/
+**/xcuserdata/
+**/*.xcuserstate
+/Config/Local.xcconfig
+/DerivedData/
+*.mobileprovision
+*.p12
+*.pem
+*.p8
+*.cer
+*.ipa
+*.xcarchive
+*.xcresult

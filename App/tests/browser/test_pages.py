@@ -11,7 +11,18 @@ PAGES = ("account", "line", "chat", "view", "voice", "usage", "favorites", "abou
 SHEETS = {"connect": "void host.openConnect();", "feedback": "void host.openFeedback();", "together": "void host.openTogether();", "sign in": "const { openLogin } = await import('/ui/login.js'); void openLogin(host, {});",
           "storage": "const { openStorage } = await import('/ui/backup.js'); void openStorage(host);", "terms": "const { openDocument } = await import('/ui/legal.js'); void openDocument('terms');",
           "new group": "void host.groups().composeGroup([]);", "profile": "host.openDrawer('info-panel');"}
-PROBLEMS = """const seen = node => node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert]'), named = node => (node.getAttribute('aria-label') || node.innerText || node.title || node.placeholder || node.labels?.[0]?.innerText || '').trim();
+# Test helper only. Chromium 91 predates checkVisibility. Inspect its actual
+# layout boxes without installing a test polyfill into the page under test.
+SEEN = """const seen = node => {
+  if (node.closest('[inert]')) return false;
+  if (typeof node.checkVisibility === 'function') return node.checkVisibility({visibilityProperty:true});
+  if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') return false;
+  for (let owner = node.parentElement; owner; owner = owner.parentElement)
+    if (getComputedStyle(owner).contentVisibility === 'hidden') return false;
+  return true;
+};
+"""
+PROBLEMS = SEEN + """const named = node => (node.getAttribute('aria-label') || node.innerText || node.title || node.placeholder || node.labels?.[0]?.innerText || '').trim();
 const wide = [document.scrollingElement, ...document.querySelectorAll('dialog[open], .pbody, .sheet-body, .drawer:not([hidden]), .home')].filter(node => seen(node) && node.scrollWidth > node.clientWidth + 1).map(node => `too wide: ${node.className || node.tagName} ${node.scrollWidth} > ${node.clientWidth}`);
 return [...wide, ...[...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea')].filter(node => seen(node) && !named(node)).map(node => `no name: ${node.outerHTML.slice(0, 160)}`)];"""
 
@@ -117,7 +128,7 @@ def test_change_quiet_period_and_skip_settings(visitor, phone):
     me.until("return host.state.featurePreferences?.viewPreferences?.quietHours?.enabled === false")
 
 
-def test_invitation_is_shared_by_account_and_checks_quiet_before_connecting(visitor, site):
+def test_invitation_is_shared_by_account_and_checks_quiet_before_connecting(visitor, site, monkeypatch):
     first = visitor(letters=True, timezone_id="America/New_York")
     second = visitor(letters=True, phone=True, timezone_id="Asia/Shanghai")
     name = register(first)
@@ -127,31 +138,36 @@ def test_invitation_is_shared_by_account_and_checks_quiet_before_connecting(visi
     first.until("return host.configured() && !!host.state.account?.line")
     fill_in(second, name)
     second.until("return host.state.account?.signed_in && !!host.state.cloud?.at")
+    # Share one instant with the synthetic cooldown store. Keep the signed
+    # site day and credentials current, even on a delayed scheduled runner.
+    now = datetime.now(UTC)
+    monkeypatch.setattr("backend.snow_app.proactive_store._now", lambda: now)
     for device in (first, second):
         device.scene_settled()
         if not device.run("return host.configured()"):
             device.connect()
         device.until("return host.configured() && !host.busy() && !host.state.staleProactiveWorld")
-        # Both pages have an overdue slot. Make the quiet period straddle
-        # the current hour, independent of the time of day of the CI worker.
-        device.run("""const stamp=h=>String((h+24)%24).padStart(2,'0')+':00', hour=new Date().getHours();
-          await host.saveUiPreferences({viewPreferences:{quietHours:{start:stamp(hour-1),end:stamp(hour+1),timeZone:'local'}}},true);
+        device.page.clock.set_fixed_time(now)
+        # One overdue slot per device. Turning off quiet hours can wake the
+        # regular scheduler, so never overwrite a deadline it has just claimed.
+        assert device.run("""const stamp=h=>String((h+24)%24).padStart(2,'0')+':00', hour=new Date().getHours();
+          await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:true,start:stamp(hour-1),end:stamp(hour+1),timeZone:'local'}}},true);
           const { letters }=await import('/ui/news.js');
           const { proactive }=await host.features();
           window.scheduleReads=0;
           const v2=host.v2;
           host.v2=(url,...args)=>{if(url==='/proactive/schedule')++window.scheduleReads;return v2(url,...args);};
-          window.invite=async()=>{
-            await host.saveFeatureState('letters_visit_v1',{nextAt:Date.now()-1});
-            await letters(host,proactive);
-            return (await host.storeGet('app_state','letters_visit_v1')).nextAt-Date.now();
-          };
-          await invite();""")
+          window.invite=()=>letters(host,proactive);
+          window.nextDelay=async()=>(await host.storeGet('app_state','letters_visit_v1')).nextAt-Date.now();
+          await host.saveFeatureState('letters_visit_v1',{nextAt:Date.now()-1});
+          await invite();
+          return await nextDelay();""") == -1
         assert device.run("return window.scheduleReads") == 0
     assert site.count("letter") == 0
     for device in (first, second):
-        assert device.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true);
-            return await invite();""") > 29 * 60000
+        device.run("""await host.saveUiPreferences({viewPreferences:{quietHours:{enabled:false}}},true);
+            await invite();""")
+        device.until("return window.scheduleReads === 1 && await nextDelay() > 29 * 60000")
         assert device.run("return window.scheduleReads") == 1
         assert site.count("letter") == 1
     assert first.run("return (await host.v2('/proactive/schedule')).recent") == second.run("return (await host.v2('/proactive/schedule')).recent")

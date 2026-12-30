@@ -41,11 +41,15 @@ class EmbeddingContextTests(TestCase):
                 self.assertFalse(prepare(self.root, fingerprint)['rebuild'])
 
     def test_every_build_input_changes_identity_without_unrelated_application_files(self):
+        from scripts.classify_changes import classify
+
+        self.assertIn('infra/embedding-transformers.txt', INPUTS)
         fingerprint = prepare(self.root)['inputs_sha256']
         (self.root / 'unrelated.py').write_text('application_only = True\n')
         self.assertEqual(prepare(self.root)['inputs_sha256'], fingerprint)
         for name in INPUTS:
             with self.subTest(name=name):
+                self.assertTrue(classify(['App/' + name])['embedding'])
                 path = self.root / name
                 raw = path.read_bytes()
                 path.write_bytes(raw + b'# changed\n')

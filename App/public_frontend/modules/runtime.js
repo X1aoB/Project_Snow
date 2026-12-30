@@ -35,6 +35,10 @@ function createHttpClient(root, fetcher = fetch) {
           failure.requestId = typeof detail?.request_id === "string" ? detail.request_id : "";
           failure.errorStage = typeof detail?.stage === "string" ? detail.stage : "";
           if (detail?.usage && typeof detail.usage === "object") failure.usage = detail.usage;
+          if (path.startsWith("/world/")) {
+            const hint = detail?.code === "world_support" ? detail.message : detail?.code === "world_content_rejected" ? detail.category : null;
+            if (typeof hint === "string") failure.forumHint = hint.slice(0, 400);
+          }
           failure.retryable = typeof detail?.retryable === "boolean" ? detail.retryable : null;
           const retryAfter = Number(detail?.retry_after_seconds);
           failure.retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(300, Math.floor(retryAfter)) : 0;

@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 
 from .chat_store import ConversationStore
-from . import dialogue_style
+from . import conversation_style, dialogue_style
 from . import story_annotations
 from . import story_recall
 from . import prompt_layout, speech_time
@@ -51,6 +51,7 @@ from .generation_stream import (
 )
 from .model_capabilities import immersive_model_policy
 from .openai_completion import CompletionRequest, ProviderFailure, completion_stream, official_chat_endpoint
+from .relay_completion import RelayReplyError, echoes_credential, normalise_relay_completion, relay_counts
 from .dialogue_core import (
     GenerationBudget,
     GenerationBudgetExceeded,
@@ -59,6 +60,7 @@ from .dialogue_core import (
     active_generation_budget,
 )
 from .dialogue_turn import TurnFrame, coerce_turn_frame
+from .wardrobe_release import WornLook
 from .dialogue_persona import EXPRESSION_RULE, character_speaker_names, expression_reference
 from .dialogue_output import (
     _communication_block_violations,
@@ -805,7 +807,9 @@ _CHARACTER_IDENTITY = CharacterIdentityCatalog()
 _TODAY_CONTEXT_RULE = """【今天的日期】
 本轮 today_context 是分析员当地的今天，优先于证据里出现的任何“今天”。被问到今天几号、星期几、是什么日子时，第一句就按它回答，不要说不知道，也不要解释日期从哪里来。
 own_birthday_today 为 true 时今天就是你的生日：被问到今天是什么日子，或收到生日祝福时，自然地认下来；不要每轮都提，也不要编造谁给你办过庆祝、送过什么。为 false 时今天不是你的生日，收到生日祝福可以笑着纠正，并说出你真正的生日。
-birthdays_today 是今天过生日的同伴，只在被问到时使用。"""
+birthdays_today 是今天过生日的同伴，只在被问到时使用。
+生日、festival 和 solar_term 按北京日期，跨天时看 beijing_date；dates_requested 是所问节日日期，12月25日称星祈节。
+有 occasion 才顺势提一件自己想做的小事，只用一个主题，不抢原话题。若附短剧情，仅借意发挥，不照抄或把设想当作共同经历。"""
 # Matched against ``_compact`` text, which has no spaces or punctuation.
 _DATE_OR_OCCASION_PATTERN = re.compile(
     r"今天(?:是)?(?:什么|啥|哪)(?:日子|天)"
@@ -816,6 +820,7 @@ _DATE_OR_OCCASION_PATTERN = re.compile(
     r"|生日(?:是)?(?:什么时候|哪天|几号|几月)"
     r"|(?:什么时候|哪天|几月几号|几号)(?:是你的?)?(?:过)?生日"
     r"|生日快乐"
+    r"|今天(?:是)?(?:什么|啥)(?:节|节气)|今天(?:有)?什么节日"
 )
 
 # \u7434\u8bfa\u7684\u201c\u83ab\u5c14\u7d22\u201dis a second personality, not a selectable
@@ -1163,8 +1168,16 @@ class MVPChatDisabled(MVPError):
 
 
 class MVPProviderError(MVPError):
-    def __init__(self, message: str, *, code: str = "provider_request_failed", failure: ProviderFailure | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "provider_request_failed",
+        failure: ProviderFailure | None = None,
+        counts: dict[str, int] | None = None,
+    ):
         super().__init__(message)
+        self.counts = counts or {}
         self.failure = failure
         self.code = failure.public_code if failure else code
         self.status_code = failure.public_status if failure else 504 if code == "provider_timeout" else 502
@@ -1588,9 +1601,9 @@ _FOOD_OR_DRINK_ASK_BACK_TERMS = (
 # has eaten) and rotates by turn.  None of them claims a meal was eaten.
 _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
     ("food", "plan"): (
-        "要不今天吃点热乎的？面或者汤都好，你挑一样，我陪你吃。",
-        "我想吃点甜的。正餐的话你来定，我陪你一起吃。",
-        "还没想好呢。你先说一个想吃的，我们就从那儿定下来。",
+        "我想吃点热乎的，汤面就很好。",
+        "我有点想吃甜的，饭后留块蛋糕吧。",
+        "要不吃饺子？我想蘸点醋。",
     ),
     ("food", "wish"): (
         "要是现在能选，我想吃点甜的，蛋糕或者布丁都好。",
@@ -1599,18 +1612,18 @@ _FOOD_OR_DRINK_FALLBACKS: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("food", "state"): (
         "还没吃呢，正想着吃点什么。",
-        "还没吃。等想好了吃什么，再来告诉你。",
+        "还没吃。倒是有点想喝碗热汤。",
         "还没吃呢。被你这么一问，倒真有点饿了。",
     ),
     ("drink", "plan"): (
         "来杯热茶就好，暖和一点。",
         "想喝点甜的，果汁或者热可可都行。",
-        "还没想好喝什么。你先挑，我跟你喝一样的。",
+        "我想喝杯温水，清清爽爽的。",
     ),
     ("drink", "state"): (
-        "还没喝呢，等会儿去倒杯水。",
+        "还没喝呢。温水就挺好。",
         "还没顾上喝。被你一提，倒想泡杯茶了。",
-        "还没喝。你提醒得正好，待会儿就喝点温水。",
+        "还没喝。我有点想喝果汁。",
     ),
 }
 _STYLE_RESET_TERMS = (
@@ -1713,6 +1726,8 @@ def _load_local_environment() -> None:
     The API key is copied into the process environment for the current command
     only and is never returned, logged, or written to runtime artifacts.
     """
+    if os.getenv("PYTHON_DOTENV_DISABLED") == "1":
+        return
     path = Path(__file__).resolve().parents[2] / ".env"
     allowed = {
         "MVP_CHAT_ENABLED",
@@ -1902,7 +1917,7 @@ class MVPService:
             for chunk in response.iter_bytes():
                 body.extend(chunk)
                 if len(body) > _RELAY_MODEL_RESPONSE_CAP:
-                    raise MVPProviderError("模型响应超过大小上限。")
+                    raise MVPProviderError("模型响应超过大小上限。", code="provider_response_too_large")
             headers = [(key, value) for key, value in response.headers.items()
                        if key.lower() not in {"content-encoding", "content-length", "transfer-encoding"}]
             return httpx.Response(response.status_code, headers=headers, content=bytes(body), request=response.request)
@@ -1946,8 +1961,19 @@ class MVPService:
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     raise GenerationStreamError("provider_stream_content_type")
                 relay_host = _UNTRUSTED_MODEL_HOST.get()
-                if relay_host and (urlparse(endpoint).hostname or "") == relay_host:
-                    return read_completion_stream(_CappedLineStream(response, _RELAY_MODEL_RESPONSE_CAP), started_at=started)
+                if relay_host:
+                    # Relay profiles currently disable requested streaming.
+                    # If enabled later, check each complete block before its
+                    # first publication, without holding back safe prefixes.
+                    key = headers.get("Authorization", "").removeprefix("Bearer ")
+
+                    def check_text(text):
+                        if not key or echoes_credential(text, key):
+                            raise MVPProviderError("中转站回复无效。", code="provider_invalid_response")
+
+                    return read_completion_stream(_CappedLineStream(response, _RELAY_MODEL_RESPONSE_CAP),
+                                                  started_at=started, check_text=check_text,
+                                                  usage_filter=lambda raw: relay_counts(raw, key))
                 return read_completion_stream(response, started_at=started)
         except (GenerationStreamPartialError, GenerationPublicationError):
             raise
@@ -2202,6 +2228,25 @@ class MVPService:
             "document_ids": list(row.get("document_ids") or []),
             "resolution": "exact",
         }
+
+    def _worn_style(self, character_id: str, look: WornLook) -> dict[str, Any]:
+        """A wardrobe choice is fixed for this request. No fuzzy alias or chat text can change it."""
+        if not isinstance(look, WornLook) or look.character_id != character_id:
+            raise ValueError("invalid_look")
+        costume = look.title != look.armor
+        kind = "costume" if costume else "armor"
+        matches = [row for row in self._style_index().get(character_id, ())
+                   if row.get("character_id") == character_id and row.get("kind") == kind
+                   and row.get("armor_name") == look.armor
+                   and (not costume or row.get("costume_name") == look.title)]
+        if len(matches) == 1:
+            return self._style_context_from_row(matches[0], "explicit", "wardrobe", look.title)
+        # The release verifies the names even when the knowledge base has no
+        # unique associated document. Do not grant access to costume evidence.
+        row = {"character_id": character_id, "kind": kind, "armor_name": look.armor,
+               "costume_name": look.title if costume else None}
+        return {**self._style_context_from_row(row, "explicit", "wardrobe", look.title),
+                "resolution": "wardrobe_only"}
 
     def _resolve_style_context(
         self,
@@ -3769,21 +3814,21 @@ class MVPService:
         """
 
         normalized = _compact(message)
-        if not normalized:
+        terms = ("去找你", "来找你", "去见你", "来见你", "去你那里", "到你那里")
+        if not any(term in normalized for term in terms):
             return False
-        return any(
-            _contains_term(normalized, term)
-            for term in (
-                "去找你",
-                "来找你",
-                "去见你",
-                "来见你",
-                "去你那里",
-                "到你那里",
-                "过去找你",
-                "过去见你",
-            )
+        # A retrospective greeting reports a gap in contact. Remove only a
+        # complete declarative clause, so a new proposal or question later in
+        # the same turn still goes through the existing location guard.
+        remaining = re.sub(
+            r"(^|[，,。！!？?；;])(?:我)?(?:已经)?(?:隔了|过了)?"
+            r"(?:(?:这么|那么|好|很|许)久|(?:好|很)长时间|[半几一二两三四五六七八九十\d]{1,4}个?(?:月|天|周|年|星期))"
+            r"(?:了|都)?(?:没(?:有)?|才|这才|终于|总算)(?:又)?(?:来|去)(?:找你|见你)"
+            r"(?:聊天|聊聊|说话)?[了啦呀啊呢~～]*(?=[，,。！!；;]|$)",
+            r"\1", re.sub(r"\s+", "", message),
         )
+        plain = _compact(remaining)
+        return any(term in plain for term in terms)
 
     @staticmethod
     def _normalize_analyst_content_blocks(
@@ -4630,6 +4675,15 @@ class MVPService:
         metadata = document.get("metadata") or {}
         source_type = str(document.get("source_type") or "")
 
+        if style_context and style_context.get("activation_source") == "wardrobe":
+            if source_type in {"character_armor", "character_costume", "character_costumes", "logistics_lore"}:
+                if style_context.get("resolution") != "exact" or not style_context.get("armor_id"):
+                    return False
+            if source_type in {"character_armor", "character_costume", "character_costumes"}:
+                if (str(metadata.get("character_id") or "") != style_context.get("character_id")
+                        or str(metadata.get("armor_id") or "") != style_context["armor_id"]):
+                    return False
+
         # When a style context is active, only the associated armor may be
         # promoted.  Armor remains part of the character's context, not a
         # separately selectable identity.
@@ -4693,6 +4747,9 @@ class MVPService:
                 return False
             selected_id = str(style_context.get("costume_id") or "")
             document_id = str(document.get("document_id") or "")
+            if style_context.get("activation_source") == "wardrobe":
+                return bool(selected_id and str(metadata.get("costume_id") or "") == selected_id
+                            and document_id in style_context.get("document_ids", ()))
             if selected_id and str(metadata.get("costume_id") or "") == selected_id:
                 return True
             if document_id in set(style_context.get("document_ids") or []):
@@ -5004,9 +5061,9 @@ class MVPService:
         focus = cls._question_focus(message, intents)
         contracts = {
             "food_or_drink": "用户问的是吃/喝什么（吃了什么、想吃什么，或商量这顿吃什么）。第一句必须直接回答食物或饮品；商量这顿吃什么时，可以直接提议一样具体的吃的，也可以先说自己的倾向再问对方想吃什么；不能回答地点、谁陪着、在哪里或相关剧情。可以像平常聊天一样说一件普通的日常小事，比如中午随便吃了点什么、还没吃或还没想好；要符合现在的时间，并和这次对话前面说过的保持一致。不要把剧情、语音或资料里的某次进餐说成今天刚发生，也不要编造和分析员一起吃过的经历。",
-            "shared_meal": "分析员已经带来、准备或明确提出了本轮要吃的食物。直接回应这份邀请和已经说出的餐点，可以评价是否合胃口、接受一起用餐或承接下次外出的约定；不得回答‘还没决定吃什么’，也不要反问分析员想吃什么。",
+            "shared_meal": "分析员已经带来、准备或明确提出了本轮要吃的食物。针对餐点说出自己的想法，别反问吃什么。邀约还可以商量，别把下次外出说成已经约好。",
             "open_invitation": "分析员是在邀请你说出当下希望他怎么做。承接最近几轮的情绪、动作和亲密程度，给出自然、具体但非露骨的回应；不要突然汇报训练、工作或地点，也不要用实现层或安全说明打断。若话题可能继续升温，可以用含蓄表达、确认彼此意愿或自然淡出场景，但不得擅自把露骨行为写成已经发生。",
-            "visit_followup": "角色的当前位置最近已经明确说过，分析员是在确认要过来。自然接受、等待或提醒路上小心即可；不要机械重复地点，也不要改称自己在另一个地点或突然补写刚结束的活动。",
+            "visit_followup": "刚才已经说过地点。按自己的意愿回应来访，不必重复地点或汇报活动，不替分析员决定要不要来。",
             "current_activity": "用户问的是正在做什么或是否有空。第一句必须直接回答活动/状态；不要用地点或一段故事替代活动答案。",
             "routine_activity": "用户问的是早些时候或通常会做什么。先直接回应训练、休息或当时安排这一选择；不得把当前会话的‘刚才/现在’活动冒充为早上的事实。没有可核实的具体安排时，用自然的条件或习惯表达承接，不要编造日程。",
             "location": "用户问的是地点。第一句必须直接回答地点；若没有当前地点事实，简短说明不确定或用假设表达，不要转答吃饭、任务或旧剧情。",
@@ -6849,13 +6906,14 @@ class MVPService:
         return candidates
 
     @staticmethod
-    def _self_knowledge_rule(character: Any) -> str:
+    def _self_knowledge_rule(character: Any, *, default_portrait: bool = True) -> str:
         """Always-on identity facts and the date rule, independent of retrieval."""
 
-        facts = _CHARACTER_IDENTITY.facts_text(str(getattr(character, "character_id", "")))
+        facts = _CHARACTER_IDENTITY.facts_text(str(getattr(character, "character_id", "")), default_portrait=default_portrait)
         identity = (
             f"【你对自己的基本认知｜稳定事实】\n{facts}。\n"
-            "这些是你自己的事，不需要证据支持。被问到就直接回答，不要说“不知道”“没有资料”；没被问到时不必主动提起。\n\n"
+            "用第一人称直接回答已知的自身情况，没被问到时不必主动提起。只据本人资料讲外貌，"
+            "未注明的发色、体态或当前装束不猜，也不从身高推测体型。\n\n"
             if facts
             else ""
         )
@@ -7153,7 +7211,7 @@ expression_state 必须返回 "neutral"；文字通讯不显示或推断立绘�
 
 你要模拟《尘白禁区》角色“{character.display_name}”，并始终把当前用户视为“分析员”。
 
-{self._self_knowledge_rule(character)}
+{self._self_knowledge_rule(character, default_portrait=not style_label and style_status == "none")}
 
 身份与证据规则：
 1. 只根据随后提供的证据回答；主线、个人故事、好感故事、角色资料、装甲和角色语音是稳定背景。
@@ -7393,7 +7451,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 "character": character.display_name,
                 "character_id": character.character_id,
                 "user_role": "分析员",
-                "today_context": _CHARACTER_IDENTITY.today(character.character_id, self._food_or_drink_clock(context)),
+                "today_context": _CHARACTER_IDENTITY.today(
+                    character.character_id, self._food_or_drink_clock(context),
+                    message=message if context.get("mode", "immersive") == "immersive" and not context.get("arrival_event") else "",
+                    turns=(context.get("session_context") or {}).get("turns") or [],
+                ),
                 "user_message": "" if context.get("arrival_event") else context.get("user_message") or message,
                 **({"arrival_event": context["arrival_event"]} if context.get("arrival_event") else {}),
                 "analyst_content_blocks": context.get("analyst_content_blocks") or [],
@@ -7484,7 +7546,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         obj = data.get("original_request", data) if isinstance(data, dict) else None
         if not isinstance(obj, dict) or not isinstance(obj.get("today_context"), dict) or not obj.get("character_id"):
             return parts or prompt
-        calendar = _CHARACTER_IDENTITY.today(obj["character_id"], now)
+        calendar = _CHARACTER_IDENTITY.today(
+            obj["character_id"], now,
+            message=(obj.get("user_message") or "") if obj.get("mode", "immersive") == "immersive" else "",
+            turns=(obj.get("conversation_context") or {}).get("turns") or [],
+        )
         changed = calendar != obj["today_context"]
         obj["today_context"] = calendar
         note = speech_time.note(now)
@@ -7544,6 +7610,8 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             "response_format": {"type": "json_object"},
         }
         provider_kind = str((thinking_decision or {}).get("provider_kind") or "").casefold()
+        if _UNTRUSTED_MODEL_HOST.get():
+            provider_kind = "relay"
         if not provider_kind:
             provider_kind = (
                 "openai" if official_chat_endpoint(endpoint)
@@ -7571,7 +7639,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         except (TypeError, ValueError):
             max_provider_http_calls = None
         disable_compatibility_retries = bool(
-            (thinking_decision or {}).get("disable_compatibility_retries")
+            _UNTRUSTED_MODEL_HOST.get() or (thinking_decision or {}).get("disable_compatibility_retries")
         )
         if not thinking_decision:
             # Direct service callers retain the safe mode defaults.  Main API
@@ -7581,6 +7649,17 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             elif provider_kind == "dashscope":
                 request_fields = {"enable_thinking": False}
         body.update(request_fields)
+        image_turn = bool((thinking_decision or {}).get("public_image_input"))
+        if image_turn:
+            from .chat_images import VISION_INSTRUCTION
+            from .model_catalogue import image_chat_parameters
+
+            if not user_content or len(user_content) != 2 or user_content[1].get("type") != "image_url":
+                raise MVPProviderError("图片缺失。", code="image_invalid")
+            body["messages"][0]["content"] += VISION_INSTRUCTION
+            image_chat_parameters(provider_kind, model, body)
+            disable_compatibility_retries = True
+            max_provider_http_calls = 1
 
         def force_thinking_off() -> None:
             body.pop("thinking", None)
@@ -7592,7 +7671,8 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 body["enable_thinking"] = False
         timeout = float(os.getenv("MVP_CHAT_TIMEOUT_SECONDS", str(self.settings.mvp_chat_timeout_seconds)))
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        if (thinking_decision or {}).get("verified_block_stream") and model_policy and model_policy["supports_streaming"]:
+        if (not image_turn and (thinking_decision or {}).get("verified_block_stream")
+                and model_policy and model_policy["supports_streaming"]):
             body["stream"] = True
             if model_policy["stream_include_usage"]:
                 body["stream_options"] = {"include_usage": True}
@@ -7625,11 +7705,20 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     json=body,
                     timeout=timeout,
                 )
-                if request.retry_validation(response, budget_available=self._remaining_provider_call(max_provider_http_calls)):
+                if not image_turn and request.retry_validation(response, budget_available=self._remaining_provider_call(max_provider_http_calls)):
                     response = self._post_model(endpoint, max_provider_http_calls=max_provider_http_calls,
                                                 headers=headers, json=request.body, timeout=timeout)
-                if request.active and response.is_error:
+                if (request.active or request.relay) and response.is_error:
                     raise MVPProviderError(f"MVP 对话模型返回 HTTP {response.status_code}。", failure=request.logged_failure(response))
+                if request.relay:
+                    if 300 <= response.status_code < 400:
+                        raise MVPProviderError("中转站要求重定向。", code="provider_redirect_rejected")
+                    try:
+                        response = normalise_relay_completion(response, api_key=api_key)
+                    except RelayReplyError as exc:
+                        raise MVPProviderError(
+                            "中转站未返回完整的对话结果。", code=str(exc), counts=exc.counts
+                        ) from None
                 if (
                     not disable_compatibility_retries
                     and response.status_code >= 400
@@ -7662,9 +7751,23 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                         timeout=timeout,
                     )
                 response.raise_for_status()
-                payload = response.json()
-                content = _json_content(response)
+                try:
+                    payload = response.json()
+                    if image_turn:
+                        from .chat_images import text_reply
+                        content = text_reply(payload, response.status_code)
+                    else:
+                        content = _json_content(response)
+                except (TypeError, ValueError, RecursionError):
+                    if not image_turn:
+                        raise
+                    raise MVPProviderError("图片回复无效。", code="provider_invalid_response") from None
                 usage = payload.get("usage", {}) if isinstance(payload, dict) else {}
+                if image_turn:
+                    usage = usage if isinstance(usage, dict) else {}
+                    observer = current_generation_observer()
+                    if observer is not None:
+                        observer.usage = usage
                 usage_total = dict(usage or {}) if attempt == 1 else self._merge_usage(usage_total, usage)
                 choices = payload.get("choices") if isinstance(payload, dict) else None
                 finish_reason = (
@@ -7672,6 +7775,10 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     if isinstance(choices, list) and choices and isinstance(choices[0], dict)
                     else None
                 )
+                if image_turn:
+                    from .chat_images import echoes_image
+                    if not content or echoes_image(content):
+                        raise MVPProviderError("图片回复无效。", code="provider_invalid_response")
                 # A JSON-mode response cut off at ``max_tokens`` is the most
                 # common source of visible ``{"answer": ...`` fragments and
                 # abruptly ended complex replies.  Give the provider one
@@ -7733,8 +7840,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 time.sleep(backoff * attempt)
             except httpx.HTTPError as exc:
                 if attempt == max_attempts:
-                    raise MVPProviderError("MVP 对话模型网络请求失败。") from exc
+                    raise MVPProviderError("MVP 对话模型网络请求失败。", code="provider_network_error") from exc
                 time.sleep(backoff * attempt)
+            finally:
+                if image_turn and (observer := current_generation_observer()) is not None:
+                    observer.timings_ms["provider_http_calls"] = self.generation_diagnostics()["provider_http_calls"]
         raise MVPProviderError("MVP 对话模型请求失败。")
 
     @staticmethod
@@ -7926,7 +8036,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
 
         if str(context.get("question_focus") or "") == "food_or_drink":
             return MVPService._food_or_drink_fallback(context)
-        return "我先直接回答你问的这件事，再慢慢聊其他的。"
+        return MVPService._natural_dialogue_fallback(context)
 
     @staticmethod
     def _is_food_or_drink_plan_question(message: str) -> bool:
@@ -7972,7 +8082,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     return MVPService._current_activity_fallback(context)
                 return MVPService._live_scene_fallback(context)
         if focus == "costume_detail":
-            return "你问的是这套装扮本身吧？我先说我能确定的细节，别让无关的事情把话题带偏。"
+            style = context.get("style_context") or {}
+            if (style.get("status") == "active" and style.get("resolution") in {"exact", "wardrobe_only"}
+                    and style.get("costume_name") and style.get("armor_name")):
+                return f"「{style['costume_name']}」是「{style['armor_name']}」的时装。"
+            return "你指的是哪套衣服？"
         if focus == "shared_meal":
             return MVPService._shared_meal_fallback(context)
         if focus == "open_invitation":
@@ -7980,66 +8094,31 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         if focus == "visit_followup":
             return MVPService._visit_followup_fallback(context)
         if focus == "preference_or_value":
-            return "这个问题我愿意认真想想。能明确说的，我会直接告诉你，不拿别的故事来敷衍。"
+            return "我还真有点拿不定主意。"
         if focus == "casual_check_in":
             return MVPService._casual_check_in_fallback(context)
         if focus == "current_activity":
-            return "我这会儿还算清闲，可以陪你说说话。"
+            return "眼下能跟你聊几句。"
         if focus == "location":
-            return "我在基地里，位置不急着说；你是要找我，还是只是随口问问？"
-        return "我听着呢。你真正想问的是什么，直接告诉我就好。"
+            return "我这边的位置还说不准。"
+        return dialogue_style.neutral_fallback(context, [])
 
     @classmethod
     def _casual_check_in_fallback(cls, context: dict[str, Any] | None = None) -> str:
-        """Return a time-correct, fact-free greeting without a fixed scaffold.
-
-        The provider can fail before it has produced any usable dialogue, so
-        this fallback deliberately depends only on the user's wording and the
-        bounded conversation supplied with the request.  Rotating by turn
-        count keeps repeated greetings conversational without introducing a
-        random or untestable fact such as what the character just ate.
-        """
-
+        """A greeting based only on the speaker, incoming salutation and recent replies."""
         context = context or {}
         message = _compact(str(context.get("user_message") or ""))
-        if any(term in message for term in ("中午好", "午好", "午安")):
-            variants = (
-                "中午好，分析员。你想说什么就说吧，我在听。",
-                "午安。你来得正好，有什么话想先告诉我？",
-                "中午好。先陪你聊一会儿也不错——今天想从哪里说起？",
-            )
-        elif any(term in message for term in ("晚上好", "晚安")):
-            variants = (
-                "晚上好，分析员。我在呢，今晚想聊些什么？",
-                "晚上好。难得这会儿能安静说话，你先开个头吧。",
-                "晚安之前还能听你说几句，也很好。你现在最想说什么？",
-            )
-        elif any(term in message for term in ("下午好",)):
-            variants = (
-                "下午好，分析员。我在听，想聊什么都可以。",
-                "下午好。你这一声招呼我收到了——接下来想说什么？",
-                "午后好。先不用急着找话题，想到什么就告诉我吧。",
-            )
-        elif any(term in message for term in ("早安", "早上好")):
-            variants = (
-                "早安，分析员。今天想先和我说什么？",
-                "早上好。你来得挺早，有话就慢慢说吧。",
-                "早安。我已经看到你的消息了，今天想从哪里聊起？",
-            )
-        else:
-            variants = (
-                "你好，分析员。我在听，想聊什么都可以。",
-                "我在呢。你今天想先从哪件事说起？",
-                "这声招呼我收到了。接下来想说什么？",
-            )
-        turns = list((context.get("session_context") or {}).get("turns") or [])
-        return variants[len(turns) % len(variants)]
+        if "晚安" in message:
+            return "晚安，做个好梦。"
+        opening = next((word for word in ("上午好", "早安", "早上好", "下午好", "中午好", "午安", "晚上好")
+                        if word in message), "你好")
+        return conversation_style.greeting_reply(context, opening + "。")
 
     @staticmethod
     def _communication_fallback(communication_channel: str) -> str:
         if communication_channel == "text":
-            return "你的消息我看到了。隔着通讯器，有些动作现在做不到，不过我会好好陪你把话说完。"
-        return "我就在这里。先看着我，慢慢说就好。"
+            return "隔着通讯器，我只能跟你说说话。"
+        return "嗯，慢慢说。"
 
     @staticmethod
     def _morsos_fallback(context: dict[str, Any]) -> str:
@@ -8063,7 +8142,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             text = str(hit.get("text") or "")
             match = re.search(r"story_summary[：:]\s*([^\n]+)", text)
             if match and match.group(1).strip():
-                return "我记得这件事。" + match.group(1).strip()
+                return match.group(1).strip()
         return None
 
     @classmethod
@@ -8079,19 +8158,15 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
 
         session = context.get("session_context") or {}
         turns = list(session.get("turns") or [])
-        message = _compact(str(context.get("user_message") or ""))
         focus = str(context.get("question_focus") or "general")
         if turns:
             if focus in {"past_experience", "narrative_recall", "evidence_answer"}:
-                return "我还接着你刚才提到的这段经历。细节我不想用一句敷衍的话带过；你想先听经过，还是先听我现在怎么看？"
+                return "要接着往下讲的话，有些细节我还得想想。"
             if focus == "relationship_label":
-                return "我还记得我们刚才谈到的关系。你想让我用更直接的称呼说，还是继续聊其中的经历？"
-            if message:
-                return "我还在接着你刚才的话题。这个问题我会继续回答，不把对话重新开始；你想先听哪一部分？"
-            return "我还在接着刚才的话。你想从那里继续说，还是换个角度？"
+                return "说到我们俩……我得想想怎么说才贴切。"
         if focus in {"past_experience", "narrative_recall", "evidence_answer"}:
-            return "这段经历值得好好说。我先按事实接住它；你想从经过，还是从它对我的影响开始？"
-        return "我听见了。这个问题值得认真回答，你想让我先从哪一部分说起？"
+            return "我得先回忆一下当时的经过。"
+        return cls._natural_dialogue_fallback(context)
 
     @staticmethod
     def _guardrail_evidence_texts(message: str, context: dict[str, Any]) -> list[str]:
@@ -8454,37 +8529,22 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
     @staticmethod
     def _shared_meal_fallback(context: dict[str, Any]) -> str:
         message = _compact(str(context.get("user_message") or ""))
-        address = str(
-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
-        ).strip()
-        prefix = f"{address}，" if address else ""
-        if context.get("style_settings", dialogue_style.LEGACY).fallback == "minimal_repair":
-            prefix, subject = dialogue_style.role_terms(context)
-            meal = next((name for name in ("工作餐", "火锅", "西餐") if name in message), "这顿饭")
-            return f"{prefix}好啊，{subject}和你一起吃{meal}。"
+        prefix, subject = dialogue_style.role_terms(context)
         if "工作餐" in message:
-            return f"{prefix}好啊，今天就一起吃你带来的工作餐。至于下次出去吃，我可把这句邀请记下了。"
+            later = "下次出去吃的事，先不急着定。" if "下次" in message and "出去吃" in message else ""
+            return f"{prefix}工作餐也不错呀。{later}"
         if "西餐" in message:
-            return f"{prefix}好啊，我跟你来。你特意带来的西餐，我当然愿意先尝尝；合不合胃口，坐下来就知道了。"
+            return f"{prefix}西餐啊……{subject}有点想尝尝。"
         if "火锅" in message:
-            return f"{prefix}好啊，那就一起吃火锅。锅底和想加的菜，我们边走边商量。"
-        return f"{prefix}好啊，就吃你已经准备好的这些。能和你坐下来一起吃，比临时再挑什么更重要。"
+            return f"{prefix}说起火锅，{subject}倒是有点好奇你喜欢什么锅底。"
+        return f"{prefix}听你一说，{subject}也有点馋了。"
 
     @staticmethod
     def _open_invitation_fallback(context: dict[str, Any]) -> str:
         """Continue closeness without explicit sexual detail or a topic reset."""
 
-        address = str(
-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
-        ).strip()
-        prefix = f"{address}……" if address else ""
-        if context.get("style_settings", dialogue_style.LEGACY).fallback == "minimal_repair":
-            prefix, subject = dialogue_style.role_terms(context)
-            return f"{prefix}{subject}也想听你把刚才的话说完。"
-        channel = str((context.get("communication_context") or {}).get("channel") or "in_person")
-        if channel == "text":
-            return f"{prefix}先别急着追问。把你现在真正想说的话告诉我，我会认真听，也会告诉你我的心意。"
-        return f"{prefix}先别移开目光，就这样再靠近我一点。接下来不必急着说破，我们慢慢确认彼此的心意就好。"
+        prefix, subject = dialogue_style.role_terms(context)
+        return f"{prefix}要说心意……{subject}想慢一点。"
 
     @staticmethod
     def _open_invitation_continuity_violations(
@@ -8586,11 +8646,9 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
     @staticmethod
     def _signature_overuse_fallback(context: dict[str, Any]) -> str:
         message = _compact(str(context.get("user_message") or ""))
-        if "火锅" in message:
-            return "火锅好呀，热腾腾的，正适合一起吃。你想选麻辣锅底，还是清淡一点的？"
-        if any(term in message for term in ("吃饭", "晚饭", "一起吃", "出去吃")):
-            return "好呀好呀，正好我也饿了。和你一起出去吃，光是想想就让人期待。"
-        return "好呀，那就这么定了。你接着说，卜卜这次好好听你的。"
+        if any(term in message for term in ("火锅", "吃饭", "晚饭", "一起吃", "出去吃")):
+            return MVPService._shared_meal_fallback(context)
+        return MVPService._natural_dialogue_fallback(context)
 
     @staticmethod
     def _first_verbal_response(answer: str, content_blocks: Any = None) -> str:
@@ -8797,16 +8855,22 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         scene_state = context.get("raw_scene_state") or {}
         location = str(scene_state.get("character_location") or "").strip()
         if location:
-            return f"我在{location}。你要过来的话，我就在这里等你。"
-        return "你若要来找我，先告诉我你现在在哪里，我好把地方说清楚。"
+            return f"我在{location}。"
+        return "地方还没说清楚，先别急着出发。"
 
     @staticmethod
-    def _visit_followup_fallback(context: dict[str, Any]) -> str:
+    def _visit_followup_fallback(context: dict[str, Any], answer: str = "") -> str:
         address = str(
             (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
         ).strip()
         prefix = f"{address}，" if address else ""
-        return f"{prefix}好啊，我等你。路上慢一点，到了就告诉我。"
+        # Preserve an actual conditional offer from the speaker, never infer
+        # willingness from the visitor's question or a quoted line.
+        name = re.escape(getattr(context.get("character"), "display_name", "") or "我")
+        if re.fullmatch(r"(?:我在[^，,。！？“”「」\n]{1,30}[，,])?"
+                        rf"你要过来的话[，,](?:我|{name})就?(?:在这里)?等你[。！!]?", answer):
+            return f"{prefix}你要过来的话，我等你。"
+        return f"{prefix}要是出门，路上慢一点。"
 
     @staticmethod
     def _unprompted_logistics_plan(message: str, answer: str) -> bool:
@@ -8861,18 +8925,15 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
 
     @staticmethod
     def _warm_invitation_fallback(context: dict[str, Any]) -> str:
-        """Keep a simple invitation warm without manufacturing lore."""
+        """An unverified invitation cannot become a promise or a movement."""
 
         message = _compact(str(context.get("user_message") or ""))
-        address = str(
-            (context.get("relationship_address_memory") or {}).get("preferred_address") or ""
-        ).strip()
-        prefix = f"{address}，" if address else ""
-        if any(term in message for term in ("散步", "走走", "出去走")):
-            return f"{prefix}好啊。和你一起出去走走，我很愿意；光是听你这样说，心情就轻快了些。你想从哪里开始？"
-        if any(term in message for term in ("一起", "陪我", "好吗", "要不要")):
-            return f"{prefix}好啊。你这样邀请我，我当然愿意陪你一会儿。你想先做什么？"
-        return f"{prefix}我在听。眼下这件事不用急着扯到过去；你想和我慢慢说，还是想让我陪你做点什么？"
+        prefix, subject = dialogue_style.role_terms(context)
+        if any(term in message for term in ("散步", "散散步", "走走", "出去走")):
+            return f"{prefix}出去走走啊，听着挺惬意的。时间{subject}还没想好。"
+        if context.get("public_state_update_catalog") or any(term in message for term in ("一起", "陪我", "要不要")):
+            return f"{prefix}这次邀请{subject}还没拿定主意，先不约时间吧。"
+        return MVPService._natural_dialogue_fallback(context)
 
     @staticmethod
     def _meeting_premises(text: str) -> list[str]:
@@ -9179,10 +9240,10 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             answer,
             lambda sentence: any(_contains_term(sentence, value) for value in forbidden),
         )
-        return cleaned if len(_compact(cleaned)) >= 4 else "我这边没什么要紧的，先陪你聊一会儿。"
+        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context)
 
     @classmethod
-    def _continuity_fallback(cls, answer: str) -> str:
+    def _continuity_fallback(cls, answer: str, context: dict[str, Any] | None = None) -> str:
         normalized_groups = [tuple(_compact(marker) for marker in group) for group in _CONTINUITY_EPHEMERAL_EVENT_GROUPS]
         cleaned = cls._without_matching_sentences(
             answer,
@@ -9191,10 +9252,10 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 for group in normalized_groups
             ),
         )
-        return cleaned if len(_compact(cleaned)) >= 4 else "我记得刚才的话。你想接着说什么？"
+        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context or {})
 
     @classmethod
-    def _unprompted_logistics_fallback(cls, answer: str) -> str:
+    def _unprompted_logistics_fallback(cls, answer: str, context: dict[str, Any] | None = None) -> str:
         cleaned = cls._without_matching_sentences(
             answer,
             lambda sentence: bool(
@@ -9202,7 +9263,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 or _UNPROMPTED_SHARED_PLAN_PATTERN.search(sentence)
             ),
         )
-        return cleaned if len(_compact(cleaned)) >= 4 else "我会把你的话认真放在心上。"
+        return cleaned if re.search(r"\w", cleaned) else cls._natural_dialogue_fallback(context or {})
 
     @staticmethod
     def _logistics_fallback(context: dict[str, Any]) -> str:
@@ -9313,7 +9374,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     "当然，是我参与研发的。那套战术套装参考了安卡希雅休眠舱里的身体数据，"
                     "所以才能和她达到近乎完全的融合。"
                 )
-        return "这件事我记得和本轮提到的那位同伴有关，我会按事实回答。"
+        return "她那边的细节，我也不清楚。"
 
     @classmethod
     def _empty_model_output_fallback(cls, context: dict[str, Any]) -> str:
@@ -9327,12 +9388,12 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         if analyst_stickers:
             caption = _clean_renderable_text(analyst_stickers[0].get("caption"))
             subject = f"这个‘{caption}’表情" if caption else "这个表情"
-            return f"{subject}我收到了。看样子你是想让我先猜猜你的心情？"
+            return f"收到了，{subject}挺有意思的。"
         if context.get("public_state_update_catalog"):
             # Do not manufacture consent: this wording contains neither an
             # immediate acceptance nor a state proposal, so the public state
             # resolver necessarily leaves both participants where they are.
-            return "我听见你的邀请了。让我先想一想，再认真答你。"
+            return cls._warm_invitation_fallback(context)
         if (context.get("dual_persona_context") or {}).get("active"):
             return cls._morsos_fallback(context)
         if cls._is_relationship_roster_question(str(context.get("user_message") or "")):
@@ -9355,10 +9416,6 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             return cls._casual_check_in_fallback(context)
         if focus == "food_or_drink":
             return cls._food_or_drink_fallback(context)
-        if focus == "current_activity":
-            return "我现在在忙自己的事，不过可以和你说话。"
-        if focus == "location":
-            return "我这会儿不方便细说位置，不过能和你聊。"
         if focus == "logistics_detail":
             return MVPService._logistics_fallback(context)
         narrative = cls._narrative_fallback(context)
@@ -9802,7 +9859,13 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         return [] if waiting else ["text_rendezvous_semantics"]
 
     @staticmethod
-    def _text_rendezvous_fallback(context: dict[str, Any]) -> str:
+    def _text_rendezvous_fallback(context: dict[str, Any], answer: str = "") -> str:
+        # The legacy repair detector is deliberately broad. A question,
+        # quotation or hesitation containing a positive word is not consent.
+        if not re.fullmatch(r"(?:好[呀啊吧的]?|行[呀啊吧]?|没问题|当然可以|我愿意)"
+                            r"(?:[，,！!。](?:我们|咱们|我和你)?(?:一起去|出发|走|这就动身)[吧呀啊]?)?[。！!]*",
+                            answer.strip()):
+            return MVPService._warm_invitation_fallback(context)
         address = str(
             (context.get("relationship_address_memory") or {}).get("preferred_address")
             or ""
@@ -9938,11 +10001,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     "除非 original_request 的 question_focus 是 location/current_activity，否则让它们保持背景。"
                     "若包含 unprompted_logistics_plan，在直接回答后自然收束；不得添加未被请求的碰面、集合或共同计划。"
                     "若包含 unprompted_plot_recap，当前是普通陪伴对话；删除未被分析员问起的主线章节、任务回顾或剧情标题。"
-                    "先自然回应邀约或关心，再用一句温暖的追问延续话题，不要为了显得了解角色而强行带剧情。"
+                    "按自己的意愿回应邀约或关心。说完可以停，别为续话追问或编造共同经历。"
                      "若包含 repeated_recent_event_after_channel_switch，承接上一轮已经发生的事实，不得把训练结束、刚回来、刚到达或刚完成任务重新写成此刻的新事件。"
                      "若包含 repeated_response，不能复制上一轮固定句式；从本轮问题的另一个具体角度回答，必要时只保留一句新的简短回应。"
                     "若包含 narrative_action_repetition，保持动作与对白分离，使用角色名第三人称并改换自然的动作或神态；不要机械替换词语，也不要为了制造变化强行添加动作。"
-                    "若包含 visit_location_repeated，位置已经在最近对话中说过；只自然确认分析员可以过来并表示等待，"
+                    "若包含 visit_location_repeated，位置已经在最近对话中说过。保留原有意愿，别擅自改成答应或等待，"
                     "不要再次报地点、改换地点或补写刚结束的活动。"
                     f"{cue_rule}"
                       "若包含 communication_block_type、text_channel_physical_action、text_channel_unseen_visual 或 text_channel_unseen_audio，"
@@ -10008,12 +10071,13 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         if scene.get("status") == "ambiguous":
             names = "、".join(str(item) for item in scene.get("candidates") or [] if item)
             return f"你是在问{names}中的哪一位？告诉我名字，我再好好回答你。"
-        location = str(scene.get("location") or "基地里")
-        activity = str(scene.get("activity") or "暂时休息")
-        if scene.get("subject_role") == "self":
-            return f"我现在在{location}，{activity}。"
-        name = str(scene.get("character_name") or "她")
-        return f"{name}现在在{location}，{activity}。"
+        location = str(scene.get("location") or "").strip()
+        if not location:
+            return "具体在哪儿，我还说不准。"
+        name = "我" if scene.get("subject_role") == "self" else str(scene.get("character_name") or "她")
+        activity = str(scene.get("activity") or "").strip()
+        detail = f"，{activity}" if activity else ""
+        return f"{name}在{location}{detail}。"
 
     @staticmethod
     def _current_activity_fallback(context: dict[str, Any]) -> str:
@@ -10023,12 +10087,13 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         if scene.get("status") == "ambiguous":
             names = "、".join(str(item) for item in scene.get("candidates") or [] if item)
             return f"你是在问{names}中的哪一位？告诉我名字，我再好好回答你。"
-        activity = str(scene.get("activity") or "暂时休息").strip()
-        activity_prefix = "" if activity.startswith(("刚", "已经")) else "刚才"
-        if scene.get("subject_role") == "self":
-            return f"我{activity_prefix}{activity}。现在可以陪你聊会儿。"
-        name = str(scene.get("character_name") or "她")
-        return f"{name}{activity_prefix}{activity}。"
+        activity = str(scene.get("activity") or "").strip()
+        if not activity:
+            return "眼下能跟你聊几句。" if scene.get("subject_role") == "self" else "她在忙什么，我也不清楚。"
+        name = "我" if scene.get("subject_role") == "self" else str(scene.get("character_name") or "她")
+        if activity in {"休息", "训练", "工作", "阅读", "吃饭", "散步", "值班", "整理资料"}:
+            activity = "在" + activity
+        return f"{name}{activity}。"
 
     @staticmethod
     def _companion_social_fallback(context: dict[str, Any]) -> str:
@@ -10045,11 +10110,9 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
     @staticmethod
     def _fenny_voice_fallback(context: dict[str, Any]) -> str:
         focus = str(context.get("question_focus") or "general")
-        if focus == "casual_check_in":
-            return "哎呀，我只是逗你玩嘛。" + MVPService._casual_check_in_fallback(context)
-        if focus in {"food_or_drink", "current_activity", "location"}:
-            return "好啦，别被我吓到。我会好好回答，你慢慢问就是了。"
-        return "我没有真的生气，只是和你开个玩笑。你想说什么，直接告诉我吧。"
+        if focus == "food_or_drink":
+            return MVPService._food_or_drink_fallback(context)
+        return MVPService._natural_dialogue_fallback(context)
 
     @staticmethod
     def _normalize_response_aliases(answer: str, context: dict[str, Any]) -> tuple[str, bool]:
@@ -10429,12 +10492,39 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 return False
         return True
 
+    def _spoken_reply(self, blocks, context, message, *, final=None, published=0):
+        """A style edit never requests a rewrite or replaces a guard rejection."""
+        if not blocks or "_allow_short_opening" not in context:
+            return blocks
+        if final is not None and any(final.get(key) for key in (
+                "memory_candidates", "used_document_ids", "used_relation_candidate_ids")):
+            return blocks
+        candidate = blocks
+        if not published and context["_allow_short_opening"]:
+            candidate = conversation_style.concise_blocks(
+                blocks, message,
+                protected=(row["term"] for row in context.get("signature_terms", ()) if row.get("term")),
+            )
+        # Streaming still offers each complete block immediately. Only the
+        # as-yet unpublished tail can be regrouped, after the full response.
+        if final is not None:
+            candidate = conversation_style.join_fragments(candidate, message, published=published)
+        if candidate is blocks:
+            return blocks
+        if any(_clean_renderable_text(b["text"]) != b["text"] for b in candidate if "text" in b):
+            return blocks
+        answer = self._render_content_blocks(candidate)
+        if (_clean_renderable_text(answer) != answer
+                or self._answer_guardrail_violations(message, answer, context, "immersive", candidate)):
+            return blocks
+        return candidate
+
     def _verify_stream_blocks(self, blocks: list[dict[str, Any]], *, message: str,
                               context: dict[str, Any], channel: str, character_name: str) -> None:
         observer = current_generation_observer()
         if observer is None:
             return
-        observer.ensure_prefix(blocks)
+        blocks = conversation_style.published_prefix(blocks, observer, context)
         answer = self._render_content_blocks(blocks)
         normalized, reclassified = self._normalize_content_blocks_with_diagnostics(
             {"content_blocks": blocks}, channel, answer, character_name
@@ -10450,7 +10540,11 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                 observer.fail("stream_validation_failed")
             return
         if self._stream_verbal_blocks_complete(blocks):
-            observer.publish(blocks)
+            # Verify each complete JSON block immediately. Save a source
+            # binding only after the existing publication boundary accepts it.
+            spoken = blocks if observer.published_blocks else self._spoken_reply(blocks, context, message)
+            if observer.publish(spoken) and spoken is not blocks:
+                context["_original_spoken_block"] = dict(blocks[0])
 
     def chat(
         self,
@@ -10485,6 +10579,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
         turn_frame: TurnFrame | dict[str, Any] | None = None,
         session_experiences: list[dict[str, Any]] | None = None,
         domain_routing: bool = True,
+        worn_look: WornLook | None = None,
     ) -> dict[str, Any]:
         if not self.chat_enabled():
             raise MVPChatDisabled("MVP 对话接口未开启。请设置 MVP_CHAT_ENABLED=true 后重启 API。")
@@ -10647,7 +10742,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
                     character_name=character.display_name,
                 )
             )
-        style_context = self._resolve_style_context(
+        style_context = self._worn_style(character.character_id, worn_look) if worn_look else self._resolve_style_context(
             character.character_id,
             message.strip(),
             costume_context,
@@ -10696,7 +10791,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒�
             context["question_focus"] = "visit_followup"
             context["conversation_mode"] = "natural_chat"
             context["response_contract"] = (
-                "角色的当前位置最近已经明确说过。自然接受分析员过来、表示等待或提醒路上小心；"
+                "角色的当前位置最近已经明确说过。按自己的意愿回应来访，尚未约好就不要许诺等待。"
                 "不要重复地点，不要改口为另一个地点，也不要突然补写训练或工作。"
             )
             context["live_scene"] = None
@@ -10843,14 +10938,24 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
 """
             if frame is not None:
                 system_prompt += "\n上面的旧 state_updates 格式仅供兼容说明；本轮只使用 interaction_decision，state_updates=[]，正文最后输出 content_blocks。\n"
-        if (getattr(self, "local_conversation_style", False) and mode == "immersive"
-                and not _is_source_line_request(message) and not (context.get("dual_persona_context") or {}).get("active")):
-            from .conversation_style import DIRECTION, direction
-            if character.display_name in DIRECTION:
-                system_prompt += "\n以角色本身为先，情境冲突时舍弃表演提示。" + DIRECTION[character.display_name]
-            turns = list((context.get("session_context") or {}).get("turns") or [])
-            recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
-            context["delivery_hint"] = direction("", message, recent, scene=active_channel)
+        if mode == "immersive" and not _is_source_line_request(message):
+            system_prompt += "\n" + conversation_style.NATURAL_REPLY
+            if not (context.get("dual_persona_context") or {}).get("active"):
+                turns = (context.get("session_context") or {}).get("turns") or []
+                context["_allow_short_opening"] = not (
+                    context.get("interaction_hint") or public_state_update_catalog or context.get("mentioned_characters")
+                    or session_experiences
+                )
+                if getattr(self, "local_conversation_style", False):
+                    acting = conversation_style.DIRECTION.get(character.display_name)
+                    if acting:
+                        system_prompt += "\n以角色本身为先，情境冲突时舍弃表演提示。" + acting
+                    recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
+                    context["delivery_hint"] = conversation_style.direction("", message, recent, scene=active_channel)
+                else:
+                    context["delivery_hint"] = conversation_style.recent_hint(turns)
+        if worn_look:
+            system_prompt += worn_look.note()
         user_prompt = self._prompt(
             character, message.strip(), context, **({"static_role": static_role} if static_role is not None else {})
         )
@@ -10939,7 +11044,8 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
         # Only a definite successful-but-empty provider response reaches this
         # branch. Network errors have already raised and are never replayed.
         # One compact recovery consumes at most the second provider HTTP call.
-        if not answer_text.strip() and not has_sticker_output and not system_arrival:
+        public_image = bool((thinking_decision or {}).get("public_image_input"))
+        if not answer_text.strip() and not has_sticker_output and not system_arrival and not public_image:
             recovery_kwargs = dict(initial_kwargs)
             recovery_kwargs.pop("user_content", None)
             recovery_started = time.perf_counter()
@@ -11004,7 +11110,9 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
             message.strip(), answer_text, context, mode, raw_blocks
         )
         if observer is not None and observer.published_blocks:
-            observer.ensure_prefix(raw_blocks or [])
+            raw_blocks = conversation_style.published_prefix(raw_blocks or [], observer, context)
+            generated["content_blocks"] = raw_blocks
+            answer_text = self._render_content_blocks(raw_blocks)
             if guardrail_violations:
                 observer.fail("stream_validation_failed")
         initial_in_person_block_violations = {
@@ -11083,8 +11191,8 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
             fallback_answer = answer_text
             fallback_generated = copy.deepcopy(generated)
             try:
-                if system_arrival:
-                    # A proactive event has one paid attempt. Preserve the
+                if system_arrival or public_image:
+                    # These operations have one paid attempt. Preserve the
                     # existing rejection/fallback validation without a repair call.
                     raise MVPProviderError("arrival_provider_call_budget_exhausted")
                 retry_kwargs: dict[str, Any] = {"mode": mode}
@@ -11157,7 +11265,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                 in_person_block_rewrite = True
                 content_block_guard_rejected = True
             elif "text_rendezvous_semantics" in retry_violations:
-                answer_text = self._text_rendezvous_fallback(context)
+                answer_text = self._text_rendezvous_fallback(context, fallback_answer)
                 generated = {
                     "answer": answer_text,
                     "content_blocks": [{
@@ -11170,7 +11278,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                     "used_relation_candidate_ids": [],
                     "uncertainties": [],
                     "citation_notes": [
-                        "远程邀约语义已校正为角色先行等待，未声明双方共同抵达。"
+                        "已核对远程邀约中的意愿，未声明双方共同抵达。"
                     ],
                 }
                 rendezvous_semantics_guard = True
@@ -11446,7 +11554,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                     unsupported_premises,
                 )
                 if "unprompted_logistics_plan" in retry_violations:
-                    answer_text = self._unprompted_logistics_fallback(answer_text)
+                    answer_text = self._unprompted_logistics_fallback(answer_text, context)
                 generated = fallback_generated
                 generated["answer"] = answer_text
                 generated.pop("content_blocks", None)
@@ -11461,7 +11569,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                 generated.pop("content_blocks", None)
                 scene_privacy_guard = True
             elif "unprompted_logistics_plan" in retry_violations:
-                answer_text = self._unprompted_logistics_fallback(fallback_answer)
+                answer_text = self._unprompted_logistics_fallback(fallback_answer, context)
                 generated = fallback_generated
                 generated["answer"] = answer_text
                 generated.pop("content_blocks", None)
@@ -11485,7 +11593,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                 }
                 plot_recap_guard = True
             elif "repeated_recent_event_after_channel_switch" in retry_violations:
-                answer_text = self._continuity_fallback(fallback_answer)
+                answer_text = self._continuity_fallback(fallback_answer, context)
                 generated = fallback_generated
                 generated["answer"] = answer_text
                 generated.pop("content_blocks", None)
@@ -11557,7 +11665,7 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                 for item in retry_violations
             ):
                 answer_text = (
-                    self._visit_followup_fallback(context)
+                    self._visit_followup_fallback(context, fallback_answer)
                     if "visit_location_repeated" in retry_violations
                     else self._visit_location_fallback(context)
                 )
@@ -11825,6 +11933,11 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
                     }
                 ]
                 empty_model_output_guard = True
+        if not guardrail_violations:
+            content_blocks = self._spoken_reply(
+                content_blocks, context, message.strip(), final=generated,
+                published=len(observer.published_blocks) if observer is not None else 0,
+            )
         answer_text = self._render_content_blocks(content_blocks)
         generated["content_blocks"] = content_blocks
         generated["answer"] = answer_text

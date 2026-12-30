@@ -9,7 +9,7 @@ from tests.test_voice_draw import FakeBailian
 
 def owner(device, site, monkeypatch):
     vendor = FakeBailian()
-    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    monkeypatch.setattr(site, "voice_sockets", vendor.socket)
     name = register(device)
     device.run(SYNC)
     store = site.app.state.account_gate.accounts

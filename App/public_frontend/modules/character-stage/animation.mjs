@@ -4,9 +4,52 @@ import { consumeSteps, cloneJsonSteps } from './preparation.mjs';
 
 // Per-character mapping retains A's loop/enter vocabulary. Optional face/hold and
 // talk_source are adapter fields, pending A's final mapping; never confer approval.
-export function prepareAnimations(input, mapping, { gameId, allowDraft = false, localCostume = false } = {}) {
-  return consumeSteps(prepareAnimationSteps(input, mapping, { gameId, allowDraft, localCostume }));
+export function prepareAnimations(input, mapping, options = {}) {
+  return consumeSteps(prepareAnimationSteps(input, mapping, options));
 }
+
+// 020's own blink starts after the short body reactions have finished. For
+// retain-original cells, sample only this expression and its own rig's idle.
+// Never borrow another expression, swap attachments, or touch the speech layer.
+export function bubuEyeMotion(loop, hold, idle) {
+  const tracks = {bones:{}, deform:{}};
+  const facial = /^(?:yan_[lr]\d*|meimao_[lr]\d*|(?:[a-z]+\/)?[a-z]+_(?:meimao|jiemao|yanpi)\d+)$/;
+  for (const source of [loop, hold]) {
+    for (const [name, curves] of Object.entries(source?.bones || {})) {
+      if (facial.test(name)) tracks.bones[name] = {...tracks.bones[name], ...curves};
+    }
+    for (const [skin, slots] of Object.entries(source?.deform || {})) {
+      for (const [name, mesh] of Object.entries(slots)) if (facial.test(name)) {
+        const layer = tracks.deform[skin] ||= {};
+        layer[name] = {...layer[name], ...mesh};
+      }
+    }
+  }
+  const keys = tracks.bones.yan_l7?.rotate || [];
+  const peak = keys.findIndex(frame => frame.time > 0 && Math.abs(frame.angle || 0) > 0);
+  if (peak < 1 || !(keys[peak-1].time < keys[peak].time)) return null;
+  const time = keys[peak].time;
+  // A smile can already have closed eyes and explicitly static, zero-offset
+  // brows. Only there, allow the matching rig's own idle eyebrow motion through.
+  // Move its key times with the current blink, preserving its authored offsets.
+  const idlePeak = idle?.bones?.yan_l7?.rotate?.find(frame=>frame.time>0 && frame.angle)?.time;
+  if (idlePeak) for (const name of ['meimao_l1','meimao_r1']) {
+    for (const channel of ['translate','rotate']) {
+      const curve=tracks.bones[name]?.[channel], native=idle.bones[name]?.[channel];
+      if (curve?.length===1 && !curve[0].x && !curve[0].y && !curve[0].angle && native?.length>1) {
+        tracks.bones[name][channel]=native.map(frame=>({...frame,time:(frame.time||0)*keys[peak].time/idlePeak}));
+      }
+    }
+  }
+  for (const group of [tracks.bones, ...Object.values(tracks.deform)]) {
+    for (const [name, curves] of Object.entries(group)) {
+      for (const [channel, frames] of Object.entries(curves)) if (frames.length < 2) delete curves[channel];
+      if (!Object.keys(curves).length) delete group[name];
+    }
+  }
+  return {time, tracks};
+}
+
 export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = false, localCostume = false, lookId } = {}) {
   const json = yield* cloneJsonSteps(input), original = input.animations;
   if (!mapping?.neutral?.loop || !original[mapping.neutral.loop]) throw Error('stage_mapping_neutral');
@@ -108,6 +151,9 @@ export function* prepareAnimationSteps(input, mapping, { gameId, allowDraft = fa
     }
     entries[state] = { loop, enter, face, hold, talk, sourceLoop: entry.loop,
       mix: entry.mix || {}, fallback: entry !== requested, tier: entry.tier || 'draft' };
+    if (localCostume && gameId === '020' && ['look-020','look-020a'].includes(lookId) && entry === requested) {
+      entries[state].eyeMotion = bubuEyeMotion(original[entry.loop], original[hold], original[mapping.neutral.loop]);
+    }
     yield;
   }
   return { json, entries, bodyNames, bodyFor: name=>consumeSteps(split(name)), mouthDisabled, talkBones, closeBones, slotMask };

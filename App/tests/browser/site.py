@@ -64,7 +64,7 @@ class Site:
                                "group_chat_v1", "gathering_v1", "accounts_v1", "cloud_records_v1"), True)
         settings = replace(_settings(), public_origin=self.origin, development_origins=(), turnstile_site_key="",
                            database_url=f"sqlite+pysqlite:///{(folder / 'site.sqlite3').as_posix()}", account_keys=OLD_KEY,
-                           cloud_object_root=folder / "objects", **{**flags, "group_features": GROUP_FEATURES, "enabled_providers": ("deepseek", "openai"), **changes})
+                           cloud_object_root=folder / "objects", **{"app_version": "2.1.0", **flags, "group_features": GROUP_FEATURES, "enabled_providers": ("deepseek", "openai"), **changes})
         # The application serializes its SQLite work on one thread. A browser can close
         # before a request finishes, so never borrow its connection on the test thread.
         self.test_database = create_engine(settings.database_url, poolclass=NullPool)
@@ -94,7 +94,10 @@ class Site:
         async def connected():
             return client
         app.state.provider_http._for_current_loop = connected
-        app.state.voice_sockets = self._speech  # her speech, over the fake task protocol
+        # Keep the fake installed for the whole module. Patching a dynamic
+        # Starlette State attribute can remove it between successive visitors.
+        self.voice_sockets = self._speech
+        app.state.voice_sockets = lambda url, headers: self.voice_sockets(url, headers)
 
     @staticmethod
     async def _in_front(request, call_next):
@@ -199,7 +202,18 @@ class Site:
     @contextmanager
     def running(self):
         server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", access_log=False, log_level="critical", proxy_headers=False))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [self.listener]}, daemon=True)
+
+        def serve():
+            if os.name == "nt":
+                # A browser reset can interrupt Proactor's shutdown() before
+                # it detaches the socket, leaving wait_closed() blocked. This
+                # thread only serves TCP. Leave Playwright's event loop alone.
+                with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+                    runner.run(server.serve(sockets=[self.listener]))
+            else:
+                server.run(sockets=[self.listener])
+
+        thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
             deadline = time.monotonic() + 20
@@ -220,16 +234,28 @@ class Site:
             assert not self.unexpected_service, "The synthetic site tried an unhandled synchronous service"
 
 
+def only_here(route):
+    """Nothing leaves the loopback site."""
+    try:
+        route.continue_() if urlsplit(route.request.url).hostname == "127.0.0.1" else route.abort()
+    except Exception as error:
+        # A page that navigated away has settled its own requests.
+        if "already handled" not in str(error):
+            raise
+
+
 class Visitor:
     """One browser profile. `errors` collects what a visitor should never cause: script errors, forbidden loads and unexpected answers."""
 
     def __init__(self, site, browser, *, phone=False, letters=False, new_device=False, viewport=None, reduced_motion="reduce", **options):
         self.site, self.errors = site, []
         viewport = viewport or ({"width": 390, "height": 844} if phone else {"width": 1280, "height": 800})
+        # only_here must see every request. test_pwa.py has its own contexts with a real worker.
+        options.setdefault("service_workers", "block")
         self.context = browser.new_context(viewport=viewport, is_mobile=phone, has_touch=phone, locale="zh-CN",
                                            reduced_motion=reduced_motion, **options)
         self.context.set_default_timeout(12000)
-        self.context.route("**/*", lambda route: route.continue_() if urlsplit(route.request.url).hostname == "127.0.0.1" else route.abort())
+        self.context.route("**/*", only_here)
         self.context.add_init_script("localStorage.setItem('project-snow-public:welcome:2', 'seen');")
         if not new_device:
             self.context.add_init_script("localStorage.setItem('project-snow-public:tour:1', 'done');")
@@ -310,4 +336,15 @@ def changed(one, other):
 
 
 def chromium(playwright):
+    executable = os.getenv("PROJECT_SNOW_TEST_CHROMIUM_91")
+    if executable:
+        browser = playwright.chromium.launch(executable_path=executable, args=[
+            "--disable-gpu", "--disable-background-networking", "--disable-component-update",
+            "--disable-sync", "--disable-domain-reliability",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+        ])
+        if not browser.version.startswith("91."):
+            browser.close()
+            raise RuntimeError("The legacy smoke test requires Chromium 91")
+        return browser
     return playwright.chromium.launch(channel=os.getenv("PROJECT_SNOW_PLAYWRIGHT_CHANNEL") or None)

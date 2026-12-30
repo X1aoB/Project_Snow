@@ -1,6 +1,7 @@
 // 欢迎卡，和两步接通线路。
 import { h, icon, sheet, toast, segmented, loadStyles } from "/ui/dom.js";
-import { FIRST, KEEP, hostedPhone, initialTerm, phoneLetters, validChatModel, listModels, openLine, providerName, useModel } from "/ui/line.js";
+import { ios } from "/modules/native-ios.mjs";
+import { FIRST, KEEP, lineHelp, hostedPhone, initialTerm, localPhone, localPhoneReady, phoneLetters, validChatModel, listModels, openLine, providerName, useModel } from "/ui/line.js";
 
 const KEY_PROBLEMS = { credential_invalid: "这次接通已经失效，请再试一次。", provider_credential_rejected: "这个 Key 没有通过。检查有没有复制完整、账户有没有余额。",
   hosted_stop_failed: "未确认原托管线路已停止后台使用。请在「通讯线路」查看后再换线路。" };
@@ -41,25 +42,33 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
   const providers = h("div.prov", { role: "radiogroup", "aria-label": "厂商" });
   let expanded = false;
   const more = h("button.link.small", { "aria-expanded": "false", onclick: () => { showAll(!expanded); if (expanded) providers.querySelector(`[data-id="${rest.find(id => id !== chosen) || rest[0]}"]`)?.focus(); } });
-  const get = h("a.link.small", { target: "_blank", rel: "noreferrer" });
+  const get = ios.available
+    ? h("button.link.small", { onclick: () => lineHelp(host, chosen) }, "在哪找 Key")
+    : h("a.link.small", { target: "_blank", rel: "noreferrer" });
   const key = h("input", { type: "password", autocomplete: "off", spellcheck: false, placeholder: "粘贴到这里", "aria-label": "API Key" });
   const reveal = h("button.ib.plain", { "aria-label": "显示 Key", onclick: () => { const open = key.type === "password"; key.type = open ? "text" : "password"; reveal.replaceChildren(icon(open ? "hide" : "eye")); } }, icon("eye"));
   const base = h("input", { type: "url", inputMode: "url", maxLength: 255, autocomplete: "off", spellcheck: false, placeholder: "https://api.example.com/v1", "aria-label": "中转站地址", value: relay ? state.relayBase : "" });
-  const model = h("input", { maxLength: 200, autocomplete: "off", spellcheck: false, placeholder: "不填就自动用最新的聊天模型", "aria-label": "型号" });
+  const model = h("input", { maxLength: 400, autocomplete: "off", spellcheck: false, placeholder: "不填就自动用最新的聊天模型", "aria-label": "型号" });
   const selectModel = h("input", { type: "checkbox" });
   const caption = h("b");
-  const access = phoneLetters(host) ? h("p.note", { role: "status" }) : null;
+  const access = phoneLetters(host) || (host.background && signedIn) ? h("p.note", { role: "status" }) : null;
   function explain() {
     if (!access) return;
     const local = KEEP.find(([id]) => id === keep)?.[1];
     const retained = state.credential.startsWith(host.constants.ACCOUNT_LINE) || state.account?.line;
     access.textContent = !signedIn ? "后台主动来信需要先登录。无需开启云记录。"
       : keep === "tab" ? "只这一次，后台任务无法恢复线路。" + (initial === "tab" ? "" : "如有需要，可勾选「记住」并保留本机保存。")
+      : hosted.checked && host.background ? "账号托管不自动开启后台来信。服务可用时，可在「通讯线路」单独确认费用并开启。即使关掉应用，服务仍可生成来信。"
+      : host.deviceLetters?.supports() && signedIn ? "本机凭证保存在钥匙串。可在「通讯线路」单独确认费用，允许系统唤醒时尝试生成来信。不会自动转成账号托管。"
+      : !phoneLetters(host) ? "本机保存的线路只在应用打开时使用。后台来信需另行授权账号托管线路。"
       : hosted.checked && hostedPhone(host) ? "账号托管的后台使用默认关闭。接通后可在「设置 → 通讯线路」单独允许 2 小时，每封可能产生费用。取消托管勾选可选本机保存。"
       : hosted.checked ? "当前选的是账号托管，后台任务无法恢复。若想在锁屏后继续尝试来信，请保留「记住」并取消勾选「加密存到我的账号」。"
+      : localPhone(host) ? localPhoneReady(host)
+        ? "本机保存 " + local + "。要在后台生成来信，请在「我的 → 手机通知与来信」单独确认费用。授权最晚随本机线路到期，换线路、换型号或退出账号后需重新确认。"
+        : "当前服务未开放本机后台来信。保存线路不会开启后台调用。"
       : "本机保存 " + local + "，来信许可最长 " + (keep === "30d" ? "7 天" : local) + "。后台不会续期，还需在「手机通知与应用更新」单独确认费用。";
     if (signedIn && !hosted.checked && retained) access.textContent += "改选不会删除已托管的 Key。要撤销托管，请在使用托管线路时先点「断开」。";
-    if (!hosted.checked && hostedPhone(host) && state.credential.startsWith(host.constants.ACCOUNT_LINE)) access.textContent += "接通前会先停止托管线路的后台许可。";
+    if (!hosted.checked && (host.background || hostedPhone(host)) && state.credential.startsWith(host.constants.ACCOUNT_LINE)) access.textContent += "接通前会先停止托管线路的后台许可。";
   }
   const showTerm = () => {
     caption.textContent = "记住 " + KEEP.find(([id]) => id === (keep === "tab" ? initial : keep))[1];
@@ -94,8 +103,8 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
     const details = state.config.providers.find(item => item.provider_id === id), link = host.safeExternalUrl(details?.console_url);
     showAll(expanded);
     providers.querySelector(`[data-id="${id}"]`)?.focus({ preventScroll: true });
-    get.hidden = !link;
-    if (link) { get.href = link; get.replaceChildren(`去${/^[A-Z]/i.test(providerName(host, id)) ? " " : ""}${providerName(host, id)}${/[a-z]$/i.test(providerName(host, id)) ? " " : ""}获取`, icon("go")); }
+    get.hidden = ios.available ? !chosen : !link;
+    if (link && !ios.available) { get.href = link; get.replaceChildren(`去${/^[A-Z]/i.test(providerName(host, id)) ? " " : ""}${providerName(host, id)}${/[a-z]$/i.test(providerName(host, id)) ? " " : ""}获取`, icon("go")); }
     caveat.textContent = details?.caveat || "";
     caveat.hidden = !details?.caveat;
   }
@@ -123,14 +132,15 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
     !relay && !host.configured() && h("p.note.line-needed", { role: "status" }, host.missingLine(),
       accounts && !signedIn && h("button.link", { onclick: () => {
         box.close();
-        for (const dialog of document.querySelectorAll("dialog.activity-sheet[open],dialog[open]:has(.play-people)")) dialog.close();
+        for (const dialog of document.querySelectorAll("dialog[open]"))
+          if (dialog.classList.contains("activity-sheet") || dialog.querySelector(".play-people")) dialog.close();
         host.go("page", "account");
       } }, "请登录", icon("chev"))),
     !relay && host.subscription.enabled() && h("button.btn.codex-door", { type: "button", onclick: () => {
       box.close();
       void import("/ui/codex.js").then(module => module.openCodex(host));
     } }, "用 Codex 订阅连接", icon("chev")),
-    relay ? [step("1", "中转站地址"), h("label.field", {}, base), h("p.note", {}, "中转站是别人开的服务，你的 Key 和聊天内容都会经过它，请只用信得过的。")]
+    relay ? [step("1", "中转站地址"), h("label.field", {}, base), h("p.note", {}, "填服务商提供的基础地址，例如 https://api.example.com/v1，无需再加 /chat/completions。你的 Key 和聊天内容会经过中转站，请只用信得过的服务。")]
       : [step("1", "选择厂商"), providers, more, caveat],
     step("2", "粘贴 API Key", relay ? null : get), h("label.field.key", {}, key, reveal), relay && h("label.named", {}, "型号", h("span.field", {}, model)), human, error,
     policy?.options.includes("7d") && h("label.tick", {}, remember, h("span", {}, caption, h("small", {}, "公用电脑请取消勾选"))), hosting, advanced, access,
@@ -197,11 +207,17 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
         let found;
         try { found = await listModels(host, controller.signal); }
         catch (problem) {
-          if (problem.name === "AbortError" || problem.message !== "provider_model_discovery_failed") throw problem;
+          if (problem.name === "AbortError") throw problem;
+          if (relay && problem.message === "provider_endpoint_unavailable") {
+            return askForModel([], "这个地址没有模型目录。检查基础地址和 /v1，或填入已知可用的完整型号。");
+          }
+          if (problem.message !== "provider_model_discovery_failed") throw problem;
           return askForModel([], "这家没有给出型号列表，请填一个你账户能用的型号。");
         }
         name = found.default_model || "";
-        if (!name) return askForModel(found.models, "没法自动挑一个，请选你要用的型号。");
+        if (!name) return askForModel(found.models, found.models.length
+          ? "这些型号可能另收联网搜索费。请核对后勾选「接通时自己选择模型」，或手动填写普通聊天型号。"
+          : "没法自动挑一个，请选你要用的型号。");
       }
       if (!box.dialog.open || controller.signal.aborted) return;
       if (!sameSession() || opened.credential !== state.credential) throw Error("record_session_changed");
@@ -209,7 +225,7 @@ export async function openConnect(host, { provider = "", relay = false } = {}) {
       if (state.account?.signed_in && opened.credential.startsWith(host.constants.ACCOUNT_LINE)) await host.loadAccount();
       host.localPreferences.setItem(host.constants.WELCOME_KEY, "seen");
       box.close();
-      toast("线路接通了，去找她们聊聊吧");
+      toast("已选好模型，去「消息」里聊一句，收到回复就能确认线路可用。", {untilCompose:true});
     } catch (problem) {
       if (problem.name === "AbortError") return;
       if (["provider_credential_rejected", "credential_invalid"].includes(problem.message)) { opened = null; host.clearCredential(); key.placeholder = "粘贴到这里"; key.focus(); }

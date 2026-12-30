@@ -101,7 +101,10 @@ def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, br
     hits = install_art(me, broken=broken)
     me.until("return host.state.birthdayCalendar?.length === 22")
     assert me.run("return !host.state.birthdaysToday.length")
-    result = me.run("""const img=document.querySelector('.spot-art.drawn img');
+    # Resolving the calendar can replace the spotlight. Sample the finished
+    # image and its measured height on the same render.
+    result = me.until("""const img=document.querySelector('.spot-art.drawn img');
+        if (!img?.naturalHeight || !img.getBoundingClientRect().height) return null;
         return [img.closest('.spotlight').dataset.snowCharacter, img.naturalHeight,
                 Math.ceil(img.getBoundingClientRect().height * devicePixelRatio)]""")
     cid, height, needed = result

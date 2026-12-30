@@ -4,6 +4,11 @@ const { app, BrowserWindow, session } = require("electron");
 const fs = require("fs");
 const path = require("path");
 
+// This historical preview smoke never opens the installed preview or public profile.
+const previewProfile = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "snow-legacy-test-"));
+app.setPath("userData", previewProfile);
+app.setPath("sessionData", previewProfile);
+
 const LANDING_URL = "http://127.0.0.1:8080/";
 const IMMERSIVE_URL = "http://127.0.0.1:8080/immersive/";
 const WORKSPACE_URL = "http://127.0.0.1:8080/workspace/";

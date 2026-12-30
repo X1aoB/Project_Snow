@@ -25,6 +25,21 @@ from tests.test_postgres_integration import database, migrate  # noqa: F401
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="TEST_POSTGRES_URL required")
 ROLE = "project_snow_api"
 MAIL_WORKER = "project_snow_feedback_mailer"
+LETTER_TABLES = {"acct_letter_grant", "acct_letter_cursor", "acct_letter_inbox", "acct_apns_device", "acct_apns_dispatch",
+                 "acct_apns_permit"}
+HEIM_TABLES = {"acct_heim_cursor", "acct_heim_entry", "acct_heim_notice", "acct_heim_request"}
+HEIM_AUTO_TABLES = {"acct_heim_" + table for table in ("auto", "schedule", "auto_call", "auto_post", "page")}
+WORLD_FORUM_TABLES = {"acct_world_" + table for table in (
+    "acceptance", "title", "category", "report_category", "penalty", "email_outbox",
+)}
+WORLD_TABLES = {"acct_world_" + table for table in (
+    "cursor", "player", "entry", "path", "like", "block", "notice", "action", "case", "report",
+)}
+CIRCLE_RETENTION_TABLES = {"acct_heim_favorite", "acct_heim_player_post"}
+HEAD_ADDITIONS = (LETTER_TABLES | HEIM_TABLES | HEIM_AUTO_TABLES | WORLD_TABLES | WORLD_FORUM_TABLES
+                  | CIRCLE_RETENTION_TABLES | {"acct_heim_grace", "acct_heim_legacy_post",
+                                               "acct_world_reviewer", "acct_world_review_access",
+                                               "acct_world_mode"})
 
 
 @pytest.fixture
@@ -179,8 +194,21 @@ def test_legacy_tables_stay_append_only_and_mail_worker_cannot_read_archives(acc
             db.execute(text(statement))
     with engine.connect() as db:
         private = [name for name in inspect(db).get_table_names() if name.startswith(("acct_", "sync_", "vp_"))]
-        assert len(private) == 31 and {"acct_group_speech", "acct_voice", "acct_voice_setting", "acct_voice_dispatch"} <= set(private)
-        for name in set(private) - {"acct_mail"}:
+        assert len(private) == 31 + len(HEAD_ADDITIONS)
+        assert HEAD_ADDITIONS | {
+            "acct_group_speech", "acct_voice", "acct_voice_setting", "acct_voice_dispatch",
+        } <= set(private)
+        grants = {"r": MAIL_WORKER, "t": "acct_world_email_outbox"}
+        for permission in ("SELECT", "DELETE"):
+            check = text("SELECT has_table_privilege(:r, :t, :p)")
+            assert db.execute(check, {**grants, "p": permission}).scalar_one()
+        mutation = text("SELECT has_table_privilege(:r, :t, 'INSERT,UPDATE,TRUNCATE')")
+        assert not db.execute(mutation, grants).scalar_one()
+        columns = {c["name"] for c in inspect(db).get_columns(grants["t"])
+                   if db.execute(text("SELECT has_column_privilege(:r, :t, :c, 'UPDATE')"),
+                                 {**grants, "c": c["name"]}).scalar_one()}
+        assert columns == {"attempts", "next_ms"}
+        for name in set(private) - {"acct_mail", "acct_world_email_outbox"}:
             assert not db.execute(text("SELECT has_table_privilege(:r, :t, 'SELECT,INSERT,UPDATE,DELETE') "
                                        "OR has_any_column_privilege(:r, :t, 'SELECT,INSERT,UPDATE')"), {"r": MAIL_WORKER, "t": name}).scalar_one(), name
 
@@ -237,7 +265,9 @@ def test_200_voice_and_room_preferences_expand_without_touching_accounts(databas
     migrate(database)
     expanded = signature(database)
     assert {name: expanded[name] for name in schema} == schema
-    assert set(expanded) - set(schema) == {"acct_voice_setting", "acct_voice_dispatch", "acct_group_speech"}
+    assert set(expanded) - set(schema) == {
+        "acct_voice_setting", "acct_voice_dispatch", "acct_group_speech",
+    } | HEAD_ADDITIONS
     room = str(uuid4())
     current.set_group_speech(user, room, True, False, 120, 0)
     sentence = str(uuid4())
@@ -283,7 +313,8 @@ def test_old_releases_keep_working_before_and_after(database, legacy_package, tm
         "acct_account", "acct_identity", "acct_password", "acct_passkey", "acct_recovery_code", "acct_session",
         "acct_challenge", "acct_mail", "acct_used_challenge", "acct_consent", "acct_line", "acct_voice", "acct_voice_setting",
         "acct_voice_dispatch", "acct_group_speech", "sync_object", "sync_space",
-        "sync_stream", "sync_block", "vp_account_wallet", "vp_refund_request", "vp_day_close", "acct_admin", "vp_transfer"}
+        "sync_stream", "sync_block", "vp_account_wallet", "vp_refund_request", "vp_day_close", "acct_admin",
+        "vp_transfer"} | HEAD_ADDITIONS
 
     keys = KeyRing(OLD_KEY)  # noqa: F405
     accounts = AccountStore(database, keys, clock=clock)

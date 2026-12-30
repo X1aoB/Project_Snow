@@ -16,6 +16,7 @@ concurrency:
 jobs:
   public-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -60,9 +61,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.public-build.outcome == 'success' }}
         shell: bash
         run: |
-          cleanup() { docker rm -f snow-public-nightly >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
-          docker run -d --name snow-public-nightly -p 18000:8000 \
+          container=$(docker create --pull never --network none \
             -e PUBLIC_ALLOW_INSECURE_DEV=true \
             -e PUBLIC_AUTO_CREATE_SCHEMA=true \
             -e PUBLIC_DATABASE_URL=sqlite+pysqlite:////tmp/public.db \
@@ -72,14 +71,16 @@ jobs:
             -e PUBLIC_IP_HMAC_KEY=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg \
             -e PUBLIC_QQ_KEY=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg \
             -e PUBLIC_ADMIN_TOKEN=ci-only \
-            project-snow-public:nightly-security
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18000/public/v1/health/live >/dev/null; then
+            project-snow-public:nightly-security)
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker start "$container" >/dev/null
+          for ((i=0; i<30; i++)); do
+            if docker exec -i "$container" python -I -B - < App/scripts/check_public_liveness.py 2>/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          docker logs snow-public-nightly
+          docker logs "$container"
           exit 1
       - name: Enforce public image vulnerability gate
         if: ${{ always() && !cancelled() && steps.public-scan.outcome == 'success' }}
@@ -87,18 +88,33 @@ jobs:
 
   embedding-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # patched-runtime pulls the approved GHCR base by digest on every rebuild.
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Prepare the same complete embedding context used for publication
+        id: embedding-plan
+        run: python App/scripts/prepare_embedding_context.py --app-root App --github-output "$GITHUB_OUTPUT"
       - id: embedding-build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: App
-          file: App/infra/embedding.Dockerfile
+          context: ${{ steps.embedding-plan.outputs.context }}
+          file: ${{ steps.embedding-plan.outputs.context }}/infra/embedding.Dockerfile
+          platforms: linux/amd64
           pull: true
           push: false
           load: true
           tags: project-snow-embedding:nightly-security
+          labels: io.project-snow.embedding-inputs-sha256=${{ steps.embedding-plan.outputs.inputs_sha256 }}
           no-cache: true
           cache-to: type=gha,mode=max,scope=embedding
       - id: embedding-scan
@@ -115,26 +131,22 @@ jobs:
         if: ${{ always() && !cancelled() && steps.embedding-build.outcome == 'success' }}
         shell: bash
         run: |
-          cleanup() { docker rm -f snow-embedding-nightly >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
-          docker run -d --name snow-embedding-nightly -p 18001:8000 project-snow-embedding:nightly-security
+          container=$(docker create --pull never --network none project-snow-embedding:nightly-security)
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker start "$container" >/dev/null
           ready=false
-          for i in $(seq 1 120); do
-            if curl -fsS http://127.0.0.1:18001/health >/dev/null; then
+          for ((i=0; i<120; i++)); do
+            if docker exec "$container" python -I -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2).close()' 2>/dev/null; then
               ready=true
               break
             fi
             sleep 1
           done
           if [ "$ready" != true ]; then
-            docker logs snow-embedding-nightly
+            echo "::error::Embedding container did not become ready"
             exit 1
           fi
-          curl -fsS \
-            -H 'Content-Type: application/json' \
-            -d '{"inputs":["Project Snow nightly embedding health check"]}' \
-            http://127.0.0.1:18001/embed \
-            | python -c 'import json, math, sys; payload = json.load(sys.stdin); vectors = payload["vectors"]; assert len(vectors) == 1 and len(vectors[0]) == 512; assert all(math.isfinite(value) for value in vectors[0])'
+          docker exec -i "$container" python -I -B - probe < App/scripts/compare_embedding_vectors.py
       - name: Enforce embedding image vulnerability gate
         if: ${{ always() && !cancelled() && steps.embedding-scan.outcome == 'success' }}
         run: python App/scripts/report_trivy_findings.py trivy-embedding.json

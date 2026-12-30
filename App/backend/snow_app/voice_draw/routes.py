@@ -16,6 +16,7 @@ from pydantic import Field, StrictBool, StrictInt
 
 from ..public_contracts import StrictModel
 from ..voice_marks import verified_speech
+from . import rounds
 from .library import Character, Library, LibraryError
 from .vendor import Bailian, VendorError, belongs, open_socket, prefix_of
 
@@ -34,6 +35,7 @@ class Keyed(StrictModel):
 
 class DrawRequest(Keyed):
     character_id: str = Field(pattern=_CHARACTER)
+    round_id: str | None = Field(default=None, pattern=_UUID)
     # Clips already in the visitor's hand, so that the next draw tries another one while there is one.
     skip: list[str] = Field(default_factory=list, max_length=64)
 
@@ -41,6 +43,10 @@ class DrawRequest(Keyed):
 class VoiceRequest(Keyed):
     character_id: str = Field(pattern=_CHARACTER)
     voice_id: str = Field(pattern=_VOICE)
+
+
+class StateRequest(VoiceRequest):
+    round_id: str | None = Field(default=None, pattern=_UUID)
 
 
 class PreviewRequest(VoiceRequest):
@@ -61,6 +67,7 @@ class SpeakRequest(VoiceRequest):
 
 class Candidate(StrictModel):
     voice: str = Field(pattern=_VOICE)
+    round_id: str | None = Field(default=None, pattern=_UUID)
     clip: str = Field(min_length=1, max_length=128)
     saved: StrictBool = False
     state: Literal["ready", "reviewing", "refused", "unknown"]
@@ -69,6 +76,7 @@ class Candidate(StrictModel):
 
 class Selection(StrictModel):
     kept: str = Field(default="", max_length=200)
+    round_id: str | None = Field(default=None, pattern=_UUID)
     paused: bool = False
     pending: bool = False
     kept_clip: str = Field(default="", max_length=128)
@@ -82,12 +90,33 @@ class CollectionChange(Keyed):
     entry: Selection | None = None
 
 
+class Choice(StrictModel):
+    character_id: str = Field(pattern=_CHARACTER)
+    voice_id: str = Field(pattern=_VOICE)
+    previous: str = Field(default="", max_length=200)
+
+
+class Adoption(Keyed):
+    action: Literal["adopt"]
+    revision: StrictInt = Field(ge=0, le=2**53 - 1)
+    round_id: str = Field(pattern=_UUID)
+    choices: list[Choice] = Field(min_length=1, max_length=22)
+
+
 class DiscardRequest(Keyed):
     voice_ids: list[str] = Field(min_length=1, max_length=20)
 
 
 def _problem(code: str, status: int) -> HTTPException:
     return HTTPException(status, detail={"code": code})
+
+
+def _check_session(request: Request, *, required=False):
+    session = getattr(request.state, "account", None)
+    shown = request.headers.get("X-Snow-Record-Session")
+    changed = (required or shown is not None) and (shown or "") != getattr(session, "session_id", "")
+    if changed or (session and session.closing):
+        raise _problem("voice_conflict", 409)
 
 
 async def reserve_speech(request: Request, gate, payload: SpeakRequest, *, served: bool = False) -> None:
@@ -130,6 +159,7 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
     gate = app.state.account_gate
 
     async def key_of(request: Request, credential: str, selection=None) -> str:
+        _check_session(request)
         if gate and credential.startswith("vkey1."):
             from ..accounts.routes import signed_in
             return await gate.runtime.run(gate.accounts.voice_key, signed_in(request).account_id,
@@ -156,11 +186,13 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
 
         @app.get(PREFIX + "/collection")
         async def collection(request: Request):
+            _check_session(request)
             account = signed_in(request).account_id
-            return {"collection": await gate.runtime.run(gate.accounts.voice, account)}
+            return {"collection": await gate.runtime.run(rounds.collection, gate.accounts, account)}
 
         @app.post(PREFIX + "/collection")
-        async def change(request: Request, payload: CollectionChange):
+        async def change(request: Request, payload: CollectionChange | Adoption):
+            _check_session(request, required=payload.action == "adopt")
             account = signed_in(request).account_id
             if payload.action == "link":
                 # Only an already hosted Bailian line can be linked. Never store its resolved secret.
@@ -169,12 +201,21 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
                 await gate.open_line(request, payload.credential, "dashscope")
                 return {"collection": await gate.runtime.run(
                     gate.accounts.put_voice, account, linked_line=payload.credential.removeprefix("acct1."))}
+            if payload.action == "remove":
+                return {"collection": await gate.runtime.run(
+                    gate.accounts.change_voice, account, payload.credential, payload.revision, payload.character_id, None)}
             entry = None
-            if payload.action == "save":
+            if payload.action == "adopt":
+                for choice in payload.choices:
+                    found = character(choice.character_id)
+                    hers(found, choice.voice_id)
+                    if choice.previous:
+                        hers(found, choice.previous)
+            else:
                 found = character(payload.character_id)
                 if payload.entry is None:
                     raise _problem("voice_unavailable", 422)
-                entry = payload.entry.model_dump()
+                entry = payload.entry.model_dump(exclude_none=True)
                 ids = [card["voice"] for card in entry["hand"]]
                 if entry["kept"]:
                     ids.append(entry["kept"])
@@ -185,13 +226,15 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
                 if entry["pending"]:
                     entry["paused"] = True
             return {"collection": await gate.runtime.run(
-                gate.accounts.change_voice, account, payload.credential, payload.revision, payload.character_id, entry)}
+                rounds.update_collection, gate.accounts, account, request.state.subject_hash, payload, entry)}
 
     @app.post(PREFIX + "/draw")
     async def draw(request: Request, payload: DrawRequest) -> dict:
         """One clip, cloned in the visitor's account. Free at Alibaba; the try-out line is what costs."""
         found = character(payload.character_id)
-        await limit(request, "voice_draw_hour", 30)
+        _check_session(request, required=bool(payload.round_id))
+        if not payload.round_id:
+            await limit(request, "voice_draw_hour", 30)
         key = await key_of(request, payload.credential)
         clip = secrets.choice([item for item in found.clips if item.clip_id not in payload.skip] or list(found.clips))
         try:
@@ -199,6 +242,9 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
         except (LibraryError, OSError):
             LOGGER.warning("voice_draw_clip_unreadable")
             raise _problem("voice_unavailable", 503) from None
+        if payload.round_id and not await async_store.run(
+                rounds.reserve_draw, async_store.store, request.state.subject_hash, payload):
+            raise _problem("voice_receipt_unknown", 409)
         voice = await vendor.clone(key, data, clip.media_type, found.prefix)
         state = "reviewing"
         for _ in range(WATCH_SECONDS):
@@ -210,13 +256,19 @@ def install_voice_draw_routes(app: FastAPI, settings, library: Library, async_st
             if state != "reviewing":
                 break
             await asyncio.sleep(1)
+        if payload.round_id:
+            await async_store.run(rounds.record_draw, async_store.store, request.state.subject_hash, payload, voice, state)
         return {"voice_id": voice, "clip": clip.clip_id, "state": state}
 
     @app.post(PREFIX + "/state")
-    async def state(request: Request, payload: VoiceRequest) -> dict:
+    async def state(request: Request, payload: StateRequest) -> dict:
         await limit(request, "voice_state_hour", 600)
         voice = hers(character(payload.character_id), payload.voice_id)
-        return {"state": await vendor.state(await key_of(request, payload.credential), voice)}
+        status = await vendor.state(await key_of(request, payload.credential), voice)
+        if payload.round_id:
+            await async_store.run(rounds.record_draw, async_store.store, request.state.subject_hash,
+                                  payload, voice, status, poll=True)
+        return {"state": status}
 
     @app.post(PREFIX + "/preview")
     async def preview(request: Request, payload: PreviewRequest) -> Response:

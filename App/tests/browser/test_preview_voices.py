@@ -116,7 +116,10 @@ def test_two_synthetic_draws_expose_results_and_individual_action(visitor, site)
     preview(me)
     panel = synthetic_key(me)
     click(panel.locator(".cast-nav"),"批量抽取")
-    for cid in [LIFU,FENNI]:
+    # Default to empty voices, then verify manual selection still works.
+    assert panel.locator('.cast-grid button[aria-pressed=true]').count() == 3
+    click(panel, "清空选择")
+    for cid in [LIFU, FENNI]:
         panel.locator(f'[data-cast="{cid}"]').click()
     click(panel, "抽取所选 · 2")
     click(me.page.locator("dialog[open]"), "开始抽取")
@@ -166,6 +169,25 @@ def test_one_voice_in_three_greetings_then_no_charge_in_memory(visitor,site):
     assert memory.locator(".replay-speech").count() == 1
     click(memory,"看完了")
     assert site.count("voice")==1
+
+
+def test_voice_cards_keep_their_words_on_one_line_beside_or_above_the_buttons(visitor, site):
+    me = visitor(phone=True)
+    page = preview(me)
+    choose(me)
+    click(page.locator(".pbody"), "再抽一个")
+    me.until("return document.querySelectorAll('.vcard').length === 2")
+    for width in (320, 390, 430, 700):
+        page.set_viewport_size({"width": width, "height": 900})
+        for size in ("standard", "larger"):
+            assert not me.run("""host.state.featurePreferences.viewPreferences = {textSize: value}; host.syncReadingSize(); await wait(80);
+                const wrong = [];
+                for (const card of document.querySelectorAll('.vcard')) {
+                  const edge = card.getBoundingClientRect(), name = card.querySelector('b'), line = parseFloat(getComputedStyle(name).fontSize);
+                  if (name.getBoundingClientRect().height > line * 2) wrong.push(name.textContent + ' is broken over lines');
+                  for (const button of card.querySelectorAll('button')) if (button.getBoundingClientRect().right > edge.right) wrong.push(button.textContent + ' sticks out');
+                }
+                return wrong;""", size), (width, size)
 
 
 def test_requested_group_audio_finishes_off_screen_and_never_autoplays_in_another_room(visitor, site):

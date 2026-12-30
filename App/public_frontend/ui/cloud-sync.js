@@ -30,6 +30,22 @@ async function blockId(...parts) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
+// Standard runs and pagehide must send the same confirmed account inbox boundary.
+// Older queues have no such boundary: zero is the only provably safe value.
+export function clearBody(stream, expected, cursor, meta, records) {
+  const body = { stream_id: stream, expected_epoch: expected, cursor };
+  if (!stream.startsWith("thread:")) return body;
+  const fixed = meta.letterClears?.[stream];
+  if (!fixed && records?.letter_clear_through !== true) return body;
+  const timeline = fixed?.timeline || records?.timeline;
+  if (!body.cursor && /^[0-9a-f]{12}$/.test(timeline || "")) body.cursor = timeline + ".0";
+  if (!body.cursor || fixed?.timeline && !body.cursor.startsWith(fixed.timeline + ".")) {
+    throw Error("record_space_changed");
+  }
+  body.letter_through = Number.isSafeInteger(fixed?.through) && fixed.through >= 0 ? fixed.through : 0;
+  return body;
+}
+
 /**
  * remote: pull(cursor), push(block), clear(stream, expectedEpoch, cursor)
  * local:  scan() -> [{ stream, records: [{ id, at, data }] }], read(stream), clear(stream, keep), joins(id),
@@ -86,7 +102,9 @@ export class CloudSync {
     const epochs = { ...previous.epochs };
     // If somebody cleared it again afterwards, apply their later clear during pull.
     if (epoch === expected + 1) epochs[stream] = epoch;
-    book.meta = { ...previous, epochs, clears: previous.clears.filter(item => item !== stream) };
+    const letterClears = { ...previous.letterClears };
+    delete letterClears[stream];
+    book.meta = { ...previous, epochs, letterClears, clears: previous.clears.filter(item => item !== stream) };
     try { await book.save(); }
     catch (error) { book.meta = previous; throw error; }
     return epoch !== undefined;

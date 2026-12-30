@@ -1,0 +1,281 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5100000000000000000000E0 /* ExportFile.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000076 /* ExportFile.swift */; };
+		5100000000000000000000E1 /* FileExportController.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000077 /* FileExportController.swift */; };
+		5100000000000000000000E2 /* NoticePolicy.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000078 /* NoticePolicy.swift */; };
+		5100000000000000000000E3 /* ReminderCoordinator.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000079 /* ReminderCoordinator.swift */; };
+		5100000000000000000000E4 /* CloudAlertsPolicy.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000007A /* CloudAlertsPolicy.swift */; };
+		5100000000000000000000E5 /* CloudAlerts.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000007B /* CloudAlerts.swift */; };
+		5100000000000000000000E6 /* DeviceLetterPolicy.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000007C /* DeviceLetterPolicy.swift */; };
+		5100000000000000000000E7 /* DeviceLetters.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000007D /* DeviceLetters.swift */; };
+		5100000000000000000000C8 /* SnowPolicy.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000064 /* SnowPolicy.swift */; };
+		5100000000000000000000C9 /* AppDelegate.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000065 /* AppDelegate.swift */; };
+		5100000000000000000000CA /* Bridge.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000066 /* Bridge.swift */; };
+		5100000000000000000000CB /* DeviceVault.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000067 /* DeviceVault.swift */; };
+		5100000000000000000000CC /* Playback.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000068 /* Playback.swift */; };
+		5100000000000000000000CD /* PrivateHTTP.swift */ = {isa = PBXBuildFile; fileRef = 510000000000000000000069 /* PrivateHTTP.swift */; };
+		5100000000000000000000CE /* PushCoordinator.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006A /* PushCoordinator.swift */; };
+		5100000000000000000000CF /* ResidentAssets.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006B /* ResidentAssets.swift */; };
+		5100000000000000000000D0 /* TerminalController.swift */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006C /* TerminalController.swift */; };
+		5100000000000000000000D1 /* WebBridge.js */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006D /* WebBridge.js */; };
+		5100000000000000000000D2 /* PrivacyInfo.xcprivacy */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006E /* PrivacyInfo.xcprivacy */; };
+		5100000000000000000000D3 /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 51000000000000000000006F /* Assets.xcassets */; };
+		5100000000000000000000D4 /* Resident */ = {isa = PBXBuildFile; fileRef = 510000000000000000000070 /* Resident */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		510000000000000000000076 /* ExportFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/ExportFile.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000077 /* FileExportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/FileExportController.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000078 /* NoticePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/NoticePolicy.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000079 /* ReminderCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ReminderCoordinator.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000007A /* CloudAlertsPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/CloudAlertsPolicy.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000007B /* CloudAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/CloudAlerts.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000007C /* DeviceLetterPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/DeviceLetterPolicy.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000007D /* DeviceLetters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/DeviceLetters.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000064 /* SnowPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/SnowPolicy.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000065 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppDelegate.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000066 /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Bridge.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000067 /* DeviceVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/DeviceVault.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000068 /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/Playback.swift"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000069 /* PrivateHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/PrivateHTTP.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006A /* PushCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/PushCoordinator.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006B /* ResidentAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ResidentAssets.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006C /* TerminalController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/TerminalController.swift"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006D /* WebBridge.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "Resources/WebBridge.js"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "Resources/PrivacyInfo.xcprivacy"; sourceTree = SOURCE_ROOT; };
+		51000000000000000000006F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Generated/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000070 /* Resident */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Generated/Resident"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000071 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Config/Debug.xcconfig"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000072 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Config/Release.xcconfig"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000073 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Config/Base.xcconfig"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000074 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Config/Info.plist"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000075 /* ProjectSnow.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Config/ProjectSnow.entitlements"; sourceTree = SOURCE_ROOT; };
+		510000000000000000000009 /* ProjectSnow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ProjectSnow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		51000000000000000000000A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		510000000000000000000002 /* Root */ = {
+			isa = PBXGroup;
+			children = (
+				510000000000000000000003 /* Sources */,
+				510000000000000000000004 /* Resources */,
+				510000000000000000000005 /* Configuration */,
+				510000000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		510000000000000000000003 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				510000000000000000000064 /* SnowPolicy.swift */,
+				510000000000000000000076 /* ExportFile.swift */,
+				510000000000000000000077 /* FileExportController.swift */,
+				510000000000000000000078 /* NoticePolicy.swift */,
+				510000000000000000000079 /* ReminderCoordinator.swift */,
+				51000000000000000000007A /* CloudAlertsPolicy.swift */,
+				51000000000000000000007B /* CloudAlerts.swift */,
+				51000000000000000000007C /* DeviceLetterPolicy.swift */,
+				51000000000000000000007D /* DeviceLetters.swift */,
+				510000000000000000000065 /* AppDelegate.swift */,
+				510000000000000000000066 /* Bridge.swift */,
+				510000000000000000000067 /* DeviceVault.swift */,
+				510000000000000000000068 /* Playback.swift */,
+				510000000000000000000069 /* PrivateHTTP.swift */,
+				51000000000000000000006A /* PushCoordinator.swift */,
+				51000000000000000000006B /* ResidentAssets.swift */,
+				51000000000000000000006C /* TerminalController.swift */,
+			);
+			name = Sources;
+			sourceTree = "<group>";
+		};
+		510000000000000000000004 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				51000000000000000000006D /* WebBridge.js */,
+				51000000000000000000006E /* PrivacyInfo.xcprivacy */,
+				51000000000000000000006F /* Assets.xcassets */,
+				510000000000000000000070 /* Resident */,
+			);
+			name = Resources;
+			sourceTree = "<group>";
+		};
+		510000000000000000000005 /* Configuration */ = {
+			isa = PBXGroup;
+			children = (
+				510000000000000000000071 /* Debug.xcconfig */,
+				510000000000000000000072 /* Release.xcconfig */,
+				510000000000000000000073 /* Base.xcconfig */,
+				510000000000000000000074 /* Info.plist */,
+				510000000000000000000075 /* ProjectSnow.entitlements */,
+			);
+			name = Configuration;
+			sourceTree = "<group>";
+		};
+		510000000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (510000000000000000000009 /* ProjectSnow.app */,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		510000000000000000000007 /* ProjectSnow */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 510000000000000000000011 /* Target configurations */;
+			buildPhases = (
+				51000000000000000000000B /* Verify resources */,
+				51000000000000000000000C /* Sources */,
+				51000000000000000000000A /* Frameworks */,
+				51000000000000000000000D /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ProjectSnow;
+			productName = ProjectSnow;
+			productReference = 510000000000000000000009 /* ProjectSnow.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		510000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				TargetAttributes = {
+					510000000000000000000007 = {
+						SystemCapabilities = {
+							com.apple.Push = {enabled = 1; };
+							com.apple.SafariKeychain = {enabled = 1; };
+						};
+					};
+				};
+			};
+			buildConfigurationList = 510000000000000000000010 /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", Base, en,);
+			mainGroup = 510000000000000000000002 /* Root */;
+			productRefGroup = 510000000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (510000000000000000000007 /* ProjectSnow */,);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		51000000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5100000000000000000000D1 /* WebBridge.js */,
+				5100000000000000000000D2 /* PrivacyInfo.xcprivacy */,
+				5100000000000000000000D3 /* Assets.xcassets */,
+				5100000000000000000000D4 /* Resident */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		51000000000000000000000B /* Verify resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/Tools/prepare.py", "$(SRCROOT)/Generated",);
+			name = "Verify resources";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif [ \"$CONFIGURATION\" = Release ]; then\n    /usr/bin/python3 \"$SRCROOT/Tools/prepare.py\" --check --release\nelse\n    /usr/bin/python3 \"$SRCROOT/Tools/prepare.py\" --check\nfi\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		51000000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5100000000000000000000C8 /* SnowPolicy.swift */,
+				5100000000000000000000E0 /* ExportFile.swift */,
+				5100000000000000000000E1 /* FileExportController.swift */,
+				5100000000000000000000E2 /* NoticePolicy.swift */,
+				5100000000000000000000E3 /* ReminderCoordinator.swift */,
+				5100000000000000000000E4 /* CloudAlertsPolicy.swift */,
+				5100000000000000000000E5 /* CloudAlerts.swift */,
+				5100000000000000000000E6 /* DeviceLetterPolicy.swift */,
+				5100000000000000000000E7 /* DeviceLetters.swift */,
+				5100000000000000000000C9 /* AppDelegate.swift */,
+				5100000000000000000000CA /* Bridge.swift */,
+				5100000000000000000000CB /* DeviceVault.swift */,
+				5100000000000000000000CC /* Playback.swift */,
+				5100000000000000000000CD /* PrivateHTTP.swift */,
+				5100000000000000000000CE /* PushCoordinator.swift */,
+				5100000000000000000000CF /* ResidentAssets.swift */,
+				5100000000000000000000D0 /* TerminalController.swift */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		510000000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ENABLE_USER_SCRIPT_SANDBOXING = YES;};
+			name = Debug;
+		};
+		510000000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ENABLE_USER_SCRIPT_SANDBOXING = YES;};
+			name = Release;
+		};
+		510000000000000000000016 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 510000000000000000000071 /* Debug.xcconfig */;
+			buildSettings = {};
+			name = Debug;
+		};
+		510000000000000000000017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 510000000000000000000072 /* Release.xcconfig */;
+			buildSettings = {};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		510000000000000000000010 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (510000000000000000000014 /* Debug */, 510000000000000000000015 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		510000000000000000000011 /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (510000000000000000000016 /* Debug */, 510000000000000000000017 /* Release */,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 510000000000000000000001 /* Project object */;
+}

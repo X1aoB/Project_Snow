@@ -8,6 +8,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,33 @@ from .config import PublicSettings, Settings
 from .data_loader import serving_index_version, versioned_collection_name
 from .data_release import verify_data_release
 from .repository import RuntimeRepository
+
+
+class _GroupSearches:
+    """Share only raw index rankings within one group action, never visible evidence."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.closed = False
+
+
+_group_searches: ContextVar[_GroupSearches | None] = ContextVar("group_searches", default=None)
+
+
+@contextmanager
+def group_search_scope():
+    # asyncio.to_thread inherits this context. Keep it out of model payloads,
+    # account state and process-wide caches, including after cancellation.
+    batch = _GroupSearches()
+    token = _group_searches.set(batch)
+    try:
+        yield
+    finally:
+        _group_searches.reset(token)
+        with batch.lock:
+            batch.closed = True
+            batch.pending.clear()
 
 
 class PublicRuntimeRepository(RuntimeRepository):
@@ -148,6 +176,24 @@ class PublicRuntimeRepository(RuntimeRepository):
         finally:
             self._record_timing("fts5", started_at)
 
+    def _search_pair(self, query: str, batch: _GroupSearches | None):
+        def start():
+            return self._submit(self.lexical_search, query, 40), self._submit(self.vector_search, query, 40)
+
+        if batch is None:
+            return start()
+        # Identical expanded text in the same index only. A costume or
+        # canonical-quotation change can give two speakers different queries.
+        key = (self, query)
+        with batch.lock:
+            # A cancelled asyncio.to_thread worker can reach the index after
+            # its caller has left the round. Don't reopen the query then.
+            if batch.closed:
+                return None, None
+            if key not in batch.pending:
+                batch.pending[key] = start()
+            return batch.pending[key]
+
     def hybrid_search(
         self,
         query: str,
@@ -159,20 +205,22 @@ class PublicRuntimeRepository(RuntimeRepository):
         started_at = time.perf_counter()
         if self._collector() is None:
             self.reset_request_health()
-        lexical_future = self._submit(self.lexical_search, query, 40)
-        vector_future = self._submit(self.vector_search, query, 40)
+        batch = _group_searches.get()
+        lexical_future, vector_future = self._search_pair(query, batch)
         lexical, vectors = [], []
         if lexical_future is not None:
             try:
                 lexical = lexical_future.result(timeout=self._remaining())
             except FutureTimeout:
-                lexical_future.cancel()
+                if batch is None:
+                    lexical_future.cancel()
                 self._set_health("fts5", "degraded")
         if vector_future is not None:
             try:
                 vectors = vector_future.result(timeout=self._remaining())
             except FutureTimeout:
-                vector_future.cancel()
+                if batch is None:
+                    vector_future.cancel()
                 self._degrade("embedding")
                 self._degrade("qdrant")
         else:

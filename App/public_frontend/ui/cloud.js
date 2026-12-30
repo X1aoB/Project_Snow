@@ -3,7 +3,7 @@ import { h, sheet, toast, loadStyles, loadOptionalModule } from "/ui/dom.js";
 import { portableCopy } from "/modules/runtime.js";
 import { mergeDialogueReceipts } from "/dialogue-context.js";
 
-const { CloudSync } = await loadOptionalModule("/ui/cloud-sync.js");
+const { CloudSync, clearBody } = await loadOptionalModule("/ui/cloud-sync.js");
 const DATABASE = "project-snow-public-cloud", EXIT_LIMIT = 56 * 1024;
 const list = value => Array.isArray(value) ? value : [];
 const pick = (value, names) => Object.fromEntries(names.filter(name => value?.[name] !== undefined).map(name => [name, value[name]]));
@@ -53,14 +53,21 @@ export class CloudBook {
     await this.transaction((meta, store) => { for (const id of ids) store.delete([stream, id]); });
     for (const id of ids) this.entries(stream).delete(id);
   }
-  async queueClear(streams) {
+  async queueClear(streams, { letters, allLetters } = {}) {
     // One transaction for removing local marks and scheduling the remote clear, even on a full disk.
     const clears = [...new Set([...this.meta.clears, ...streams])];
+    const letterClears = { ...this.meta.letterClears };
+    for (const stream of streams) {
+      if (!stream.startsWith("thread:")) continue;
+      const boundary = letters?.[stream] || allLetters;
+      if (boundary) letterClears[stream] = boundary;
+    }
     await this.transaction((meta, store) => {
       for (const stream of streams) for (const id of this.entries(stream).keys()) store.delete([stream, id]);
-      meta.put({ ...this.meta, clears });
+      meta.put({ ...this.meta, clears, letterClears });
     });
     this.meta.clears = clears;
+    this.meta.letterClears = letterClears;
     for (const stream of streams) this.known.delete(stream);
   }
   save() { return this.transaction(meta => meta.put(this.meta)); }
@@ -305,7 +312,7 @@ async function persistClears(host, owner) {
   await openBook(host);
   if (book.meta.owner !== owner || ownerOf(host) !== owner) return;
   const streams = batch.all ? [...new Set(["shared", ...book.streams(), ...batch.streams])] : [...batch.streams];
-  await book.queueClear(streams);
+  await book.queueClear(streams, batch);
   if (outstanding.get(owner) === batch) outstanding.delete(owner);
 }
 
@@ -324,10 +331,14 @@ function recordsClient(host) {
   };
 }
 
+// A manual conversation can proceed independently of an outstanding
+// receipt. A full cloud replacement still needs all local rounds settled.
+function syncBlocked(host) { return host.busy() || Boolean(host.groups?.()?.unresolved); }
+
 export function syncNow(host, { scheduled = false } = {}) {
   const session = account(host)?.session_id, barrier = clearQueue, version = clearVersion;
   running ||= (async () => {
-    if (!ready(host) || host.busy() || host.state.cloud?.paused) return false;
+    if (!ready(host) || syncBlocked(host) || host.state.cloud?.paused) return false;
     // A manual sync can be the first successful load after an interrupted boot.
     // Install close-time persistence only once the sync can actually start.
     if (!started) {
@@ -356,20 +367,21 @@ export function syncNow(host, { scheduled = false } = {}) {
     const check = () => {
       if (session !== account(host)?.session_id) throw Error("record_session_changed");
       if (!readable(host)) throw Error("group_storage_failed");
-      if (!ready(host) || version !== clearVersion || host.busy() || revision !== seen ||
+      if (!ready(host) || version !== clearVersion || syncBlocked(host) || revision !== seen ||
           scheduled && blocked(host)) throw Error("history_busy");
     };
     const local = localRecords(host, wanted, check);
     const send = (...args) => { check(); return call(...args); };
     const sync = new CloudSync({ book, local, remote: {
       pull: cursor => send(`?cursor=${encodeURIComponent(cursor)}`), push: block => send("/push", block),
-      clear: (stream, expected, cursor) => send("/clear", { stream_id: stream, expected_epoch: expected, cursor }) } });
+      clear: (stream, expected, cursor) => send("/clear",
+        clearBody(stream, expected, cursor, book.meta, account(host)?.records)) } });
     let result;
     try { result = await sync.run(); }
     finally {
       // A later page may have failed after an earlier page was already applied and acknowledged.
       if (local.modified && version === clearVersion && account(host)?.session_id === session) {
-        while ((host.busy() || host.editingComposer?.()) && ready(host) && account(host)?.session_id === session && version === clearVersion) await new Promise(resolve => setTimeout(resolve, 400));
+        while ((syncBlocked(host) || host.editingComposer?.()) && ready(host) && account(host)?.session_id === session && version === clearVersion) await new Promise(resolve => setTimeout(resolve, 400));
         if (ready(host) && version === clearVersion && account(host)?.session_id === session) {
           await host.reloadHistory({ fromCloud: true });
           host.broadcastHistoryChange();
@@ -454,7 +466,7 @@ function blocked(host) {
   if (document.hidden || !document.hasFocus()) return "回到此窗口后继续同步。";
   if (!navigator.onLine) return "当前离线，联网后继续同步。";
   if (!host.state.writerOwned) return "请在可写入记录的标签页继续。";
-  if (document.body.inert || host.state.changingAccount || host.busy() || host.editingComposer?.()
+  if (document.body.inert || host.state.changingAccount || syncBlocked(host) || host.editingComposer?.()
       || document.querySelector("dialog[open], .menu")) return "对话或操作结束后继续同步。";
   return "";
 }
@@ -537,7 +549,8 @@ function prepareExit(host) {
       // Clear with the captured epoch only. Never upload the cleared stream
       // until the next regular pull has confirmed which epoch is current.
       const clears = new Set(book.meta.clears);
-      for (const stream of clears) stage("clear", { stream_id: stream, expected_epoch: book.meta.epochs[stream] || 0, cursor: book.meta.cursor });
+      for (const stream of clears) stage("clear",
+        clearBody(stream, book.meta.epochs[stream] || 0, book.meta.cursor, book.meta, account(host)?.records));
       const local = localRecords(host, changed, () => { throw Error("exit_buffer_read_only"); });
       const sync = new CloudSync({ book, local });
       await sync.observe(!book.meta.cursor);
@@ -579,7 +592,7 @@ export function startCloud(host) {
       changed = null; openedSession = ""; cancelPlan(); resetBuffer(); onOpen(host);
     }
   });
-  host.on("history-cleared", ({ streams = [], all = false, local = false, scope }) => {
+  host.on("history-cleared", ({ streams = [], all = false, local = false, scope, through }) => {
     resetBuffer();
     const owner = ownerOf(host);
     if (scope && (scope.session !== account(host)?.session_id || scope.owner !== owner)) return;
@@ -587,7 +600,13 @@ export function startCloud(host) {
     clearVersion++;
     dirty();
     const previous = outstanding.get(owner);
-    outstanding.set(owner, { all: all || previous?.all, streams: new Set([...(previous?.streams || []), ...streams]) });
+    const records = account(host)?.records;
+    const boundary = records?.letter_clear_through === true ?
+      { through, timeline: scope?.timeline || records.timeline } : null;
+    const letters = all ? {} : { ...previous?.letters };
+    if (boundary) for (const stream of streams) if (stream.startsWith("thread:")) letters[stream] = boundary;
+    outstanding.set(owner, { all: all || previous?.all, streams: new Set([...(previous?.streams || []), ...streams]),
+      letters, allLetters: all ? boundary : previous?.allLetters });
     const active = running || preparing;
     clearQueue = clearQueue.then(async () => { await active; await persistClears(host, owner); })
       .catch(() => report(host, { pending: true, problem: "云端清理尚未完成，请检查本机存储空间后重试。" }));
@@ -674,14 +693,22 @@ export async function turnOn(host) {
   const done = await begin(host);
   toast(done ? "记录已同步" : host.state.cloud?.problem || "云端记录打开了，正在等待同步");
 }
-export async function turnOff(host) {
+export async function turnOff(host, { session, chatOnly, timeline }) {
+  if (!session || account(host)?.session_id !== session) throw Error("record_session_changed");
   const call = recordsClient(host);
-  await holdForSignOut();
   try {
-    const reply = await call("/disable", {});
+    await holdForSignOut();
+    if (account(host)?.session_id !== session) throw Error("record_session_changed");
+    const current = account(host)?.records;
+    if ((current?.chat_only_disable === true) !== chatOnly ||
+        (chatOnly && (!/^[0-9a-f]{12}$/.test(timeline || "") || current.timeline !== timeline))) {
+      throw Error("record_space_changed");
+    }
+    // The legacy empty body can erase the account inbox. Never use it as a fallback.
+    const reply = await call("/disable", chatOnly ? { scope: "chat", timeline } : {});
     host.setAccount({ ...host.state.account, ...reply });
     await forgetCloud(host);
   } finally { releaseAfterSignOut(); }
-  toast("云端的副本删掉了，这台设备上的还在");
+  toast(chatOnly ? "云端聊天副本已删除，账号收件箱与本机记录已保留。" : "云端副本已删除，这台设备上的记录还在。");
 }
 export const forgetCloud = async host => { resetBuffer(); await preparing; await clearQueue; await openBook(host); outstanding.delete(book.meta.owner); await book.reset(); };

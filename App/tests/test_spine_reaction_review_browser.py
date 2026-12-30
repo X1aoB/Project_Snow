@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from scripts.serve_spine_reaction_review import review_module
+
 
 APP = Path(__file__).resolve().parents[1]
 PAGE = APP / "public_frontend_src/spine-stage/reaction-review"
@@ -58,14 +60,22 @@ def review_fixture():
         path = url.path
         if path in fixtures:
             mime, data = fixtures[path]
-        elif path.startswith("/modules/character-stage/"):
-            mime, data = "text/javascript", (APP / "public_frontend" / path.lstrip("/")).read_bytes()
+        elif path.startswith("/modules/"):
+            module = review_module(path)
+            assert module is not None, path
+            mime, data = "text/javascript", module.read_bytes()
         else:
             data = (PAGE / (path.lstrip("/") or "index.html")).read_bytes()
             mime = "text/javascript" if path.endswith(".mjs") else "text/css" if path.endswith(".css") else "text/html"
         route.fulfill(status=200, content_type=mime, body=data)
 
     return index, digest, motions, route_request
+
+
+def test_stage_modules_do_not_expose_the_native_bridge():
+    assert review_module("/modules/native-ios.mjs") == APP / "public_frontend/modules/native-ios.mjs"
+    assert review_module("/modules/ios-bridge.mjs") is None
+    assert review_module("/modules/character-stage/../ios-bridge.mjs") is None
 
 
 def test_three_clocks_freeze_while_preparing_and_decisions_survive_reload():

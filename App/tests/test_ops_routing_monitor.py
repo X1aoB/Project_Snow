@@ -78,6 +78,18 @@ def test_protected_gateway_persists_on_a_verified_rollback(edge, monkeypatch):
     containers["caddy"]["Mounts"].append({"Source": str(directory / "Caddyfile"),
                                            "Destination": "/etc/caddy/Caddyfile", "RW": False})
     routing.record(state, environment, configuration, "green", ["caddy"], execute)
+    assert routing.GATEWAY_2_0 == release_access.GATEWAY_2_0
+    assert routing.GATEWAY_2_1 == release_access.BASE_GATEWAY == sha256(generated["Caddyfile"]).hexdigest()
+    prior = routing.IMPORT + "\n" + routing.PRIVATE_IMPORT + "\n# synthetic 2.0.0\n"
+    write(configuration / "infra" / "Caddyfile", prior)
+    with pytest.raises(maintenance.MaintenanceError, match="Unrecognized gateway"):
+        routing.owner_overlay(root, configuration)
+    with monkeypatch.context() as rollback:
+        rollback.setattr(routing, "GATEWAY_2_0", sha256(prior.encode()).hexdigest())
+        assert routing.owner_overlay(root, configuration) == directory / "overlay.json"
+        rollback.setattr(routing, "GATEWAY_2_1", "0" * 64)
+        with pytest.raises(maintenance.MaintenanceError, match="Unrecognized gateway"):
+            routing.owner_overlay(root, configuration)
     previous = routing.IMPORT + "\n"
     write(configuration / "infra" / "Caddyfile", previous)
     with pytest.raises(maintenance.MaintenanceError, match="Unrecognized"):

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest import TestCase
+from unittest.mock import patch
 
 from sqlalchemy import text
 
@@ -17,6 +18,26 @@ class PublicStoreTests(TestCase):
     def setUp(self) -> None:
         self.store = PublicStore("sqlite+pysqlite:///:memory:")
         self.store.create_schema()
+
+    def test_revocation_survives_cleanup_through_longest_retention_without_sliding(self):
+        cutoff = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+        self.store.revoke_credentials("retained", revoked_before=cutoff)
+        self.store.revoke_credentials("retained", revoked_before=cutoff - timedelta(days=10))
+        for age in (8, 9, 30, 31):
+            with patch("backend.snow_app.public_store._utcnow", return_value=cutoff + timedelta(days=age)):
+                self.store.cleanup()
+                self.assertEqual(self.store.credential_revoked_before("retained"), cutoff if age < 31 else None)
+
+    def test_only_consent_pins_the_legacy_cutoff_and_never_rewinds_a_real_revocation(self):
+        now = datetime(2026, 12, 1, tzinfo=UTC)
+        until = now + timedelta(days=30)
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        self.assertEqual(self.store.pin_credential_cutoff("local", until), epoch)
+        self.store.revoke_credentials("local", revoked_before=now)
+        self.assertEqual(self.store.pin_credential_cutoff("local", now + timedelta(hours=2)), now)
+        with patch("backend.snow_app.public_store._utcnow", return_value=until):
+            self.store.cleanup()
+            self.assertEqual(self.store.credential_revoked_before("local"), now)
 
     def test_rate_limit_failure_rolls_back_the_failed_increment(self) -> None:
         now = datetime(2026, 8, 14, 10, 0, tzinfo=UTC)

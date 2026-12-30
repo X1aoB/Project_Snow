@@ -75,6 +75,26 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/chat-image.mjs",
+      "public_url": "/modules/chat-image.mjs",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/circles.mjs",
+      "public_url": "/modules/circles.mjs",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/client-device.mjs",
+      "public_url": "/modules/client-device.mjs",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/compatibility.mjs",
+      "public_url": "/modules/compatibility.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/credential-retention.js",
       "public_url": "/modules/credential-retention.js",
       "required_html": false
@@ -105,6 +125,11 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/ios-images.mjs",
+      "public_url": "/modules/ios-images.mjs",
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/letter-choices.mjs",
       "public_url": "/modules/letter-choices.mjs",
       "required_html": false
@@ -115,8 +140,8 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/phone-invitation.mjs",
-      "public_url": "/modules/phone-invitation.mjs",
+      "source": "public_frontend/modules/notification-target.mjs",
+      "public_url": "/modules/notification-target.mjs",
       "required_html": false
     },
     {
@@ -130,11 +155,6 @@
     {
       "source": "public_frontend/modules/runtime.js",
       "public_url": "/modules/runtime.js"
-    },
-    {
-      "source": "public_frontend/modules/snow-icons.js",
-      "public_url": "/modules/snow-icons.js",
-      "required_html": false
     },
     {
       "source": "public_frontend/modules/snow-pager.js",
@@ -152,16 +172,6 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/snow-scene-icons.js",
-      "public_url": "/modules/snow-scene-icons.js",
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/snow-scenes.css",
-      "public_url": "/modules/snow-scenes.css",
-      "required_html": false
-    },
-    {
       "source": "public_frontend/modules/snow-world.js",
       "public_url": "/modules/snow-world.js",
       "required_html": false
@@ -169,6 +179,11 @@
     {
       "source": "public_frontend/modules/speech-timeline.js",
       "public_url": "/modules/speech-timeline.js",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/voice-rounds.mjs",
+      "public_url": "/modules/voice-rounds.mjs",
       "required_html": false
     },
     {
@@ -218,6 +233,16 @@
     {
       "source": "public_frontend/ui/cast.css",
       "public_url": "/ui/cast.css",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/chat-image.css",
+      "public_url": "/ui/chat-image.css",
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/circles.css",
+      "public_url": "/ui/circles.css",
       "required_html": false
     },
     {
@@ -302,6 +327,14 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/background-letters.mjs",
+      "public_url": "/modules/background-letters.mjs",
+      "dependencies": [
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/character-stage/geometry.mjs",
       "public_url": "/modules/character-stage/geometry.mjs",
       "dependencies": [
@@ -334,8 +367,41 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/heim-auto.mjs",
+      "public_url": "/modules/heim-auto.mjs",
+      "dependencies": [
+        "/modules/circles.mjs",
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/hosted-phone.mjs",
       "public_url": "/modules/hosted-phone.mjs",
+      "dependencies": [
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/ios-local-letters.mjs",
+      "public_url": "/modules/ios-local-letters.mjs",
+      "dependencies": [
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/ios-record-notices.mjs",
+      "public_url": "/modules/ios-record-notices.mjs",
+      "dependencies": [
+        "/modules/proactive-clock.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/phone-invitation.mjs",
+      "public_url": "/modules/phone-invitation.mjs",
       "dependencies": [
         "/modules/proactive-clock.mjs"
       ],
@@ -354,20 +420,9 @@
       "source": "public_frontend/modules/snow-scenes.js",
       "public_url": "/modules/snow-scenes.js",
       "dependencies": [
-        "/modules/snow-icons.js",
-        "/modules/snow-scene-icons.js",
-        "/modules/snow-scenes.css",
         "/modules/snow-world.js"
       ],
       "required_html": false
-    },
-    {
-      "source": "public_frontend/ui/dom.js",
-      "public_url": "/ui/dom.js",
-      "dependencies": [
-        "/ui/hand.css",
-        "/ui/interaction.js"
-      ]
     },
     {
       "source": "public_frontend/modules/activity-turn.js",
@@ -389,15 +444,6 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/resources.mjs",
-      "public_url": "/modules/character-stage/resources.mjs",
-      "dependencies": [
-        "/modules/character-stage/parse-json.mjs",
-        "/modules/character-stage/preparation.mjs"
-      ],
-      "required_html": false
-    },
-    {
       "source": "public_frontend/modules/group-store.mjs",
       "public_url": "/modules/group-store.mjs",
       "dependencies": [
@@ -407,10 +453,121 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/modules/ios-bridge.mjs",
+      "public_url": "/modules/ios-bridge.mjs",
+      "dependencies": [
+        "/modules/ios-images.mjs",
+        "/modules/ios-local-letters.mjs",
+        "/modules/ios-record-notices.mjs",
+        "/modules/notification-target.mjs"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/modules/snow-proactive-client.js",
       "public_url": "/modules/snow-proactive-client.js",
       "dependencies": [
         "/modules/hosted-phone.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/playback.mjs",
+      "public_url": "/modules/character-stage/playback.mjs",
+      "dependencies": [
+        "/modules/character-stage/animation.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/group-client.mjs",
+      "public_url": "/modules/group-client.mjs",
+      "dependencies": [
+        "/modules/dialogue-history.mjs",
+        "/modules/group-protocol.mjs",
+        "/modules/group-store.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/native-ios.mjs",
+      "public_url": "/modules/native-ios.mjs",
+      "dependencies": [
+        "/modules/ios-bridge.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/snow-feature-runtime.js",
+      "public_url": "/modules/snow-feature-runtime.js",
+      "dependencies": [
+        "/modules/proactive-clock.mjs",
+        "/modules/snow-proactive-client.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/character-stage.mjs",
+      "public_url": "/modules/character-stage/character-stage.mjs",
+      "dependencies": [
+        "/modules/character-stage/model.mjs",
+        "/modules/character-stage/playback.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/resources.mjs",
+      "public_url": "/modules/character-stage/resources.mjs",
+      "dependencies": [
+        "/modules/character-stage/parse-json.mjs",
+        "/modules/character-stage/preparation.mjs",
+        "/modules/native-ios.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/dom.js",
+      "public_url": "/ui/dom.js",
+      "dependencies": [
+        "/modules/native-ios.mjs",
+        "/ui/hand.css",
+        "/ui/interaction.js"
+      ]
+    },
+    {
+      "source": "public_frontend/modules/character-stage/approved-source.mjs",
+      "public_url": "/modules/character-stage/approved-source.mjs",
+      "dependencies": [
+        "/modules/character-stage/parse-json.mjs",
+        "/modules/character-stage/preparation.mjs",
+        "/modules/character-stage/resources.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/wardrobe-source.mjs",
+      "public_url": "/modules/character-stage/wardrobe-source.mjs",
+      "dependencies": [
+        "/modules/character-stage/costume-poses.mjs",
+        "/modules/character-stage/resources.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/chat-image.js",
+      "public_url": "/ui/chat-image.js",
+      "dependencies": [
+        "/modules/chat-image.mjs",
+        "/ui/chat-image.css",
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/circle-weather.js",
+      "public_url": "/ui/circle-weather.js",
+      "dependencies": [
+        "/ui/dom.js"
       ],
       "required_html": false
     },
@@ -459,6 +616,7 @@
       "source": "public_frontend/ui/parts.js",
       "public_url": "/ui/parts.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
         "/ui/dom.js"
       ],
       "required_html": false
@@ -467,6 +625,7 @@
       "source": "public_frontend/ui/scene.js",
       "public_url": "/ui/scene.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
         "/modules/snow-pager.js",
         "/modules/snow-scenes.js",
         "/modules/snow-world.js",
@@ -520,59 +679,49 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/approved-source.mjs",
-      "public_url": "/modules/character-stage/approved-source.mjs",
+      "source": "public_frontend/ui/web-app.js",
+      "public_url": "/ui/web-app.js",
       "dependencies": [
-        "/modules/character-stage/parse-json.mjs",
+        "/modules/runtime.js",
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/world-forum.js",
+      "public_url": "/ui/world-forum.js",
+      "dependencies": [
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/approved-actor.mjs",
+      "public_url": "/modules/character-stage/approved-actor.mjs",
+      "dependencies": [
+        "/modules/character-stage/animation.mjs",
+        "/modules/character-stage/approved-animation.mjs",
+        "/modules/character-stage/approved-source.mjs",
+        "/modules/character-stage/geometry.mjs",
+        "/modules/character-stage/playback.mjs",
         "/modules/character-stage/preparation.mjs",
         "/modules/character-stage/resources.mjs"
       ],
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/playback.mjs",
-      "public_url": "/modules/character-stage/playback.mjs",
+      "source": "public_frontend/modules/first-screen.mjs",
+      "public_url": "/modules/first-screen.mjs",
       "dependencies": [
-        "/modules/character-stage/animation.mjs"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/character-stage/wardrobe-source.mjs",
-      "public_url": "/modules/character-stage/wardrobe-source.mjs",
-      "dependencies": [
-        "/modules/character-stage/costume-poses.mjs",
-        "/modules/character-stage/resources.mjs"
-      ]
-    },
-    {
-      "source": "public_frontend/modules/group-client.mjs",
-      "public_url": "/modules/group-client.mjs",
-      "dependencies": [
-        "/modules/dialogue-history.mjs",
+        "/modules/character-stage/wardrobe-source.mjs",
+        "/modules/compatibility.mjs",
+        "/modules/group-backup.mjs",
         "/modules/group-protocol.mjs",
-        "/modules/group-store.mjs"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/phone-letters.mjs",
-      "public_url": "/modules/phone-letters.mjs",
-      "dependencies": [
-        "/modules/letter-choices.mjs",
-        "/modules/proactive-clock.mjs",
-        "/modules/snow-proactive-client.js"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/snow-feature-runtime.js",
-      "public_url": "/modules/snow-feature-runtime.js",
-      "dependencies": [
-        "/modules/proactive-clock.mjs",
-        "/modules/snow-proactive-client.js"
-      ],
-      "required_html": false
+        "/modules/group-store.mjs",
+        "/modules/runtime.js",
+        "/ui/dom.js",
+        "/ui/groups.css"
+      ]
     },
     {
       "source": "public_frontend/privacy/privacy.js",
@@ -659,6 +808,7 @@
       "dependencies": [
         "/modules/credential-retention.js",
         "/modules/hosted-phone.mjs",
+        "/ui/dom.js",
         "/ui/turnstile.js"
       ],
       "required_html": false
@@ -667,6 +817,7 @@
       "source": "public_frontend/ui/login.js",
       "public_url": "/ui/login.js",
       "dependencies": [
+        "/modules/client-device.mjs",
         "/ui/cloud.js",
         "/ui/dom.js",
         "/ui/forms.css",
@@ -674,17 +825,6 @@
         "/ui/panels.css",
         "/ui/parts.js",
         "/ui/turnstile.js"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/ui/usage.js",
-      "public_url": "/ui/usage.js",
-      "dependencies": [
-        "/ui/dom.js",
-        "/ui/parts.js",
-        "/ui/voice-access.js",
-        "/ui/voice-usage.js"
       ],
       "required_html": false
     },
@@ -701,49 +841,31 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/approved-actor.mjs",
-      "public_url": "/modules/character-stage/approved-actor.mjs",
+      "source": "public_frontend/modules/character-stage/webgl.mjs",
+      "public_url": "/modules/character-stage/webgl.mjs",
       "dependencies": [
-        "/modules/character-stage/approved-animation.mjs",
-        "/modules/character-stage/approved-source.mjs",
+        "/modules/character-stage/animation.mjs",
+        "/modules/character-stage/approved-actor.mjs",
+        "/modules/character-stage/framing.mjs",
         "/modules/character-stage/geometry.mjs",
+        "/modules/character-stage/memory.mjs",
         "/modules/character-stage/playback.mjs",
         "/modules/character-stage/preparation.mjs",
-        "/modules/character-stage/resources.mjs"
+        "/modules/character-stage/reaction-overlay.mjs",
+        "/modules/character-stage/resources.mjs",
+        "/modules/character-stage/warm-slot.mjs"
       ],
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/character-stage.mjs",
-      "public_url": "/modules/character-stage/character-stage.mjs",
+      "source": "public_frontend/modules/phone-letters.mjs",
+      "public_url": "/modules/phone-letters.mjs",
       "dependencies": [
-        "/modules/character-stage/model.mjs",
-        "/modules/character-stage/playback.mjs"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/modules/first-screen.mjs",
-      "public_url": "/modules/first-screen.mjs",
-      "dependencies": [
-        "/modules/character-stage/wardrobe-source.mjs",
-        "/modules/group-backup.mjs",
-        "/modules/group-protocol.mjs",
-        "/modules/group-store.mjs",
-        "/modules/runtime.js",
+        "/modules/letter-choices.mjs",
+        "/modules/proactive-clock.mjs",
+        "/modules/snow-proactive-client.js",
         "/ui/dom.js",
-        "/ui/groups.css"
-      ]
-    },
-    {
-      "source": "public_frontend/ui/account.js",
-      "public_url": "/ui/account.js",
-      "dependencies": [
-        "/ui/backup.js",
-        "/ui/cloud.js",
-        "/ui/dom.js",
-        "/ui/login.js",
-        "/ui/parts.js"
+        "/ui/line.js"
       ],
       "required_html": false
     },
@@ -784,10 +906,22 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/heim-invitations.js",
+      "public_url": "/ui/heim-invitations.js",
+      "dependencies": [
+        "/modules/circles.mjs",
+        "/ui/dom.js",
+        "/ui/line.js",
+        "/ui/parts.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/map.js",
       "public_url": "/ui/map.js",
       "dependencies": [
         "/modules/activity-journal.js",
+        "/modules/native-ios.mjs",
         "/ui/activities.css",
         "/ui/activity-parts.js",
         "/ui/dom.js",
@@ -812,6 +946,8 @@
       "source": "public_frontend/ui/voices.js",
       "public_url": "/ui/voices.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
+        "/modules/voice-rounds.mjs",
         "/ui/cast.css",
         "/ui/dom.js",
         "/ui/line.js",
@@ -824,19 +960,23 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/webgl.mjs",
-      "public_url": "/modules/character-stage/webgl.mjs",
+      "source": "public_frontend/ui/world-owner.js",
+      "public_url": "/ui/world-owner.js",
       "dependencies": [
-        "/modules/character-stage/animation.mjs",
-        "/modules/character-stage/approved-actor.mjs",
-        "/modules/character-stage/framing.mjs",
-        "/modules/character-stage/geometry.mjs",
-        "/modules/character-stage/memory.mjs",
-        "/modules/character-stage/playback.mjs",
-        "/modules/character-stage/preparation.mjs",
-        "/modules/character-stage/reaction-overlay.mjs",
-        "/modules/character-stage/resources.mjs",
-        "/modules/character-stage/warm-slot.mjs"
+        "/ui/dom.js",
+        "/ui/login.js",
+        "/ui/parts.js",
+        "/ui/world-forum.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/modules/character-stage/product.mjs",
+      "public_url": "/modules/character-stage/product.mjs",
+      "dependencies": [
+        "/modules/character-stage/approved-source.mjs",
+        "/modules/character-stage/character-stage.mjs",
+        "/modules/character-stage/webgl.mjs"
       ],
       "required_html": false
     },
@@ -857,12 +997,26 @@
       "source": "public_frontend/ui/connect.js",
       "public_url": "/ui/connect.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
         "/ui/codex.js",
         "/ui/dom.js",
         "/ui/forms.css",
         "/ui/legal.js",
         "/ui/line.js",
         "/ui/model-picker.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/heim-auto.js",
+      "public_url": "/ui/heim-auto.js",
+      "dependencies": [
+        "/modules/heim-auto.mjs",
+        "/ui/circles.css",
+        "/ui/dom.js",
+        "/ui/heim-invitations.js",
+        "/ui/line.js",
+        "/ui/parts.js"
       ],
       "required_html": false
     },
@@ -881,6 +1035,7 @@
       "source": "public_frontend/ui/profile.js",
       "public_url": "/ui/profile.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
         "/ui/dom.js",
         "/ui/feed.js",
         "/ui/panels.css",
@@ -891,9 +1046,20 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/review.js",
+      "public_url": "/ui/review.js",
+      "dependencies": [
+        "/ui/dom.js",
+        "/ui/login.js",
+        "/ui/world-owner.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/voice.js",
       "public_url": "/ui/voice.js",
       "dependencies": [
+        "/modules/native-ios.mjs",
         "/modules/speech-timeline.js",
         "/ui/dom.js",
         "/ui/voice-access.js",
@@ -902,12 +1068,24 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/character-stage/product.mjs",
-      "public_url": "/modules/character-stage/product.mjs",
+      "source": "public_frontend/modules/group-stage.mjs",
+      "public_url": "/modules/group-stage.mjs",
       "dependencies": [
-        "/modules/character-stage/approved-source.mjs",
-        "/modules/character-stage/character-stage.mjs",
-        "/modules/character-stage/webgl.mjs"
+        "/modules/character-stage/framing.mjs",
+        "/modules/character-stage/product.mjs"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/account.js",
+      "public_url": "/ui/account.js",
+      "dependencies": [
+        "/ui/backup.js",
+        "/ui/cloud.js",
+        "/ui/dom.js",
+        "/ui/login.js",
+        "/ui/parts.js",
+        "/ui/review.js"
       ],
       "required_html": false
     },
@@ -929,9 +1107,35 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/circle-home.js",
+      "public_url": "/ui/circle-home.js",
+      "dependencies": [
+        "/modules/circles.mjs",
+        "/ui/circles.css",
+        "/ui/dom.js",
+        "/ui/heim-auto.js",
+        "/ui/parts.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/circles.js",
+      "public_url": "/ui/circles.js",
+      "dependencies": [
+        "/modules/circles.mjs",
+        "/ui/dom.js",
+        "/ui/heim-auto.js",
+        "/ui/heim-invitations.js",
+        "/ui/parts.js",
+        "/ui/world-forum.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/news.js",
       "public_url": "/ui/news.js",
       "dependencies": [
+        "/modules/client-device.mjs",
         "/modules/group-proactive.mjs",
         "/modules/invitation-wake.mjs",
         "/modules/letter-choices.mjs",
@@ -950,36 +1154,15 @@
       "required_html": false
     },
     {
-      "source": "public_frontend/modules/group-stage.mjs",
-      "public_url": "/modules/group-stage.mjs",
+      "source": "public_frontend/ui/usage.js",
+      "public_url": "/ui/usage.js",
       "dependencies": [
-        "/modules/character-stage/framing.mjs",
-        "/modules/character-stage/product.mjs"
-      ],
-      "required_html": false
-    },
-    {
-      "source": "public_frontend/ui/pages.js",
-      "public_url": "/ui/pages.js",
-      "dependencies": [
-        "/modules/hosted-phone.mjs",
-        "/modules/proactive-clock.mjs",
-        "/ui/account.js",
-        "/ui/codex.js",
         "/ui/dom.js",
-        "/ui/favorites.js",
-        "/ui/feed.js",
-        "/ui/forms.css",
-        "/ui/legal.js",
-        "/ui/line.js",
-        "/ui/model-picker.js",
-        "/ui/news.js",
-        "/ui/panels.css",
+        "/ui/heim-auto.js",
+        "/ui/heim-invitations.js",
         "/ui/parts.js",
-        "/ui/usage.js",
         "/ui/voice-access.js",
-        "/ui/voices.js",
-        "/ui/xiaoji.js"
+        "/ui/voice-usage.js"
       ],
       "required_html": false
     },
@@ -989,8 +1172,20 @@
       "dependencies": [
         "/modules/character-stage/framing.mjs",
         "/modules/character-stage/product.mjs",
+        "/modules/native-ios.mjs",
         "/ui/dom.js",
         "/ui/wardrobe.css"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/circle-page.js",
+      "public_url": "/ui/circle-page.js",
+      "dependencies": [
+        "/modules/circles.mjs",
+        "/ui/circles.js",
+        "/ui/dom.js",
+        "/ui/parts.js"
       ],
       "required_html": false
     },
@@ -1006,10 +1201,63 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/groups.js",
+      "public_url": "/ui/groups.js",
+      "dependencies": [
+        "/modules/group-client.mjs",
+        "/modules/group-history.mjs",
+        "/modules/group-proactive.mjs",
+        "/modules/group-protocol.mjs",
+        "/modules/native-ios.mjs",
+        "/modules/reply-pace.mjs",
+        "/modules/runtime.js",
+        "/ui/dom.js",
+        "/ui/gathering.js",
+        "/ui/group-composer.js",
+        "/ui/group-forms.js",
+        "/ui/groups.css",
+        "/ui/parts.js"
+      ],
+      "required_html": false
+    },
+    {
+      "source": "public_frontend/ui/pages.js",
+      "public_url": "/ui/pages.js",
+      "dependencies": [
+        "/modules/client-device.mjs",
+        "/modules/hosted-phone.mjs",
+        "/modules/proactive-clock.mjs",
+        "/ui/account.js",
+        "/ui/circle-page.js",
+        "/ui/circle-weather.js",
+        "/ui/circles.css",
+        "/ui/codex.js",
+        "/ui/dom.js",
+        "/ui/favorites.js",
+        "/ui/feed.js",
+        "/ui/forms.css",
+        "/ui/heim-auto.js",
+        "/ui/legal.js",
+        "/ui/line.js",
+        "/ui/model-picker.js",
+        "/ui/news.js",
+        "/ui/panels.css",
+        "/ui/parts.js",
+        "/ui/review.js",
+        "/ui/usage.js",
+        "/ui/voice-access.js",
+        "/ui/voices.js",
+        "/ui/web-app.js",
+        "/ui/xiaoji.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/home.js",
       "public_url": "/ui/home.js",
       "dependencies": [
         "/modules/character-stage/framing.mjs",
+        "/modules/native-ios.mjs",
         "/shared/brand/xiaoji-icon-64.png",
         "/ui/account.js",
         "/ui/activities.css",
@@ -1028,25 +1276,6 @@
       ]
     },
     {
-      "source": "public_frontend/ui/groups.js",
-      "public_url": "/ui/groups.js",
-      "dependencies": [
-        "/modules/group-client.mjs",
-        "/modules/group-history.mjs",
-        "/modules/group-proactive.mjs",
-        "/modules/group-protocol.mjs",
-        "/modules/reply-pace.mjs",
-        "/modules/runtime.js",
-        "/ui/dom.js",
-        "/ui/gathering.js",
-        "/ui/group-composer.js",
-        "/ui/group-forms.js",
-        "/ui/groups.css",
-        "/ui/parts.js"
-      ],
-      "required_html": false
-    },
-    {
       "source": "public_frontend/app.js",
       "public_url": "/app.js",
       "dependencies": [
@@ -1054,6 +1283,7 @@
         "/assets/avatars/longyan-neutral-96.webp",
         "/dialogue-context.js",
         "/modules/activity-journal.js",
+        "/modules/background-letters.mjs",
         "/modules/character-stage/framing.mjs",
         "/modules/character-stage/product.mjs",
         "/modules/character-stage/solo.css",
@@ -1064,6 +1294,8 @@
         "/modules/group-client.mjs",
         "/modules/group-history.mjs",
         "/modules/group-proactive.mjs",
+        "/modules/native-ios.mjs",
+        "/modules/notification-target.mjs",
         "/modules/phone-letters.mjs",
         "/modules/proactive-clock.mjs",
         "/modules/reply-pace.mjs",
@@ -1072,6 +1304,8 @@
         "/modules/snow-feature-runtime.js",
         "/ui/account-space.js",
         "/ui/activities.js",
+        "/ui/chat-image.js",
+        "/ui/circle-home.js",
         "/ui/cloud.js",
         "/ui/connect.js",
         "/ui/dom.js",
@@ -1081,6 +1315,7 @@
         "/ui/groups.js",
         "/ui/home.js",
         "/ui/interaction.js",
+        "/ui/line.js",
         "/ui/map.js",
         "/ui/news.js",
         "/ui/pages.js",
@@ -1093,6 +1328,7 @@
         "/ui/together.js",
         "/ui/voice-access.js",
         "/ui/wardrobe.js",
+        "/ui/web-app.js",
         "/ui/xiaoji.js"
       ]
     }

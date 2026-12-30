@@ -59,8 +59,8 @@ _TEXT_COMPLETED_PHYSICAL_TERMS = (
 # content-block separation.  The list is deliberately concrete: a sentence is
 # reclassified as ``action`` only when it starts with the active character (or
 # an equivalent first/third-person subject) and contains one of these visible
-# predicates.  Ambiguous prose is left for the model rewrite instead of being
-# silently rewritten by the server.
+# predicates. Normalization and validation must agree when speech merely
+# mentions an action, or a legal line could cause an unnecessary rewrite.
 _IN_PERSON_ACTION_PREDICATES = (
     "抬眼",
     "抬眸",
@@ -112,6 +112,9 @@ _IN_PERSON_ACTION_PREDICATES = (
     "唇角",
     "眉梢",
 )
+_ACTION_PREDICATE = re.compile("|".join(map(re.escape, _IN_PERSON_ACTION_PREDICATES)))
+_ACTION_REFERENCE = re.compile(r"没|不|别|请|能|该|想|要|说|如果|刚才|昨天|明天")
+_QUOTED_SPEECH = re.compile(r'[“「『"]')
 _IN_PERSON_ACTION_LABEL_PREFIX = re.compile(
     r"^\s*(?:〔\s*动作\s*〕|【\s*动作\s*】|\[\s*动作\s*\]|（\s*动作\s*）|\(\s*动作\s*\))\s*[:：]?\s*",
     re.IGNORECASE,
@@ -151,6 +154,27 @@ _IN_PERSON_ANALYST_REACTION_PREDICATES = (
     "后退",
     "靠近",
 )
+
+
+def _looks_like_stage_sentence(sentence: str, names: list[str]) -> bool:
+    if not sentence.startswith(("我", "她", "少女", "女孩", "角色", *names)):
+        return False
+    action = _ACTION_PREDICATE.search(sentence)
+    if not action:
+        return False
+    before, after = sentence[: action.start()], sentence[action.end() :]
+    if _ACTION_REFERENCE.search(before) or _QUOTED_SPEECH.search(before):
+        return False
+    if any(
+        before.startswith(name) and before[len(name):].startswith(("，", ",", "、", "：", ":"))
+        for name in names
+    ):
+        return False
+    # A performed action followed by speech is still a mixed block, even
+    # if the quoted dialogue contains a time, negation or question.
+    if _QUOTED_SPEECH.search(after) or any(marker in after for marker in _IN_PERSON_SPOKEN_MARKERS):
+        return True
+    return not (_ACTION_REFERENCE.search(after) or re.search(r"[？?\d…]|\.{3}", sentence))
 
 
 def _normalize_content_blocks_with_diagnostics(
@@ -217,15 +241,12 @@ def _normalize_content_blocks_with_diagnostics(
     def split_leading_action_sentences(value: str) -> tuple[list[str], str]:
         actions: list[str] = []
         remainder = value.strip()
-        subjects = tuple(action_names) + ("我", "她", "少女", "女孩", "角色")
         for _ in range(2):
-            match = re.match(r"^([^。！？!?\r\n]{2,240}[。！？!?])\s*(.*)$", remainder, re.S)
+            match = re.match(r"^([^。！？!?\r\n]{2,240}[。！？!?]+)\s*(.*)$", remainder, re.S)
             if not match:
                 break
             sentence = match.group(1).strip()
-            if not sentence.startswith(subjects):
-                break
-            if not any(predicate in sentence for predicate in _IN_PERSON_ACTION_PREDICATES):
+            if not _looks_like_stage_sentence(sentence, action_names):
                 break
             if any(marker in sentence for marker in _IN_PERSON_SPOKEN_MARKERS):
                 break
@@ -393,7 +414,6 @@ def _communication_block_violations(
             key=len,
             reverse=True,
         )
-        stage_subjects = tuple(known_names) + ("我", "她", "少女", "女孩", "角色")
         for block_type, block_text in normalized_blocks:
             compact_block = _compact(block_text)
             if block_type == "speech":
@@ -404,10 +424,8 @@ def _communication_block_violations(
                 if contains_action_label or re.match(r"^[（(【\[]", block_text):
                     violations.append("in_person_speech_contains_action")
                     continue
-                first_sentence = re.split(r"(?<=[。！？!?])", block_text, maxsplit=1)[0]
-                if first_sentence.startswith(stage_subjects) and any(
-                    predicate in first_sentence for predicate in _IN_PERSON_ACTION_PREDICATES
-                ):
+                first_sentence = re.match(r"[^。！？!?]*[。！？!?]*", block_text).group(0)
+                if _looks_like_stage_sentence(first_sentence, known_names):
                     violations.append("in_person_speech_contains_action")
             elif block_type == "action":
                 has_quotation = any(mark in block_text for mark in ("“", "”", "「", "」", "『", "』", '"'))

@@ -1,5 +1,7 @@
 # 雪境 ADV 实现注记
 
+> 本文是 1.x 旧界面的历史记录。2.0.0 起界面已经重写，文中提到的 `snow-adv.css`、`snow-lock`、`snow-icons.js`、`snow-scene-icons.js`、`snow-scenes.css` 和 `build_snow_adv_icons.mjs` 等文件已不在仓库中。
+
 为控制首屏体积，`App/public_frontend/snow-adv.css` 与 `App/public_frontend/modules/snow-world.js` 里较长的设计说明移到了这里，代码中只保留一句提要。按文件和出现顺序排列；每条的标题是注释后紧跟的那行代码，引用块是代码里保留的提要。
 
 ## 基地地图接入

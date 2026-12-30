@@ -1,0 +1,49 @@
+# Optional overlay, only after candidate acceptance. Never merge this into routine staging.
+# Reuse the existing private management API in a dedicated process, without the owner's DSN.
+services:
+  world-review:
+    image: ${PUBLIC_API_IMAGE:?Set immutable PUBLIC_API_IMAGE digest}
+    profiles: [world-review]
+    command: ["python", "-m", "uvicorn", "backend.snow_app.world_circle.private:create",
+              "--factory", "--host", "0.0.0.0", "--port", "19090", "--no-access-log", "--no-proxy-headers"]
+    restart: "no"
+    environment:
+      PYTHON_DOTENV_DISABLED: "1"
+      PUBLIC_ALLOW_INSECURE_DEV: "false"
+      PUBLIC_DATABASE_USER: project_snow_api
+      PUBLIC_DATABASE_PASSWORD_FILE: /run/project-snow-secrets/api_database_password
+      PUBLIC_DATABASE_HOST: postgres
+      PUBLIC_DATABASE_PORT: "5432"
+      PUBLIC_DATABASE_NAME: project_snow
+      PUBLIC_ACCOUNT_KEYS_FILE: /run/project-snow-secrets/public_account_keys
+      PUBLIC_ACCOUNTS_V1: "true"
+      PUBLIC_WORLD_CIRCLE_V1: "true"
+      PUBLIC_WORLD_REVIEW_V1: "true"
+    volumes:
+      - type: bind
+        source: /etc/project-snow/secrets/api_database_password
+        target: /run/host-secrets/api_database_password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/project-snow/secrets/accounts/public_account_keys
+        target: /run/host-secrets/accounts/public_account_keys
+        read_only: true
+        bind:
+          create_host_path: false
+    ports: ["127.0.0.1:19100:19090"]
+    networks: [data, management]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+      - /run/project-snow-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    cpus: 0.5
+    mem_limit: 384m
+    logging:
+      driver: local
+      options:
+        max-size: 2m
+        max-file: "2"

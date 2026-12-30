@@ -15,17 +15,33 @@ def _workflow_escape(value: object) -> str:
 
 
 def collect_findings(report: dict[str, object]) -> list[dict[str, str]]:
+    """Reject broken reports before a missing target can look like a clean scan."""
+    results = report.get("Results") if isinstance(report, dict) else None
+    if not isinstance(results, list) or not results:
+        raise ValueError("missing Trivy scan targets")
+    if report.get("schema_version") == "project-snow-running-image-scan-1" and report.get("status") not in (
+        "passed", "vulnerable"
+    ):
+        raise ValueError("incomplete or inconsistent running image scan")
     findings: list[dict[str, str]] = []
-    for result in report.get("Results", []) or []:
-        if not isinstance(result, dict):
+    for result in results:
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("Target"), str)
+            or not result["Target"].strip()
+        ):
+            raise ValueError("invalid Trivy scan target")
+        vulnerabilities = result.get("Vulnerabilities")
+        if vulnerabilities is None:
             continue
-        target = str(result.get("Target") or "container image")
-        for vulnerability in result.get("Vulnerabilities", []) or []:
+        if not isinstance(vulnerabilities, list):
+            raise ValueError("invalid Trivy vulnerability list")
+        for vulnerability in vulnerabilities:
             if not isinstance(vulnerability, dict):
-                continue
+                raise ValueError("invalid Trivy vulnerability")
             findings.append(
                 {
-                    "target": target,
+                    "target": result["Target"],
                     "id": str(vulnerability.get("VulnerabilityID") or "UNKNOWN"),
                     "package": str(vulnerability.get("PkgName") or "unknown-package"),
                     "installed": str(vulnerability.get("InstalledVersion") or "unknown"),
@@ -42,7 +58,8 @@ def artifact_digests(report: dict[str, object]) -> set[str]:
     metadata = report.get("Metadata")
     if isinstance(metadata, dict) and isinstance(metadata.get("RepoDigests"), list):
         names.extend(metadata["RepoDigests"])
-    return {match for name in names if isinstance(name, str) for match in DIGEST.findall(name)}
+    digests = (name.rsplit("@", 1)[-1] for name in names if isinstance(name, str))
+    return {digest for digest in digests if DIGEST.fullmatch(digest)}
 
 
 def load_exceptions(path: Path) -> list[dict[str, str]]:
@@ -65,7 +82,8 @@ def load_exceptions(path: Path) -> list[dict[str, str]]:
 def match_exception(finding: dict[str, str], exceptions: list[dict[str, str]], digests: set[str]) -> dict[str, str] | None:
     """Only the exact package version in the exact scanned image qualifies; the vulnerability ID is not trusted alone."""
     for entry in exceptions:
-        if (entry["artifact_digest"] in digests and entry["package"] == finding["package"]
+        if (entry["artifact_digest"] in digests and entry["advisory"] == finding["id"]
+                and entry["package"] == finding["package"]
                 and entry["installed"] == finding["installed"] and entry["fixed"] == finding["fixed"]):
             return entry
     return None
@@ -79,14 +97,18 @@ def main() -> int:
     parser.add_argument("--today", type=date.fromisoformat, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
-    report = json.loads(args.report.read_text(encoding="utf-8"))
-    findings = collect_findings(report)
+    try:
+        report = json.loads(args.report.read_text(encoding="utf-8"))
+        findings = collect_findings(report)
+        exceptions = load_exceptions(args.exceptions) if args.exceptions else []
+    except (OSError, ValueError):
+        print("::error::Missing or invalid Trivy report or exception file.")
+        return 2
     if not findings:
-        print("Trivy found no HIGH or CRITICAL vulnerabilities.")
+        print("Trivy reported no findings under the configured scan policy.")
         return 0
 
     today = args.today or datetime.now(timezone.utc).date()
-    exceptions = load_exceptions(args.exceptions) if args.exceptions else []
     digests = artifact_digests(report)
     blocking, waived = [], []
     for finding in findings:

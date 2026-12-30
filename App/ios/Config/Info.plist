@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleDisplayName</key><string>小吉终端</string>
+    <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSRequiresIPhoneOS</key><true/>
+    <key>UILaunchScreen</key><dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key><false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key><string>Project Snow</string>
+                    <key>UISceneDelegateClassName</key><string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
+    <key>UIBackgroundModes</key>
+    <array><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+      <string>com.projectsnow.mobile.ios.record-refresh</string>
+      <string>com.projectsnow.mobile.ios.device-letters</string>
+    </array>
+    <key>WKAppBoundDomains</key>
+    <array>
+        <string>snow.xiaob.dev</string>
+        <string>challenges.cloudflare.com</string>
+    </array>
+    <key>NSCameraUsageDescription</key>
+    <string>选择“拍照”时，使用相机拍摄你想在对话中预览的图片。确认发送后才会交给所选的服务处理。</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.projectsnow.mobile.backup</string>
+            <key>UTTypeDescription</key><string>小吉终端加密备份</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>snow</string></array>
+            </dict>
+        </dict>
+    </array>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>仅在你从系统分享面板选择保存图片时，将这张卡片加入相册。</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>选择你想在对话中预览的图片。确认发送后才会交给所选的服务处理。</string>
+    <key>SnowStoreID</key><string>$(SNOW_STORE_ID)</string>
+    <key>SnowAPNSEnvironment</key><string>$(SNOW_APNS_ENVIRONMENT)</string>
+</dict>
+</plist>

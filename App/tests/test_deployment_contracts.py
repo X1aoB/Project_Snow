@@ -248,14 +248,19 @@ class DeploymentContractTests(TestCase):
     def test_public_edge_blocks_private_health_and_caps_request_bodies(self) -> None:
         caddyfile = self.read("infra/Caddyfile")
         from backend.snow_app.public_main import GROUP_PATHS, GROUP_V2_MAX_BYTES, MAX_BODY_BYTES, RECORD_LIMITS
+        from backend.snow_app.chat_images import MAX_ORIGINAL, STREAM
 
         # The web server must let through what the application itself accepts. Stopping a round needs no room.
         large, = re.findall(r"@large_calls path (.+)", caddyfile)
         others, = re.findall(r"@other_calls not path (.+)", caddyfile)
-        self.assertEqual(large, others)
+        self.assertEqual(others, large + " " + STREAM)
+        self.assertIn("@image_calls path " + STREAM + "\n", caddyfile)
+        self.assertIn("not header Content-Type application/octet-stream", caddyfile)
+        self.assertIn("respond @invalid_chat_image 415", caddyfile)
         self.assertEqual(set(large.split()), GROUP_PATHS - {"/public/v2/group/chat/stop"} | set(RECORD_LIMITS))
         sizes = dict(re.findall(r"request_body (@\w+) \{\s+max_size (\d+)", caddyfile))
-        self.assertEqual(sizes, {"@large_calls": str(GROUP_V2_MAX_BYTES), "@other_calls": str(MAX_BODY_BYTES)})
+        self.assertEqual(sizes, {"@large_calls": str(GROUP_V2_MAX_BYTES), "@other_calls": str(MAX_BODY_BYTES),
+                                 "@image_calls": str(MAX_ORIGINAL + GROUP_V2_MAX_BYTES)})
         self.assertEqual(set(RECORD_LIMITS.values()), {GROUP_V2_MAX_BYTES})
         self.assertIn("read_body 10s", caddyfile)
         self.assertIn("not host snow.xiaob.dev", caddyfile)
@@ -3372,7 +3377,10 @@ require_runner_controller_binding
         self.assertEqual(compare['env']['PREVIOUS_DIGEST'], '${{ steps.embedding-previous.outputs.digest }}')
         ci = yaml.safe_load((workflows / 'ci.yml').read_text(encoding='utf-8'))
         pr_build = next(step for step in ci['jobs']['embedding-image']['steps'] if step.get('id') == 'embedding-build')
-        for image in (build['with'], pr_build['with']):
+        nightly = yaml.safe_load((workflows / 'nightly-image-security.yml').read_text(encoding='utf-8'))
+        nightly_steps = nightly['jobs']['embedding-image']['steps']
+        audit_build = next(step for step in nightly_steps if step.get('id') == 'embedding-build')
+        for image in (build['with'], pr_build['with'], audit_build['with']):
             self.assertEqual(image['context'], '${{ steps.embedding-plan.outputs.context }}')
             self.assertEqual(image['file'], '${{ steps.embedding-plan.outputs.context }}/infra/embedding.Dockerfile')
             self.assertEqual(image['platforms'], 'linux/amd64')
@@ -3405,11 +3413,18 @@ require_runner_controller_binding
         self.assertIn("Nightly candidate image security audit", nightly)
         self.assertIn('cron: "37 18 * * *"', nightly)
         self.assertIn("file: App/infra/public-api.Dockerfile", nightly)
-        self.assertIn("file: App/infra/embedding.Dockerfile", nightly)
+        self.assertIn("file: ${{ steps.embedding-plan.outputs.context }}/infra/embedding.Dockerfile", nightly)
         self.assertEqual(nightly.count("pull: true"), 2)
         self.assertEqual(nightly.count("no-cache: true"), 2)
         self.assertIn("Public container liveness check", nightly)
         self.assertIn("Embedding container 512-dimension inference check", nightly)
+        self.assertIn(
+            "docker create --pull never --network none project-snow-embedding:nightly-security", nightly
+        )
+        self.assertIn('docker exec -i "$container" python -I -B - probe', nightly)
+        self.assertIn("docker exec -i snow-embedding python -I -B - probe", embedding_job)
+        self.assertEqual(nightly.count("severity: CRITICAL,HIGH"), 2)
+        self.assertIn("report_trivy_findings.py trivy-embedding.json", nightly)
         self.assertIn("Enforce public image vulnerability gate", nightly)
         self.assertIn("Enforce embedding image vulnerability gate", nightly)
         self.assertIn("id: public-build", nightly)

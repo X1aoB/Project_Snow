@@ -16,8 +16,13 @@ MODEL_PATH = "/models/bge-small-zh-v1.5"
 MIN_LIBZSTD1 = "1.5.7+dfsg-1+deb13u1"
 
 
-def stamp(item: os.stat_result) -> tuple[int, ...]:
-    return (item.st_dev, item.st_ino, item.st_mode, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+def stamp(item: os.stat_result, *, cross_api: bool = False) -> tuple[int, ...]:
+    # On Windows lstat can report creation time as ctime while fstat reports
+    # the metadata change time. Only compare birth times across those APIs.
+    change = item.st_ctime_ns
+    if cross_api and os.name == "nt":
+        change = getattr(item, "st_birthtime_ns", change)
+    return (item.st_dev, item.st_ino, item.st_mode, item.st_size, item.st_mtime_ns, change)
 
 
 def inspect_path(path: Path) -> os.stat_result:
@@ -31,10 +36,11 @@ def hash_file(path: Path, before: os.stat_result) -> str:
     # Do not follow a replacement link or block on a replacement named pipe.
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
-        if stamp(os.fstat(stream.fileno())) != stamp(before):
+        opened = os.fstat(stream.fileno())
+        if stamp(opened, cross_api=True) != stamp(before, cross_api=True):
             raise ValueError(f"Model file changed before reading: {path!s}")
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if stamp(os.fstat(stream.fileno())) != stamp(before) or stamp(inspect_path(path)) != stamp(before):
+        if stamp(os.fstat(stream.fileno())) != stamp(opened) or stamp(inspect_path(path)) != stamp(before):
             raise ValueError(f"Model file changed during reading: {path!s}")
     return digest
 

@@ -1,4 +1,8 @@
 """Native app events on the real page, with all requests fulfilled by the synthetic site."""
+import json
+from inspect import signature
+from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -45,11 +49,13 @@ def phone_visitor(visitor):
 
     def open_one(*args, **options):
         me = visitor(*args, **options)
-        pages.append((me.page, me.site.origin))
+        pages.append((me, me.site.origin))
         return me
 
     yield open_one
-    for page, loopback in pages:
+    for me, loopback in pages:
+        # A simulated cold start may have replaced the initial page.
+        page = me.page
         # Retire the virtual document before dropping its routes. Otherwise
         # late loads fall through to Visitor's deny rule during Context.close.
         # Keep a real loopback origin for the storage init scripts.
@@ -59,7 +65,69 @@ def phone_visitor(visitor):
                 content_type="text/html", body="<!doctype html><title>Done</title>"))
             page.goto(blank, wait_until="load")
             assert page.url == blank
-        page.unroute_all(behavior="wait")
+        if not page.is_closed():
+            page.unroute_all(behavior="wait")
+
+
+_ASSET_PATHS = frozenset(entry["public_url"] for entry in json.loads(
+    (Path(__file__).resolve().parents[2] / "public_frontend/assets-manifest.json").read_bytes())["assets"])
+
+
+def phone_loopback(route, origin, resource, query):
+    # A cold page reuses the first page's Playwright HTTP connection pool.
+    # A reset on an idle socket must not strand an intercepted static import.
+    # Retry only a manifest GET once on ECONNRESET. No retries on HTTP errors,
+    # timeouts, navigation, APIs, or writes. Older diagnostic drivers lack this option.
+    request = route.request
+    options = {}
+    if (request.method == "GET" and resource in _ASSET_PATHS and not resource.startswith("/public/")
+            and "max_retries" in signature(route.fetch).parameters):
+        options["max_retries"] = 1
+    try:
+        return route.fetch(url=origin + resource + ("?" + query if query else ""),
+                           headers={**request.headers, "origin": origin, "referer": origin + "/"},
+                           max_redirects=0, **options)
+    except Exception:
+        # Without an answer the page would wait for this file for ever, and the test with it.
+        route.abort()
+        raise
+
+
+def test_phone_proxy_can_only_repeat_a_reset_on_a_known_static_get():
+    class Probe:
+        def fetch(self, *, url, headers, max_redirects, max_retries=0):
+            assert url == origin + path + "?stamp" and max_redirects == 0
+            assert headers == {"origin": origin, "referer": origin + "/"}
+            return max_retries
+
+    origin = "http://localhost"
+    route = Probe()
+    for method, path, retries in (
+        ("GET", "/ui/interaction.js", 1),
+        ("GET", "/shared/brand/xiaoji-icon-64.png", 1),
+        ("GET", "/ui/not-in-manifest.js", 0),
+        ("GET", "/", 0),
+        ("GET", "/public/v2/letters", 0),
+        ("POST", "/public/v2/letters", 0),
+        ("POST", "/app.js", 0),
+    ):
+        route.request = SimpleNamespace(method=method, headers={})
+        assert phone_loopback(route, origin, path, "stamp") == retries
+
+
+def test_phone_proxy_answers_a_request_it_could_not_fetch():
+    class Reset:
+        request, answers = SimpleNamespace(method="GET", headers={}), []
+
+        def fetch(self, **_):
+            raise ConnectionResetError("reset")
+
+        def abort(self):
+            self.answers.append("refused")
+
+    with pytest.raises(ConnectionResetError):
+        phone_loopback(Reset(), "http://localhost", "/ui/interaction.js", "")
+    assert Reset.answers == ["refused"]
 
 
 def app(visitor, *, path="/", origin=APP, hold=None, bridge=PHONE, letters=False):
@@ -70,12 +138,13 @@ def app(visitor, *, path="/", origin=APP, hold=None, bridge=PHONE, letters=False
     def serve(route):
         target = urlsplit(route.request.url)
         resource = "/" if target.path == path else target.path
-        if hold is not None and resource == "/shared/brand/xiaoji-icon-64.png":
+        # Hold the first load only. Returning home can request this icon again
+        # after the test has released it. A second unanswered route would
+        # prevent unroute_all(behavior="wait") from ever finishing.
+        if hold is not None and not hold and resource == "/shared/brand/xiaoji-icon-64.png":
             hold.append(route)
             return
-        response = route.fetch(url=me.site.origin + resource + ("?" + target.query if target.query else ""),
-                               headers={**route.request.headers, "origin": me.site.origin, "referer": me.site.origin + "/"},
-                               max_redirects=0)
+        response = phone_loopback(route, me.site.origin, resource, target.query)
         if resource == "/app.js":
             route.fulfill(response=response, body=response.text() + OBSERVE)
         else:
@@ -112,8 +181,8 @@ def test_phone_reads_the_release_once_and_only_displays_the_semantic_version(vis
 
 def test_ready_after_first_view_without_waiting_for_images(visitor):
     held = []
-    me = app(visitor, hold=held)
     try:
+        me = app(visitor, hold=held)
         me.until("return window.phoneScopeSeen")
         me.page.locator("#home-surface .xiaoji").wait_for()
         assert held
@@ -125,6 +194,7 @@ def test_ready_after_first_view_without_waiting_for_images(visitor):
     me.scene_settled()
     me.run("host.go('list'); host.go('home'); dispatchEvent(new Event('snow:phone-sync')); await wait(100)")
     assert me.run("return phoneReady.length") == 1
+    assert len(held) == 1
 
 
 @pytest.mark.parametrize("group", [False, True])

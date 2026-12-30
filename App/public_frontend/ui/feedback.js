@@ -23,12 +23,13 @@ async function localNote() {
   const text = h("textarea", { rows: 6, maxLength: 4000, "aria-label": "反馈",
     placeholder: "在哪个页面？做了什么？希望怎样改？" });
   const count = h("small", {}, "0 / 4000");
-  const save = h("button.btn.primary", { disabled: true, onclick: () => {
+  const save = h("button.btn.primary", { disabled: true, onclick: async () => {
     if (!text.value.trim()) return;
     try {
-      saveFile(new Blob([text.value], { type: "text/plain;charset=utf-8" }), `小吉终端-反馈-${fileStamp()}.txt`);
+      const result = await saveFile(new Blob([text.value], { type: "text/plain;charset=utf-8" }), `小吉终端-反馈-${fileStamp()}.txt`);
+      if (!result) return;
       box.close();
-      toast("已请求下载反馈，请查看浏览器的下载记录。");
+      toast(result === "saved" ? "已保存反馈。" : "已请求下载反馈，请查看浏览器的下载记录。");
     } catch { toast("无法下载，请先复制笔记。"); }
   } }, "保存到本机");
   text.oninput = () => {

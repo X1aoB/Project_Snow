@@ -14,6 +14,20 @@ APP = Path(__file__).resolve().parents[1]
 PAGE = APP / "public_frontend_src/spine-stage/reaction-review"
 
 
+def review_module(path: str) -> Path | None:
+    # resources.mjs imports this browser capability check from outside the stage.
+    # The native bridge and unrelated application modules stay out of the review.
+    if path == "/modules/native-ios.mjs":
+        return APP / "public_frontend/modules/native-ios.mjs"
+    prefix = "/modules/character-stage/"
+    if path.startswith(prefix):
+        root = (APP / "public_frontend/modules/character-stage").resolve()
+        file = (root / path[len(prefix):]).resolve()
+        if file.is_relative_to(root) and file.is_file():
+            return file
+    return None
+
+
 def server_for(assets, motions, candidate, port):
     if not 8890 <= port <= 8899:
         raise ValueError("The motion review uses ports 8890–8899")
@@ -27,9 +41,7 @@ def server_for(assets, motions, candidate, port):
         if hashlib.sha256(file.read_bytes()).hexdigest() != seals[name]:
             raise ValueError(f"审阅参考包摘要不匹配 {file}")
     identity = json.dumps({"packageSha256": hashlib.sha256(index_bytes).hexdigest()}).encode()
-    roots = {"/candidate/": proposed, "/spine-stage/": approved,
-             "/modules/character-stage/": (APP / "public_frontend/modules/character-stage").resolve(),
-             "/": PAGE.resolve()}
+    roots = {"/candidate/": proposed, "/spine-stage/": approved, "/": PAGE.resolve()}
     mimetypes.add_type("text/javascript", ".mjs")
 
     class Handler(SimpleHTTPRequestHandler):
@@ -62,6 +74,8 @@ def server_for(assets, motions, candidate, port):
             path = unquote(urlsplit(url).path)
             if path == "/legacy/motions.json":
                 return str(baseline_file)
+            if path.startswith("/modules/"):
+                return str(review_module(path) or PAGE / ".missing")
             for prefix, root in roots.items():
                 if path.startswith(prefix):
                     file = (root / (path[len(prefix):] or "index.html")).resolve()

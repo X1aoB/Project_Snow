@@ -1,3 +1,4 @@
+import { setImage } from "/modules/native-ios.mjs";
 import { h, icon, loadStyles, sheet, toast } from "/ui/dom.js";
 import { placePortrait } from "/modules/character-stage/framing.mjs";
 
@@ -62,7 +63,7 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
     if (url(item, true)) {
       placePortrait(small, id, item?.id, "fitting");
       small.onload = () => { small.hidden = false; };
-      small.src = url(item, true);
+      void setImage(small, url(item, true));
     }
     const button = h("button.outfit", { "aria-label": variant ? `${item.armor} · ${name}` : name, onclick: () => {
       if (picked === item || changing) return;
@@ -130,7 +131,7 @@ export async function openWardrobe(host, character, initial, { active, wear: sav
     if (url(item)) {
       image.onload = () => { if (valid()) { image.hidden = false; show(); } };
       image.onerror = () => { if (valid() && !picture) feedback.textContent = "静态预览没有载入。"; };
-      image.src = url(item);
+      void setImage(image, url(item));
     } else if (!item) {
       actor.innerHTML = host.avatarMarkup(character);
       host.bindAvatarImages(actor);

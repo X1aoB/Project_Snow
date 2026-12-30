@@ -42,6 +42,10 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.scene.legacy.public_settings = self.settings
         from backend.snow_app.proactive_message import _day
         self.scene.day = _day()
+        # The signed fixture and its authorization share one site day. The
+        # rollover tests explicitly change the clock at the queue boundary.
+        self.site_day = patch("backend.snow_app.proactive_message._day", return_value=self.scene.day)
+        self.site_day.start()
         self.scene.daily.update(schedule_date=self.scene.day,
             expires_at=(datetime.now(UTC) + timedelta(hours=24)).isoformat())
         self.legacy = self.scene.legacy
@@ -77,6 +81,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.payload = self.message_payload(self.accepted)
 
     async def asyncTearDown(self):
+        self.site_day.stop()
         self.completion.stop()
         self.open_credential.stop()
         await self.app.state.async_store.close()
@@ -150,6 +155,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
             speech_time.request_clock.reset(token)
 
     async def test_a_letter_is_one_call_about_this_moment_and_replays_exactly(self):
+        from backend.snow_app.conversation_style import NATURAL_REPLY
         self.provider.return_value = ("观景区的雪刚停，你要不要过来看看？", {"total_tokens": 30})
         payload, sending = await self.letter(
             local_hour=12,
@@ -165,6 +171,7 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
             self.assertIn(words, call["user_prompt"])
         self.assertIn("现在是中午", call["user_prompt"])
         self.assertIn("主动找他聊天", call["system_prompt"])
+        self.assertIn(NATURAL_REPLY, call["system_prompt"])
         self.assertNotIn("当天约定", call["system_prompt"])
         self.assertEqual(call["max_provider_http_calls"], 1)
         bare = payload.model_copy(update={"credential": "", "consent_token": ""})
@@ -174,6 +181,24 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
             self.assertEqual(replay["content_blocks"], first["content_blocks"])
         self.assertEqual(self.provider.await_count, 1)
         self.assertEqual((await self.endpoint(self.request, self.payload))["status"], "completed")  # reminders are separate
+
+    async def test_letter_history_selects_a_cue_after_the_fixed_prompt_without_rewriting_the_letter(self):
+        raw = "我不催你。那本书我还停在最后一页。"
+        self.provider.return_value = (raw, {"total_tokens": 15})
+        _, sending = await self.letter(recent_history=[
+            {"role": "assistant", "content": "合成前情甲，看到哪一页了？"},
+            {"role": "user", "content": "感谢你的提问。你呢？"},
+            {"role": "assistant", "content": "合成前情乙。你觉得呢？"},
+        ])
+        result = await sending
+        self.assertEqual(result["content_blocks"], [{"type": "message", "text": raw}])
+        call = self.provider.await_args.kwargs
+        self.assertIn("不催回复", call["system_prompt"])
+        self.assertIn("刚连问", call["user_prompt"])
+        self.assertNotIn("客套话", call["user_prompt"])
+        self.assertNotIn("刚连问", call["system_prompt"])
+        self.assertNotIn("合成前情", call["system_prompt"])
+        self.assertEqual((self.provider.await_count, call["max_provider_http_calls"]), (1, 1))
 
     async def test_devices_share_a_rolling_two_hour_window_and_do_not_use_a_call_for_collisions(self):
         from backend.snow_app import proactive_store
@@ -309,6 +334,47 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         self.assertEqual(call.kwargs["max_tokens"], 400)
         self.assertIn("系统提醒事件", call.kwargs["user_prompt"])
 
+    async def test_foreground_look_binds_to_each_approved_character_and_recovery(self):
+        from backend.snow_app.wardrobe_release import UnknownLook
+        from tests.worn_look_fixtures import selections
+        self.assertNotIn("look_id", self.payload.model_dump())
+        self.app.state.wardrobe = selections(self.payload.character_id, self.scene.other.character_id)
+        with self.assertRaises(UnknownLook):
+            await self.endpoint(self.request, self.payload.model_copy(update={"look_id": "look-test-1"}))
+        self.assertEqual(self.quota(), 0)
+        reminder = self.payload.model_copy(update={"look_id": "look-test-0"})
+        self.assertNotEqual(request_hash(reminder), request_hash(self.payload))
+        await self.endpoint(self.request, reminder)
+        self.assertIn("合成时装0", self.provider.call_args.kwargs["system_prompt"])
+        self.assertNotIn("合成时装1", self.provider.call_args.kwargs["system_prompt"])
+        letter, sending = await self.letter(look_id="look-test-1")
+        await sending
+        self.assertIn("合成时装1", self.provider.call_args.kwargs["system_prompt"])
+        self.assertNotIn("合成时装0", self.provider.call_args.kwargs["system_prompt"])
+        self.app.state.wardrobe = None
+        for route, body in [(self.endpoint, reminder), (self.routes["/public/v2/letters"], letter)]:
+            replay = await route(self.make_request(True), body)
+            self.assertTrue(replay["idempotent_replay"])
+            with self.assertRaises(HTTPException) as caught:
+                await route(self.make_request(True), body.model_copy(update={"look_id": None}))
+            self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(self.provider.await_count, 2)
+
+    async def test_phone_letters_cannot_use_the_foreground_look(self):
+        from tests.worn_look_fixtures import selections
+        self.app.state.wardrobe = selections(self.scene.other.character_id)
+        payload, sending = await self.letter(look_id="look-test-0", consent_token="phl1.synthetic")
+        with self.assertRaises(HTTPException) as caught:
+            await sending
+        self.assertEqual(caught.exception.detail["code"], "invalid_look")
+        phone = self.make_request()
+        phone.scope["headers"] = [(b"x-snow-phone-letters", b"1")]
+        with self.assertRaises(HTTPException) as caught:
+            await self.routes["/public/v2/letters"](phone, payload.model_copy(update={"consent_token": "synthetic"}))
+        self.assertEqual(caught.exception.detail["code"], "invalid_look")
+        self.provider.assert_not_awaited()
+        self.assertEqual(self.quota(), 0)
+
     async def test_prompt_carries_her_own_facts_and_the_date(self):
         service = self.app.state.proactive_message_service
         pending = service.prepare(self.payload, self.scene.subject)
@@ -316,6 +382,9 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
             on_publication=Mock())
         prompt = self.provider.call_args.kwargs["system_prompt"]
         self.assertIn("生日：", prompt)
+        from backend.snow_app.public_knowledge import CharacterIdentityCatalog
+        own = CharacterIdentityCatalog().card(self.payload.character_id)
+        self.assertIn(own["self_description"].rstrip("。"), prompt)
         self.assertRegex(prompt, r"\d{4}年\d{1,2}月\d{1,2}日星期")
 
     async def test_prompt_shares_main_dialogue_addresses_for_every_formal_character(self):
@@ -496,6 +565,21 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
             ProactiveConsentRequest(provider="openai", model="synthetic",
                 credential="synthetic-credential-value", model_session_id=self.model_session,
                 notice_version="proactive-cost-1", accepted_cost_notice=True)
+
+    async def test_local_consent_requires_a_challenge_and_a_real_account_gate(self):
+        # The full flow runs with a real sign-in and ASGI routes in test_android_letters.
+        local = {**self.consent_payload.model_dump(), "notice_version": "phone-local-cost-1",
+                 "duration": "30d", "local_nonce": "synthetic-nonce"}
+        for invalid in ({"notice_version": "proactive-cost-2"}, {"notice_version": "proactive-cost-3"},
+                        {"duration": "tab"}, {"local_nonce": None}, {"local_nonce": ""},
+                        {"notice_version": "proactive-cost-3", "duration": "7d"}):
+            with self.assertRaises(ValueError):
+                ProactiveConsentRequest.model_validate({**local, **invalid})
+        issue = self.routes["/public/v2/rendezvous/consent"]
+        for request in (self.request, self.make_request(account=Mock(session_id=uuid4()))):
+            with self.assertRaises(HTTPException):
+                await issue(request, ProactiveConsentRequest.model_validate(local))
+        self.provider.assert_not_awaited()
 
     async def test_expired_consent_and_yesterday_package_are_not_paid(self):
         from backend.snow_app import proactive_message as proactive
@@ -747,3 +831,33 @@ class ProactiveMessageTests(IsolatedAsyncioTestCase):
         await first
         self.assertEqual(self.provider.await_count, 1)
         self.assertEqual(self.quota(), 1)
+
+    async def test_holiday_theme_uses_local_quiet_hours_and_only_the_existing_letter(self):
+        from backend.snow_app import speech_time
+        from backend.snow_app.public_knowledge import CharacterIdentityCatalog
+
+        service = self.app.state.proactive_message_service
+        payload, pending = await self.letter()
+        pending.close()
+        token = speech_time.request_clock.set(speech_time.from_headers(
+            {"X-Snow-Time-Zone": "America/New_York", "X-Snow-Quiet": "23:00-08:00"}))
+        try:
+            self.provider.return_value = ("想挑一对儿红纸灯笼。", {"total_tokens": 10})
+            brief = ("主动来信", "一到两句", "合成场景")
+            async def send(utc, day):
+                with patch.object(speech_time, "utc_now", return_value=datetime.fromisoformat(utc)):
+                    return await service.generate(payload, brief, Mock(), "synthetic", on_publication=Mock(),
+                                                  first_letter_day=day)
+            quiet = await send("2027-02-06T12:59:59Z", "2027-02-06")
+            self.assertEqual(quiet["terminal_error"], "proactive_quiet")
+            self.provider.assert_not_called()
+            active = await send("2027-02-06T13:00:00Z", "2027-02-06")
+            self.assertEqual(active["usage"]["provider_calls"], 1)
+            self.assertEqual(self.provider.await_count, 1)
+            self.assertIn("春节", self.provider.call_args.kwargs["system_prompt"])
+            self.assertIn(CharacterIdentityCatalog().facts_text(payload.character_id),
+                          self.provider.call_args.kwargs["system_prompt"])
+            await send("2027-02-06T15:45:00Z", None)
+            self.assertNotIn("春节", self.provider.call_args.kwargs["system_prompt"])
+        finally:
+            speech_time.request_clock.reset(token)

@@ -1,5 +1,5 @@
 """No network, recordings, user content or private voice ids."""
-from backend.snow_app.conversation_style import DIRECTION, direction
+from backend.snow_app.conversation_style import DIRECTION, NATURAL_REPLY, direction
 from backend.snow_app.group_conversation import greeting, speaker_prompt
 from scripts.communicator_demo_round import GUIDE_LINES, MOMENTS, local_conversation
 from scripts.serve_communicator_200 import OFFLINE_MOMENTS, OFFLINE_OPENERS, offline_turn
@@ -59,14 +59,14 @@ def test_opening_passes_the_turn_without_faking_input_or_repeating_a_speaker():
     assert audience["clauses"] == [{"to":[], "words":question}]
 
 
-def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tmp_path, monkeypatch):
+def test_all_provider_payloads_get_the_same_role_priority_without_a_rewrite(tmp_path, monkeypatch):
     """Run the real prompt, adapter and validation with an in-memory HTTP transport."""
     import json
     from dataclasses import replace
     import httpx
     from backend.snow_app.config import Settings
     from backend.snow_app.mvp_service import MVPService
-    from backend.snow_app.public_providers import provider_spec
+    from backend.snow_app.public_providers import PROVIDERS
     from backend.snow_app.public_service import _public_immersive_thinking_decision
     from backend.snow_app.repository import RuntimeRepository
     from scripts.prepare_ci_runtime import load_registry, write_character_views
@@ -83,29 +83,35 @@ def test_three_provider_payloads_get_the_same_role_priority_without_a_rewrite(tm
         assert request.url.host=="127.0.0.1"
         body=json.loads(request.content)
         calls.append(body)
-        text="来，肩膀借你。"
+        text=upstream
         response={"answer":text,"content_blocks":[{"type":"message","text":text}],
                   "confidence":"medium","used_document_ids":[],"used_relation_candidate_ids":[],"state_updates":[]}
+        if body.get("stream"):
+            from tests.test_generation_latency_v2 import sse
+            return httpx.Response(200,headers={"content-type": "text/event-stream"},
+                                  text=sse([json.dumps(response,ensure_ascii=False)],usage={"total_tokens":20}))
         return httpx.Response(200,json={"choices":[{"message":{"content":json.dumps(response,ensure_ascii=False)},
                                   "finish_reason":"stop"}],"usage":{"total_tokens":20}})
     mvp._model_http_client.close()
     mvp._model_http_client=httpx.Client(transport=httpx.MockTransport(reply), trust_env=False)
     providers={"deepseek":"deepseek-chat","openai":"gpt-4o-mini","dashscope":"qwen-plus"}
     try:
-        for kind,model in providers.items():
-            spec=provider_spec(kind,tuple(providers))
+        for kind,spec in PROVIDERS.items():
+            model=providers.get(kind,"fixture")
             policy=_public_immersive_thinking_decision(spec,model=model)
             for active in (False, True):
                 calls.clear()
+                upstream="这话我收下了。我想听你慢慢说。" if not active else "来，肩膀借你。"
                 mvp.reset_generation_diagnostics()
                 mvp.local_conversation_style=active
-                response=mvp.chat("芬妮","今天有点累，陪我坐一会儿吧。",
+                response=mvp.chat("芬妮","有点累，陪我坐一会儿吧。",
                     session_id="fixture-"+kind+str(active),communication_channel="text",
                     model_settings=("http://127.0.0.1:1","fixture",model),
                     thinking_decision=policy,remember_session=False,persist_exchange=False)
-                assert len(calls)==1 and response["answer"]=="来，肩膀借你。"
+                assert len(calls)==1 and response["answer"]==("来，肩膀借你。" if active else "我想听你慢慢说。")
                 system=calls[0]["messages"][0]
                 assert system["role"]=="system"
+                assert NATURAL_REPLY in system["content"]
                 assert (DIRECTION["芬妮"] in system["content"])==active
                 user=json.loads(calls[0]["messages"][1]["content"])
                 assert ("陪伴可以只是一句回应" in user.get("delivery_hint", ""))==active

@@ -4,7 +4,19 @@ import { inlineMentions, mentionAt, EVERYONE, groupTags, expandEveryone } from "
 
 const LIMIT = 2000, phone = matchMedia("(max-width: 820px)"), blank = () => ({ text: "", action: "", mentions: [], quote: null, quoteMention: "", sticker: null });
 
-export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) {
+export function mountGroupComposer(ui, { feature, nameOf, send, save, edited, photoScope }) {
+  let image = null, loadingImage = false, closed = false;
+  async function attachImage() {
+    if (closed || loadingImage || image || !ui.state.config?.image_input?.enabled) return;
+    loadingImage = true;
+    try {
+      const { photoComposer } = await ui.photoTools();
+      if (closed) return;
+      image = photoComposer(ui, { form, input, scope: photoScope, group: true, changed: refresh });
+      refresh();
+    } catch { if (!closed) toast("图片工具未加载。可以继续发文字，重进对话后再试。"); }
+    finally { loadingImage = false; }
+  }
   let group = null, channel = "text", scope = [], draft = blank(), state = { locked: true, ready: true }, range = null, options = [], at = 0, timer = 0, actionOpen = false;
   const gathering = () => channel === "in_person", configured = () => state.ready;
   const inline = () => !gathering() && Boolean(ui.hasActivities?.());
@@ -41,6 +53,17 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
   const submit = h("button.csend", { type: "submit", "aria-label": "发送" }, icon("send"), h("span", {}, "发送")), count = h("span.input-count", { hidden: true });
   const form = h("form.composer.group-composer", { autocomplete: "off" }, actionField, chips, popup, h("div.composer-row", {}, atButton, audienceButton, stickerButton, voiceButton, actionButton, input, goOn, submit), count);
 
+  // Turning the phone changes how many lines a draft needs. Height alone must not loop.
+  let fittedWidth = 0;
+  const widths = new ResizeObserver(([entry]) => {
+    const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+    if (!width || width === fittedWidth) return;
+    fittedWidth = width;
+    // In the next frame: a new height inside this callback makes the other observers start over.
+    requestAnimationFrame(() => { if (!closed) fit(); });
+  });
+  widths.observe(input);
+
   // ---------- 草稿 ----------
   function keep() {
     if (group) edited(group.groupId, channel);
@@ -57,7 +80,19 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
     if (group) save(group.groupId, channel, structuredClone(draft));
   }
   function fit() {
-    for (const field of [input, action]) { field.style.height = "auto"; if (field.value && field.scrollHeight) field.style.height = `${field.scrollHeight + 3}px`; }
+    for (const field of [input, action]) {
+      if (!field.getClientRects().length) continue;
+      const limit = parseFloat(getComputedStyle(field).maxHeight);
+      if (field.value && field.offsetHeight >= limit && field.scrollHeight > field.clientHeight) continue;
+      const top = field.scrollTop;
+      field.style.height = "auto";
+      if (field.value && field.scrollHeight) {
+        const style = getComputedStyle(field);
+        const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+        field.style.height = `${field.scrollHeight + borders}px`;
+      }
+      field.scrollTop = field.selectionStart === field.value.length ? field.scrollHeight : top;
+    }
     const length = input.value.trim().length + action.value.trim().length;
     count.hidden = length < LIMIT - 200;
     count.textContent = `${length} / ${LIMIT}`;
@@ -82,6 +117,8 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
       ...(draft.sticker ? [chip(`表情：${draft.sticker.caption || "已选好"}`, "表情", () => { draft.sticker = null; })] : []));
     chips.hidden = !chips.childElementCount;
     audienceButton.classList.toggle("chosen", gathering() && draft.mentions.length > 0);
+    audienceButton.title = gathering() && draft.mentions.length ?
+      "对" + draft.mentions.map(nameOf).join("、") + "说" : "按顺序选择在场的人";
   }
   function chooseAudience() {
     if (!group || !gathering() || audience) return;
@@ -226,15 +263,17 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
   form.onsubmit = event => {
     event.preventDefault();
     const content = blocks();
+    if (image?.busy()) return;
+    const attachment = image?.present() ? image : null;
+    if (attachment && !content.length) content.push({type:gathering()?"speech":"message",text:"[图片]"});
     if (!configured()) return void ui.openConnect();
     if (submit.disabled || !content.length) return;
     const voice = window.projectSnowVoice;
     const asked = voiceRequested || voice?.asks(input.value);
     const voiceMembers = !gathering() && asked ? scope.filter(id => voice?.offered(id)) : [];
-    void send(content, { fromComposer: true, mentions: draft.mentions, quote: draft.quote, everyone: everyone(), voiceMembers }, "user");
+    void send(content, { fromComposer: true, attachment, mentions: draft.mentions, quote: draft.quote, everyone: everyone(), voiceMembers }, "user");
   };
   function refresh() {
-    fit();
     const busy = state.locked || ui.busy();
     atButton.hidden = gathering();
     audienceButton.hidden = !gathering();
@@ -246,20 +285,26 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
     actionButton.hidden = !gathering();
     // Leave the full line to a draft on phones. Continue is available again
     // as soon as both speech and action are empty.
-    goOn.hidden = !gathering() || !feature("continue_chat") || phone.matches && Boolean(input.value || action.value);
+    goOn.hidden = !gathering() || !feature("continue_chat") || phone.matches && Boolean(input.value || action.value || image?.present());
     goOn.disabled = stickerButton.disabled = busy;
+    // Measure once the buttons are settled: they decide how wide the field is.
+    fit();
     const interrupt = state.interruptible && configured();
     submit.setAttribute("aria-label", interrupt ? "插话" : "发送");
     submit.title = interrupt ? "停止当前一轮，接着发送这条消息" : "发送";
     submit.querySelector("span").textContent = interrupt ? "插话" : "发送";
-    submit.disabled = busy && !interrupt || count.classList.contains("over") || configured() && !blocks().length;
+    image?.update(busy && !interrupt || !group);
+    submit.disabled = !!image?.busy() || busy && !interrupt || count.classList.contains("over") ||
+      configured() && !blocks().length && !image?.present();
     input.placeholder = phone.matches ? "发点什么" : !configured() ? ui.missingLine() :
       gathering() ? "在小聚里说点什么……" : "发消息，输入 @ 找人";
   }
 
-  return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft,voiceRequested]),
+  return { form, refresh, mention, flush, stamp: () => JSON.stringify([group?.groupId,channel,draft,voiceRequested,image?.stamp()]),
+    destroy() { closed = true; widths.disconnect(); image?.destroy(); },
     open(owner, where, members) {
       flush();
+      void attachImage();
       const saved = owner.drafts?.[where];
       audience?.close();
       group = owner;
@@ -307,7 +352,7 @@ export function mountGroupComposer(ui, { feature, nameOf, send, save, edited }) 
     },
     update(next) { state = next; refresh(); },
     flushPending() { if (timer) flush(); },
-    reset() { clearTimeout(timer); timer = 0; voiceRequested = false; draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
-    close() { audience?.close(); hide(); if (group) flush(); group = null; },
-    dirty: () => Boolean(group && (document.activeElement === input || document.activeElement === action || input.value.trim() || action.value.trim())) };
+    reset() { image?.reset(); clearTimeout(timer); timer = 0; voiceRequested = false; draft = blank(); input.value = action.value = ""; actionOpen = false; actionField.hidden = true; hide(); paintChips(); refresh(); },
+    close() { image?.reset(); audience?.close(); hide(); if (group) flush(); group = null; },
+    dirty: () => Boolean(group && (document.activeElement === input || document.activeElement === action || image?.present() || input.value.trim() || action.value.trim())) };
 }

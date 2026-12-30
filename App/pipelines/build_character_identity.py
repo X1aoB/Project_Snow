@@ -12,6 +12,7 @@ written; the reviewed output lives in ``config/public_knowledge``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -19,10 +20,16 @@ import sys
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(APP_ROOT))
+
+from backend.snow_app.character_appearance import MEDIA_VERSION, height_statement, valid_portrait
+
 REGISTRY_PATH = APP_ROOT / "backend/snow_app/mvp_character_registry.json"
 OUTPUT_PATH = APP_ROOT / "config/public_knowledge/character_identity.v1.json"
 SUPPLEMENT_PATH = OUTPUT_PATH.with_name("character_identity_supplement.v1.json")
-KNOWLEDGE_VERSION = "snow-identity-2026-12-01.1"
+APPEARANCE_PATH = APP_ROOT / "pipelines/review/character_appearance.v1.json"
+KNOWLEDGE_VERSION = "snow-identity-2026-12-26.1"
 _TAGS = re.compile(r"<[^>]+>")
 _ROW = re.compile(r"<th[^>]*>((?:(?!</?th\b).)*?)</th>\s*<td[^>]*>(.*?)</td>", re.S)
 
@@ -114,7 +121,59 @@ def apply_supplement(cards: list[dict], supplement: dict) -> list[str]:
     return problems
 
 
-def build(data_root: Path, supplement_path: Path = SUPPLEMENT_PATH) -> tuple[dict, list[str]]:
+def _verify_portrait(root: Path, row: dict) -> bool:
+    """Read only the versioned neutral asset and its own approved U4 manifest."""
+    cid = row["character_id"]
+    try:
+        manifest = root / "expressions" / cid / "manifest.json"
+        card = json.loads(manifest.read_text(encoding="utf-8"))
+        neutral = card["expressions"]["neutral"]
+        return (
+            root.name == MEDIA_VERSION and card["character_id"] == cid
+            and card["display_name"] == row["display_name"]
+            and card["rights"]["public_use_authorized"] is True
+            and neutral["approved_variant"] == "U4" and neutral["approved_round"] == 4
+            and neutral["stage_asset_path"] == row["stage_asset_path"]
+            and neutral["stage_asset_sha256"] == row["stage_asset_sha256"]
+            and hashlib.sha256((root / row["stage_asset_path"]).read_bytes()).hexdigest() == row["stage_asset_sha256"]
+        )
+    except (KeyError, OSError, ValueError, TypeError):
+        return False
+
+
+def apply_descriptions(cards: list[dict], observations: dict, media_root: Path | None) -> list[str]:
+    """Only accepted observations with rechecked artwork can enter the runtime."""
+    if (observations.get("schema_version") != 1 or observations.get("media_version") != MEDIA_VERSION
+            or not isinstance(observations.get("characters"), list)):
+        return ["unsupported portrait review"]
+    by_id = {card["character_id"]: card for card in cards}
+    seen, problems = set(), []
+    for row in observations["characters"]:
+        cid = row.get("character_id") if isinstance(row, dict) else None
+        if (not isinstance(cid, str) or cid not in by_id or cid in seen
+                or not valid_portrait(by_id[cid], row, approved_only=False)):
+            problems.append("invalid or duplicate portrait observation")
+            continue
+        seen.add(cid)
+        if media_root is not None and not _verify_portrait(media_root, row):
+            problems.append(f"{cid}: neutral U4 image or approval mismatch")
+            continue
+        if row["review_status"] == "approved":
+            if not media_root:
+                problems.append(f"{cid}: --review-media-root required to publish a reviewed description")
+                continue
+            by_id[cid]["portrait"] = row
+            by_id[cid]["evidence"]["portrait"] = [f"{MEDIA_VERSION}/{row['stage_asset_path']}"]
+    if seen != set(by_id):
+        problems.append("incomplete portrait review roster")
+    for card in cards:
+        if card.get("height") and card["evidence"].get("height"):
+            card["self_description"] = height_statement(card["height"])
+    return problems
+
+
+def build(data_root: Path, supplement_path: Path = SUPPLEMENT_PATH, *,
+          media_root: Path | None = None, appearance_path: Path = APPEARANCE_PATH) -> tuple[dict, list[str]]:
     registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))["characters"]
     armor_root = data_root / "Source/character_armors"
     cards, problems = [], []
@@ -126,6 +185,8 @@ def build(data_root: Path, supplement_path: Path = SUPPLEMENT_PATH) -> tuple[dic
                         for field in ("birthday",) if field not in card)
     supplement = json.loads(supplement_path.read_text(encoding="utf-8"))
     problems.extend(apply_supplement(cards, supplement))
+    observations = json.loads(appearance_path.read_text(encoding="utf-8"))
+    problems.extend(apply_descriptions(cards, observations, media_root))
     payload = {
         "schema_version": 1,
         "knowledge_version": KNOWLEDGE_VERSION,
@@ -134,6 +195,8 @@ def build(data_root: Path, supplement_path: Path = SUPPLEMENT_PATH) -> tuple[dic
             "source": "read_only_wiki_armor_infobox_and_sourced_identity_supplement",
             "scope": "facts_a_character_always_knows_about_herself",
             "birthday_timezone": "Asia/Shanghai",
+            "self_description": "height_evidence_only",
+            "portrait": "individually_reviewed_neutral_U4_only",
             "user_chat_can_modify": False,
         },
         "characters": cards,
@@ -148,10 +211,11 @@ def render(payload: dict) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--review-media-root", type=Path, help="read-only root named " + MEDIA_VERSION)
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--check", action="store_true", help="fail when the committed card differs from the sources")
     args = parser.parse_args()
-    payload, problems = build(args.data_root.resolve())
+    payload, problems = build(args.data_root.resolve(), media_root=args.review_media_root)
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:

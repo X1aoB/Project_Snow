@@ -113,6 +113,41 @@ def test_first_signed_in_visit_close_resume_review_and_skip(visitor, site, kind)
     assert not site.spent
 
 
+def test_lazy_circle_summary_keeps_the_current_home_controls(visitor, site):
+    me = visitor(phone=True, viewport={"width": 320, "height": 568})
+    me.scene_settled()
+    page, held, styles = me.page, [], []
+    page.route("**/ui/circle-home.js*", lambda route: held.append(route), times=1)
+    try:
+        with page.expect_request("**/ui/circle-home.js*"):
+            page.reload(wait_until="domcontentloaded")
+        me.scene_settled()
+        page.locator("#home-surface .today-card.update").wait_for()
+        me.until("return !!document.querySelector('#home-surface [data-tour=line]')")
+        me.run("""const line = document.querySelector('#home-surface [data-tour=line]');
+            line.setAttribute('aria-describedby', 'original-label');
+            line.focus({preventScroll:true});
+            window.homeBeforeCircles = {line, launcher:document.querySelector('.welcome .xiaoji')}""")
+        assert len(held) == 1
+        page.route("**/ui/circles.css*", lambda route: styles.append(route), times=1)
+        with page.expect_request("**/ui/circles.css*"):
+            held.pop().fallback()
+        me.run("await wait(250)")
+        # Without their styles the cards would flash as plain text.
+        assert not page.locator(".circle-home").count()
+    finally:
+        for route in [*held, *styles]:
+            route.fallback()
+    page.locator("#home-surface .circle-home").wait_for()
+    assert me.run("""const {line,launcher} = homeBeforeCircles;
+        return line === document.querySelector('#home-surface [data-tour=line]') &&
+            launcher === document.querySelector('.welcome .xiaoji') && document.activeElement === line &&
+            line.getAttribute('aria-describedby') === 'original-label' &&
+            ['.home-side > .circle-home', '.home-foot > .terminal-links']
+              .every(part => document.querySelectorAll('#home-surface ' + part).length === 1)""")
+    assert not site.spent
+
+
 def test_live_anchor_follows_scroll_rotation_replacement_and_cleanup(visitor, site):
     me = visitor(phone=True, viewport={"width": 320, "height": 568}, reduced_motion="no-preference")
     me.scene_settled()
@@ -293,7 +328,8 @@ def test_local_greeting_and_explicit_same_tab_website(visitor, site, width, app)
     assert me.run("""const label = document.querySelector('.welcome .line-status'), range = document.createRange();
         range.selectNodeContents(label);
         const rect = label.getBoundingClientRect(), tools = document.querySelector('.home-tools').getBoundingClientRect();
-        return range.getClientRects().length === 1 && rect.right <= tools.left && rect.left >= 0;""")
+        return range.getClientRects().length === 1 && rect.left >= 0 &&
+            (rect.right <= tools.left || rect.bottom <= tools.top);""")  # the narrowest phones put the buttons below
     assert me.run("""return ['.welcome h1', '.welcome small > span'].every(selector => {
         const el=document.querySelector(selector);
         return el.getBoundingClientRect().height < parseFloat(getComputedStyle(el).lineHeight) * 1.5;

@@ -17,6 +17,60 @@ class TrivyReportingTests(TestCase):
     def test_collect_findings_ignores_empty_results(self) -> None:
         self.assertEqual(collect_findings({"Results": [{"Target": "image", "Vulnerabilities": None}]}), [])
 
+    def test_missing_or_malformed_scans_cannot_turn_into_a_clean_gate(self) -> None:
+        clean = {"Target": "synthetic-debian"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scan.json"
+
+            def check(payload):
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True, timeout=30
+                )
+
+            self.assertEqual(
+                check({"Results": [clean, {"Target": "Python", "Vulnerabilities": []}]}).returncode, 0
+            )
+            for payload in (
+                {},
+                {"Results": []},
+                {"Results": None},
+                {"Results": "ignored"},
+                {"Results": [clean, None]},
+                {"Results": [{}]},
+                {"Results": [{**clean, "Vulnerabilities": {}}]},
+                {"Results": [{**clean, "Vulnerabilities": ["synthetic-private-detail"]}]},
+                {
+                    "schema_version": "project-snow-running-image-scan-1",
+                    "status": "identity_drift",
+                    "Results": [clean],
+                },
+            ):
+                with self.subTest(payload=payload):
+                    result = check(payload)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("synthetic-private-detail", result.stdout + result.stderr)
+                    self.assertNotIn("no findings", result.stdout)
+
+    def test_nightly_embedding_regression_blocks_the_old_transformers_version(self) -> None:
+        finding = {
+            "VulnerabilityID": "CVE-2026-145808",
+            "PkgName": "transformers",
+            "InstalledVersion": "5.15.0",
+            "FixedVersion": "5.25.0",
+            "Severity": "HIGH",
+        }
+        report = {"Results": [{"Target": "Python", "Vulnerabilities": [finding]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trivy-embedding.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Trivy HIGH CVE-2026-145808", result.stdout)
+        self.assertIn("transformers 5.15.0 in Python; fixed in 5.25.0", result.stdout)
+
     def test_collect_findings_keeps_actionable_versions(self) -> None:
         report = {
             "Results": [
@@ -80,7 +134,9 @@ class TrivyExceptionTests(TestCase):
         self.assertIn("passed with 1 reviewed exception", result.stdout)
 
     def test_exception_never_applies_to_another_image_version_or_after_expiry(self) -> None:
-        for case in ({"digest": "sha256:" + "cd" * 32}, {"installed": "2026.7.21"}, {"today": "2026-11-05"}, {"exceptions": False}):
+        for case in ({"digest": "sha256:" + "cd" * 32}, {"digest": DIGEST + "a"},
+                     {"entries": [{**EXCEPTION, "advisory": "GHSA-other"}]},
+                     {"installed": "2026.7.21"}, {"today": "2026-11-05"}, {"exceptions": False}):
             with self.subTest(case=case):
                 result = self.run_gate(**case)
                 self.assertEqual(result.returncode, 1, result.stdout)

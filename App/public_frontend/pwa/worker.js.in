@@ -1,0 +1,41 @@
+// 小吉终端的离线入口。打不开首页时给一页说明，别的什么都不做：
+// 不保存页面、回复、语音和记录，也不碰账号、密钥和接口。三个占位串由服务端填写。
+"use strict";
+const RELEASE = "__SNOW_RELEASE__";
+const OFFLINE = "__SNOW_OFFLINE__";
+const POLICY = "__SNOW_OFFLINE_CSP__";
+
+function isHome(address) {
+  const url = new URL(address);
+  return url.origin === self.location.origin && !url.search && (url.pathname === "/" || url.pathname === "/index.html");
+}
+
+// A new worker waits until the visitor agrees to the update. Nothing here skips that on its own.
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+
+self.addEventListener("message", event => {
+  const { source, data, ports } = event;
+  if (!data || !source || source.type !== "window" || event.origin !== self.location.origin || !isHome(source.url)) return;
+  if (data.type === "SNOW_VERSION" && ports[0]) ports[0].postMessage({ type: "SNOW_VERSION", release: RELEASE });
+  else if (data.type === "SNOW_ACTIVATE" && data.release === RELEASE) event.waitUntil(self.skipWaiting());
+});
+
+// Only opening the home page is answered here, and only when the network itself fails.
+// An error page from the server is passed on as it is.
+self.addEventListener("fetch", event => {
+  const { request } = event;
+  if (request.mode !== "navigate" || request.method !== "GET" || !isHome(request.url) ||
+      request.headers.has("authorization") || request.headers.has("range")) return;
+  event.respondWith(fetch(request, { cache: "no-store" }).catch(() => new Response(OFFLINE, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": POLICY,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex",
+      "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
+    }
+  })));
+});

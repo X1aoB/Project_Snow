@@ -36,7 +36,9 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
     const data=actor.skeleton.data;
     if(!overlays.has(data)){
       const reader=new spine.SkeletonJson(atlasAttachmentLoader(spine,actor.atlas));
-      overlays.set(data,source.module.createReactionOverlay(spine,reader,data,source.entry,source.rules));
+      const currentEyes=expression=>shownExpression(actor)===expression
+        ? actor.eyeMotion || actor.animation?.entry?.eyeMotion : null;
+      overlays.set(data,source.module.createReactionOverlay(spine,reader,data,source.entry,source.rules,currentEyes));
     }
     return overlays.get(data);
   }
@@ -255,10 +257,15 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
         for (const actor of [...actors.values()].sort((a, b) => layer(a) - layer(b))) {
             const { skeleton, state, bounds } = actor;
             const value = snapshot.characters?.find(c => c.characterId === actor.characterId);
-            let motion = actor.playback.update(value, snapshot.paused, dt);
-            if (actor.motionGain === 0) motion = {x:0,y:0,scale:1};
             if(actor.pose)actor.pose(value,snapshot.paused,dt,reviewClock?(snapshot.reviewPoseTime??snapshot.reviewTime):null);
-            else {state.update(snapshot.paused ? 0 : dt); state.apply(skeleton);}
+            // Loading a new rig can outlast a whole reaction. Never spend its peak on
+            // the previous face. On handoff only the current, still-live event can play.
+            const waiting=!reviewClock && actor.waitForExpression && !snapshot.paused;
+            let motion=actor.playback.update(waiting?null:value, snapshot.paused||waiting, dt);
+            if (actor.motionGain === 0) motion = {x:0,y:0,scale:1};
+            if(!actor.pose){state.update(snapshot.paused ? 0 : dt); state.apply(skeleton);}
+            const speaking=actor.speaking??actor.animation?.speaking;
+            const mouthDisabled=actor.mouthDisabled??actor.animation?.prepared.mouthDisabled;
             if(skeleton.color && gathering){
               const light=!speaker||actor.characterId===speaker?1:0.72, color=skeleton.color;
               actor.light=snapshot.paused||actor.light===undefined?light:actor.light+(light-actor.light)*Math.min(1,dt*7);
@@ -270,7 +277,7 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
               motion=motionAt(name,t);
               if(name&&name!=='none')overlay=overlayFor(actor);
               if(overlay?.apply(skeleton,{motion:name,expression:value.expressionState,time:t,variant:value.reactionVariant,
-                  speaking:actor.speaking,mouthDisabled:actor.mouthDisabled})){
+                  speaking,mouthDisabled})){
                 motion={x:0,y:0,scale:1};
               }else if(reviewMotions?.[name]){
                 let clips=reviewed.get(skeleton.data);
@@ -297,8 +304,8 @@ export async function createWebGLRenderer({ canvas, assets, framing = "", signal
                 try{
                   overlay=overlayFor(actor);
                   // The rule belongs to the rig being drawn; the next expression may still be loading.
-                  if(overlay?.apply(skeleton,{motion:name,expression:shownExpression(actor),time:t,speaking:actor.speaking,
-                      motionGain:actor.motionGain,mouthDisabled:actor.mouthDisabled}))motion={x:0,y:0,scale:1};
+                  if(overlay?.apply(skeleton,{motion:name,expression:shownExpression(actor),time:t,speaking,
+                      motionGain:actor.motionGain,mouthDisabled}))motion={x:0,y:0,scale:1};
                 }catch{overlay?.restore();overlay=null;dropReaction(actor);}
               }else if(actor.reaction&&!actor.changing&&actor.reactionWarm!==shownExpression(actor))void warmReaction(actor).catch(()=>dropReaction(actor));
             }

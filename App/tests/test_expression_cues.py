@@ -33,6 +33,8 @@ def test_replay_compatibility_and_contextual_expression_choice():
                                               continuity_card={}, dialogue_v2=compact)
         assert "心情延续时可以保持" in prompt and "羞意可以用 embarrassed" in prompt
         assert "放下担忧才用 relieved" in prompt
+        assert "动作结束时留在脸上的神态仍要单独判断" in prompt
+        assert "amused" in prompt and "concerned" in prompt
     assert "刚才的表情" not in model._system_prompt(tess, None, communication_channel="text", continuity_card=card)
     assert not recent_expressions(turns, "text")
     assert not recent_expressions([*turns, {"communication_channel": "text"}], "in_person")

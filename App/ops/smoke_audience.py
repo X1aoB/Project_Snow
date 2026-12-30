@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from base64 import b64decode
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import sys
@@ -11,6 +13,19 @@ if __name__ == "__main__":
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
 from ops import owner_access, release_access
+
+
+def _matches(files: dict[str, bytes], expected: dict[str, bytes]) -> bool:
+    if files == expected:
+        return True
+    # 2.0 seals also cover Caddyfile. Preserve the exact previous gateway and
+    # require byte-for-byte equality of the entire corresponding profile.
+    if sha256(files["Caddyfile"]).hexdigest() != release_access.GATEWAY_2_0:
+        return False
+    seals = json.loads(expected["sealed.json"])
+    seals["Caddyfile"] = release_access.GATEWAY_2_0
+    return files == {**expected, "Caddyfile": files["Caddyfile"],
+                     "sealed.json": (json.dumps(seals, sort_keys=True) + "\n").encode()}
 
 
 def identify(files: dict[str, bytes]) -> str:
@@ -23,12 +38,16 @@ def identify(files: dict[str, bytes]) -> str:
     sticker = b64decode(images[0], validate=True)
     secret = values.pop().decode("ascii")
     # The pre-publication owner gateway also remains a valid rollback target.
-    if files == owner_access.render(infra, sticker, secret):
+    if _matches(files, owner_access.render(infra, sticker, secret)):
         return release_access.Audience.RESTRICTED.value
-    for audience in release_access.Audience:
-        for formal in (False, True):
-            if files == release_access.render(infra, sticker, secret, audience=audience, formal=formal):
+    for formal in (False, True):
+        for audience in release_access.Audience:
+            if _matches(files, release_access.render(infra, sticker, secret, audience=audience, formal=formal)):
                 return audience.value
+        public = release_access.Audience.PUBLIC
+        if _matches(files, release_access.render(
+                infra, sticker, secret, audience=public, formal=formal, legacy_public=True)):
+            return public.value
     raise ValueError("Unrecognized gateway profile")
 
 

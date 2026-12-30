@@ -40,6 +40,35 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _extend_cutoff(connection: Connection, subject: str, cutoff: datetime, expires: datetime) -> datetime:
+    """Return the concurrent winner while preserving both high-water marks."""
+    result = connection.execute(
+        text("""INSERT INTO public_credential_revocation (subject_hash, revoked_before, expires_at)
+            VALUES (:subject, :cutoff, :expires)
+            ON CONFLICT (subject_hash) DO UPDATE SET
+                revoked_before = CASE WHEN public_credential_revocation.revoked_before < EXCLUDED.revoked_before
+                    THEN EXCLUDED.revoked_before ELSE public_credential_revocation.revoked_before END,
+                expires_at = CASE WHEN public_credential_revocation.expires_at < EXCLUDED.expires_at
+                    THEN EXCLUDED.expires_at ELSE public_credential_revocation.expires_at END
+            RETURNING revoked_before"""),
+        {"subject": subject, "cutoff": cutoff, "expires": expires},
+    ).scalar_one()
+    instant = datetime.fromisoformat(result) if isinstance(result, str) else result
+    return instant.astimezone(UTC)
+
+
+def pin_credential_cutoff(connection: Connection, subject_hash: str, expires_at: datetime) -> datetime:
+    """Keep a later 2.0 revocation through this explicitly authorized envelope.
+
+    2.0 only requests eight days, but honors a longer existing expiry. An
+    epoch placeholder cannot revoke any issued envelope. The caller checks
+    the returned cutoff before granting permission.
+    """
+    if not expires_at.tzinfo:
+        raise ValueError("Credential expiry must be timezone-aware")
+    return _extend_cutoff(connection, subject_hash, datetime(1970, 1, 1, tzinfo=UTC), expires_at.astimezone(UTC))
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -351,24 +380,19 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
             counts[scope] = int(count)
         return counts
 
+    def pin_credential_cutoff(self, subject_hash: str, expires_at: datetime) -> datetime:
+        with self.begin() as connection:
+            return pin_credential_cutoff(connection, subject_hash, expires_at)
+
     def revoke_credentials(self, subject_hash: str, *, revoked_before: datetime | None = None) -> datetime:
         """Invalidate credentials issued at or before a content-free cutoff."""
 
         revoked_before = revoked_before or _utcnow()
-        expires_at = revoked_before + timedelta(days=8)
+        # A retained envelope can live for 30 days. Older clients and workers
+        # share this content-free cutoff and delete rows at their stored expiry.
+        expires_at = revoked_before + timedelta(days=31)
         with self.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO public_credential_revocation "
-                    "(subject_hash, revoked_before, expires_at) VALUES (:subject, :cutoff, :expires) "
-                    "ON CONFLICT (subject_hash) DO UPDATE SET "
-                    "revoked_before = CASE WHEN public_credential_revocation.revoked_before < EXCLUDED.revoked_before "
-                    "THEN EXCLUDED.revoked_before ELSE public_credential_revocation.revoked_before END, "
-                    "expires_at = CASE WHEN public_credential_revocation.expires_at < EXCLUDED.expires_at "
-                    "THEN EXCLUDED.expires_at ELSE public_credential_revocation.expires_at END"
-                ),
-                {"subject": subject_hash, "cutoff": revoked_before, "expires": expires_at},
-            )
+            _extend_cutoff(connection, subject_hash, revoked_before, expires_at)
         return revoked_before
 
     def credential_revoked_before(self, subject_hash: str) -> datetime | None:
@@ -383,8 +407,20 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
                 value = value.replace(tzinfo=UTC)
         return value
 
+    @staticmethod
+    def _matches_image(connection, request_id, subject_hash, binding, now):
+        if binding is None:
+            return True
+        key, digest = binding
+        return connection.execute(text("""
+            SELECT 1 FROM public_request_cache WHERE request_id=:key AND subject_hash=:subject
+              AND request_hash=:digest AND response_json=:source AND expires_at>:now
+        """), {"key": key, "subject": subject_hash, "digest": digest,
+               "source": _json({"source": request_id}), "now": now}).first() is not None
+
     def claim_request(
-        self, request_id: str, subject_hash: str, request_hash: str, *, owner_token: str | None = None
+        self, request_id: str, subject_hash: str, request_hash: str, *, owner_token: str | None = None,
+        image_binding: tuple[str, str] | None = None, image_line: str | None = None,
     ) -> tuple[str, dict | None]:
         now = _utcnow()
         expires_at = now + (timedelta(days=1) if owner_token else timedelta(minutes=10))
@@ -425,6 +461,39 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
                 },
             ).first()
             if inserted:
+                # Preserve the old business hash for text-only recovery, stop
+                # and rollback. A second row in this transaction commits the
+                # one-use upload or synthetic check without storing its bytes.
+                if image_binding is not None:
+                    key, digest = image_binding
+                    marker = text("""
+                        INSERT INTO public_request_cache
+                            (request_id, subject_hash, request_hash, status, response_json, created_at, expires_at)
+                        VALUES (:key,:subject,:digest,'completed',:source,:now,:expires)
+                        ON CONFLICT (request_id) DO NOTHING RETURNING request_id
+                    """)
+                    values = {"key": key, "subject": subject_hash, "digest": digest,
+                              "source": _json({"source": request_id}), "now": now,
+                              "expires": now + timedelta(days=1)}
+                    bound = connection.execute(marker, values).first()
+                    if bound and image_line:
+                        # A refreshed BYOK envelope must not pay again for an
+                        # unresolved probe against the same actual API key.
+                        bound = connection.execute(marker, {**values, "key": image_line}).first()
+                        if not bound:
+                            connection.execute(text("DELETE FROM public_request_cache WHERE request_id=:key"), values)
+                elif len(request_id) == 36 or request_id.startswith("group-chat:"):
+                    # An expired image reply may never be regenerated as a
+                    # plain-text request by a client that lost its attachment.
+                    bound = not connection.execute(text(
+                        "SELECT 1 FROM public_request_cache WHERE request_id=:key"
+                    ), {"key": "image-input:" + request_id.removeprefix("group-chat:")}).first()
+                else:
+                    bound = True
+                if not bound:
+                    connection.execute(text("DELETE FROM public_request_cache WHERE request_id=:id"),
+                                       {"id": request_id})
+                    return "conflict", None
                 if owner_token:
                     connection.execute(
                         text(
@@ -451,6 +520,8 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
                 .one()
             )
             if existing["subject_hash"] != subject_hash or existing["request_hash"] != request_hash:
+                return "conflict", None
+            if not self._matches_image(connection, request_id, subject_hash, image_binding, now):
                 return "conflict", None
             if existing["status"] == "completed" and existing["response_json"]:
                 return "completed", json.loads(existing["response_json"])
@@ -785,13 +856,30 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
             )
             if result.rowcount != 1:
                 raise PublicStoreUnavailable("request ownership was lost before completion")
+            if request_id.startswith("image-check:"):
+                # A check contains only usage counters and the verdict. Retain
+                # its UUID fence and receipt even after the capability expires.
+                connection.execute(text("""
+                    UPDATE public_request_cache SET expires_at=:expires WHERE request_id=:id
+                """), {"id": request_id, "expires": _utcnow() + timedelta(days=1)})
+                if response.get("_image_scope") and response.get("terminal_error") != "image_check_uncertain":
+                    connection.execute(text("""
+                        UPDATE public_request_cache SET expires_at=:expires
+                        WHERE request_id=:key AND response_json=:source
+                    """), {"key": response["_image_scope"], "source": _json({"source": request_id}),
+                           "expires": _utcnow() + timedelta(minutes=10)})
+                    if response.get("_image_line"):
+                        connection.execute(text("""
+                            DELETE FROM public_request_cache WHERE request_id=:line AND response_json=:source
+                        """), {"line": response["_image_line"], "source": _json({"source": request_id})})
             self._record_rendezvous(connection, rendezvous_change)
             connection.execute(
                 text("DELETE FROM public_request_leases WHERE request_id = :request_id"),
                 {"request_id": request_id},
             )
 
-    def release_request(self, request_id: str, *, owner_token: str | None = None) -> None:
+    def release_request(self, request_id: str, *, owner_token: str | None = None,
+                        image_scope: str | None = None, image_line: str | None = None) -> None:
         with self.begin() as connection:
             # Only pre-generation failures may release a claim. Unknown provider
             # outcomes must instead be completed with generation_interrupted.
@@ -801,6 +889,11 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
                 {"request_id": request_id, "owner": owner_token},
             )
             if removed.rowcount:
+                if image_scope or len(request_id) == 36 or request_id.startswith("group-chat:"):
+                    key = image_scope or "image-input:" + request_id.removeprefix("group-chat:")
+                    connection.execute(text("""
+                        DELETE FROM public_request_cache WHERE request_id IN (:key, :line) AND response_json=:source
+                    """), {"key": key, "line": image_line or key, "source": _json({"source": request_id})})
                 connection.execute(
                     text("DELETE FROM public_request_blocks WHERE request_id = :request_id"),
                     {"request_id": request_id},
@@ -842,7 +935,8 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
         return payload if isinstance(payload, dict) else None
 
     def lookup_request(
-        self, request_id: str, subject_hash: str, request_hash: str
+        self, request_id: str, subject_hash: str, request_hash: str, *,
+        image_binding: tuple[str, str] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         """Reconcile an existing UUID without claiming, deleting, or generating.
 
@@ -858,6 +952,8 @@ class PublicStore(ProactiveStoreMixin, VoiceSurveyStoreMixin):
                 LEFT JOIN public_request_leases AS lease ON lease.request_id = cache.request_id
                 WHERE cache.request_id = :request_id
             """), {"request_id": request_id}).mappings().first()
+            if row and not self._matches_image(connection, request_id, subject_hash, image_binding, _utcnow()):
+                return "conflict", None
         if not row:
             return "missing", None
         if row["subject_hash"] != subject_hash or row["request_hash"] != request_hash:

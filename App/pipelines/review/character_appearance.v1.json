@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "media_version": "2026.09.09.character.1",
+  "source": "U4 approved neutral stage portraits · visual observations only",
+  "characters": [
+    {
+      "character_id": "78aa7ab99154",
+      "display_name": "伊切尔",
+      "stage_asset_path": "expressions/78aa7ab99154/stage/neutral.stage.fe8206ce0cc9f3ad.webp",
+      "stage_asset_sha256": "fe8206ce0cc9f3adc4ac39d1501da93281af5e440c4ea251bc7198da615d0ed5",
+      "hair": "我的头发一边白，一边黑，肩边垂着两条小辫子。",
+      "pose": "我站着，两只手臂自然垂下。",
+      "outfit": "我穿的是浅灰色短袖裙，发间夹着蓝色发饰。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "d5ecfceba959",
+      "display_name": "克罗瑞娜",
+      "stage_asset_path": "expressions/d5ecfceba959/stage/neutral.stage.c11620d0c9ff00e7.webp",
+      "stage_asset_sha256": "c11620d0c9ff00e788cb78c53d22b5019850e3d4d30f610cc00a9281c4d63d51",
+      "hair": "我的长发是浅金色，额前的刘海剪得齐齐的，两边各有一绺卷发。",
+      "pose": "我微偏着头，一只手收在身前。",
+      "outfit": "我的白裙有一圈金色的边，领口系着黑色蝴蝶结。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "25b23cb64398",
+      "display_name": "凯茜娅",
+      "stage_asset_path": "expressions/25b23cb64398/stage/neutral.stage.163af10038595594.webp",
+      "stage_asset_sha256": "163af10038595594f1ce0ea7826cead19448b0b0c10d5cb87aad3d83274aacef",
+      "hair": "我的长发底色很深，脸旁和发尾能看见蓝色，还有一条浅色的细辫。",
+      "pose": "我一只手叉着腰，另一只手垂在身侧。",
+      "outfit": "我这身是黑白拼色的，头上还戴着一根金色发箍。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "6455a5dcff6a",
+      "display_name": "卜卜",
+      "stage_asset_path": "expressions/6455a5dcff6a/stage/neutral.stage.284f7aec4cb511e0.webp",
+      "stage_asset_sha256": "284f7aec4cb511e07d74480ce9ec693e699086b3e9c9b194714f389b0297a87a",
+      "hair": "我的头发从银灰渐变到红色，头顶还挽着两个小发髻。",
+      "pose": "我把一只手背到腰后，另一只手往外伸了些。",
+      "outfit": "我这身浅色短裙是高领的，两边的袖子和领口分开。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "41b7444e39cc",
+      "display_name": "奈莉德",
+      "stage_asset_path": "expressions/41b7444e39cc/stage/neutral.stage.b90602c0b404abcd.webp",
+      "stage_asset_sha256": "b90602c0b404abcdfa859dbd4b86e809ca6b3de8129464caf35a09cb793984df",
+      "hair": "我留着银灰色长发，两侧的发梢微微卷起来。",
+      "pose": "我下巴微抬，一只手搭在腰侧。",
+      "outfit": "我穿着浅色短裙，颈间有一道黑色颈带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "4370a74d6fda",
+      "display_name": "妮塔",
+      "stage_asset_path": "expressions/4370a74d6fda/stage/neutral.stage.fd48ddf47329129f.webp",
+      "stage_asset_sha256": "fd48ddf47329129f82a3edd1ea3aec1d3e2198798a408cc042f3b05dab89279b",
+      "hair": "我的头发是深棕色的，一侧留得长，另一侧编了几条细辫。",
+      "pose": "我站得直，两只胳膊松松地垂在身侧。",
+      "outfit": "我穿的浅色衣服袖口很宽，两边袖子都有开衩。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "9f5804761c56",
+      "display_name": "安卡希雅",
+      "stage_asset_path": "expressions/9f5804761c56/stage/neutral.stage.9f39a73babcddb0a.webp",
+      "stage_asset_sha256": "9f39a73babcddb0a57931247596a25d409c907d366d12be0df8ccf204d87ca0f",
+      "hair": "我的灰色短发还没到肩，斜刘海上方有一撮翘起来的头发。",
+      "pose": "我微微偏着头，一只手搁在领口附近。",
+      "outfit": "我这身浅色短袖衣服配了黑色的颈带和腕带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "43f05917bfa1",
+      "display_name": "恩雅",
+      "stage_asset_path": "expressions/43f05917bfa1/stage/neutral.stage.3c6ddea7bda3b9d6.webp",
+      "stage_asset_sha256": "3c6ddea7bda3b9d6a98d6cabe816fbdc7e4216c4d7b644f0b74a1ad608bcace7",
+      "hair": "我的长发是紫色的，垂在肩前的两绺发梢卷成了螺旋。",
+      "pose": "我正面站着，双臂稍稍向两边展开。",
+      "outfit": "我的短袖裙有一块深灰色的菱格拼接。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "921f9ef0cc4e",
+      "display_name": "晴",
+      "stage_asset_path": "expressions/921f9ef0cc4e/stage/neutral.stage.6fa8fc36c97d7c4e.webp",
+      "stage_asset_sha256": "6fa8fc36c97d7c4ee6bfdae082e8e8168dd99ffbab535c86c30b9bd8ef9e49f7",
+      "hair": "我的头发是深棕色，刘海里有一道浅色的挑染，后面的头发束了起来。",
+      "pose": "我站得笔直，手臂垂在身体两侧。",
+      "outfit": "我的浅色短裙两边袖口都有镂空，缀着黑色横带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "6862c43d2ac9",
+      "display_name": "猫汐尔",
+      "stage_asset_path": "expressions/6862c43d2ac9/stage/neutral.stage.9d76922ccf62358e.webp",
+      "stage_asset_sha256": "9d76922ccf62358ede4e5c26fbbdb0b72dc78755e6543b064503d0b1b4fe4a6f",
+      "hair": "我的头发以黑色为主，鬓边能看到浅色发丝，身后还有两束长发。",
+      "pose": "我两手微微张开，胳膊向身侧伸着。",
+      "outfit": "我的衣领是斜襟，手腕上各有一条黑色腕带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "8d5b5c3912bb",
+      "display_name": "琴诺",
+      "stage_asset_path": "expressions/8d5b5c3912bb/stage/neutral.stage.aa11f0d4e4d46603.webp",
+      "stage_asset_sha256": "aa11f0d4e4d46603799ef2e825d841a93dfde21eca3e27254abdc2190f0b712c",
+      "hair": "我额前的头发是棕色的，刘海斜着遮住一只眼睛，两边各有一条浅色辫子。",
+      "pose": "我把双手交握在身前。",
+      "outfit": "我的衣袖是深灰色的，裙子前面有浅色三角纹。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "85b205f6f623",
+      "display_name": "瑟瑞斯",
+      "stage_asset_path": "expressions/85b205f6f623/stage/neutral.stage.5826ca8f6e6cf16f.webp",
+      "stage_asset_sha256": "5826ca8f6e6cf16f8dafd84a9cf1ead6ead4fc2006cf4e5193ee51cb52b63eb8",
+      "hair": "我的头发颜色很深，额前是齐刘海，后面束着一小撮马尾。",
+      "pose": "我微侧着头，双臂自然放下。",
+      "outfit": "我这件浅色短袖衣服的领口有两条交叉的带子。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "702f4375675b",
+      "display_name": "米娅",
+      "stage_asset_path": "expressions/702f4375675b/stage/neutral.stage.a24f2fabea3a82c7.webp",
+      "stage_asset_sha256": "a24f2fabea3a82c79fed24165b6a99d8cbd256504eee974ef86ddd1e00cbd06d",
+      "hair": "我的长发是浅桃粉色的，越往发梢颜色越浓。",
+      "pose": "我一只手抬到肩边，另一只手轻轻伸向一旁。",
+      "outfit": "我这件裙子有一圈小褶子，领口打了一个白色的结。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "cf0569ac6de9",
+      "display_name": "肴",
+      "stage_asset_path": "expressions/cf0569ac6de9/stage/neutral.stage.6a66f03da302163e.webp",
+      "stage_asset_sha256": "6a66f03da302163e1e74628f5415825525e34f6271559696ebc20137c2df001a",
+      "hair": "我的长发黑得发亮，额前留着齐刘海。",
+      "pose": "我一只手垂着，另一只手搭在小臂上。",
+      "outfit": "我的裙子是灰白拼色的，袖子和两侧颜色深些。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "447ed3c401c9",
+      "display_name": "胧嫣",
+      "stage_asset_path": "expressions/447ed3c401c9/stage/neutral.stage.1e613c1f69b1ca72.webp",
+      "stage_asset_sha256": "1e613c1f69b1ca72323d76406994a56151c0246d6ce50d79e2bd4d55706744a6",
+      "hair": "我这一头银白长发披在身后，发间簪了一朵红花。",
+      "pose": "我微侧身，一手抬起，掌心朝上。",
+      "outfit": "我穿的这件浅色立领裙缀着盘扣，裙摆有云纹。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "a2ffc5b44d7f",
+      "display_name": "芙提雅",
+      "stage_asset_path": "expressions/a2ffc5b44d7f/stage/neutral.stage.b0d22eddf75d0cd2.webp",
+      "stage_asset_sha256": "b0d22eddf75d0cd2856d28de7142aa4b03851a13a64afd7beccc99c3be0f59bc",
+      "hair": "我留着粉色短发，两边各扎了一小束。",
+      "pose": "我朝前站着，一手伸向身侧，掌心摊开。",
+      "outfit": "我这件浅蓝短裙的领口别着几条黑色饰带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "1b0a6b35719a",
+      "display_name": "芬妮",
+      "stage_asset_path": "expressions/1b0a6b35719a/stage/neutral.stage.666367510995c2a9.webp",
+      "stage_asset_sha256": "666367510995c2a97ea9a3088a5d6778fcd97c60aff7f71c3da1ecddcc5909e5",
+      "hair": "我这头金发扎成高高的双马尾，发尾一道道卷起来。",
+      "pose": "我一只手搭着腰，另一只手拈着一绺头发。",
+      "outfit": "我穿的是浅灰短裙，裙边两侧各有一条黑色装饰。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "673ba6851b05",
+      "display_name": "苔丝",
+      "stage_asset_path": "expressions/673ba6851b05/stage/neutral.stage.30490168ec52a5a3.webp",
+      "stage_asset_sha256": "30490168ec52a5a31857f97ffc6a987bb4bd540dfeb4970340f0c54728ec7da5",
+      "hair": "我的短发是红色的，刘海里藏着一绺金黄，头顶还翘着一小撮。",
+      "pose": "我把一只手举到肩边，手指微微弯着。",
+      "outfit": "我的白裙子上有几颗灰色的四角星，裙摆带褶。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "daab0f4cceb4",
+      "display_name": "茉莉安",
+      "stage_asset_path": "expressions/daab0f4cceb4/stage/neutral.stage.1788dc2e31fe798d.webp",
+      "stage_asset_sha256": "1788dc2e31fe798d2bf245d2bc01e564857beb22166d1b94059c1f31ea71dd8b",
+      "hair": "我留着浅棕色的短发，两侧的发束略长，发梢向内扣。",
+      "pose": "我略微偏头，抬起一只手放在领口。",
+      "outfit": "我的裙子从浅灰渐变到深灰，领口有折叠的装饰。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "5157b8972632",
+      "display_name": "薇蒂雅",
+      "stage_asset_path": "expressions/5157b8972632/stage/neutral.stage.6532442da13ef3dc.webp",
+      "stage_asset_sha256": "6532442da13ef3dc09a11a2ae110cc0f761837e57e2c50a957ac7f071ab4bd82",
+      "hair": "我的头发是深紫色的，刘海里有一绺亮紫，脑后垂着两束长发。",
+      "pose": "我侧身站着，一只手向外伸展。",
+      "outfit": "我戴着一副细框眼镜，衣领处有两条黑色交叉带。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "98322bd505f4",
+      "display_name": "辰星",
+      "stage_asset_path": "expressions/98322bd505f4/stage/neutral.stage.dad60346085a9c5a.webp",
+      "stage_asset_sha256": "dad60346085a9c5aa421f761301b83aa14483deeb75f03364cd014b8ee70d485",
+      "hair": "我的长发是银白色的，一条辫子垂在身前，另一条绕向耳后。",
+      "pose": "我站得直，双手垂在身侧。",
+      "outfit": "我戴着黑色发箍，浅灰裙摆两侧有黑色的交叉装饰。",
+      "review_status": "draft",
+      "decision": null
+    },
+    {
+      "character_id": "ca0144ccd81b",
+      "display_name": "里芙",
+      "stage_asset_path": "expressions/ca0144ccd81b/stage/neutral.stage.f999cc827a6ab182.webp",
+      "stage_asset_sha256": "f999cc827a6ab1820ae9841d4fc2848f77943d639bf107a800fa590d3d8fef41",
+      "hair": "我的长发是淡蓝色的，刘海斜斜垂在眼前，两侧的发束落在肩前。",
+      "pose": "我身体微侧，双臂放松垂下。",
+      "outfit": "我这件浅色短裙的袖口有白色纹样，颈间系着黑色颈带。",
+      "review_status": "draft",
+      "decision": null
+    }
+  ]
+}

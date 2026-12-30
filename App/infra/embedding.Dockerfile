@@ -16,11 +16,12 @@ ARG EMBEDDING_MODEL_REVISION=7999e1d3359715c523056ef9478215996d62a620
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH \
     HF_HOME=/tmp/huggingface
-RUN pip install --no-cache-dir --upgrade \
+RUN --mount=type=bind,source=infra/embedding-transformers.txt,target=/tmp/embedding-transformers.txt \
+    pip install --no-cache-dir --upgrade \
         pip==26.2.1 \
-        setuptools==84.0.0 \
         wheel==0.48.0 \
         jaraco.context==6.1.2 \
+    && pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/embedding-transformers.txt \
     && pip install --no-cache-dir --no-deps \
         --index-url https://download.pytorch.org/whl/cpu \
         torch==2.13.0+cpu \
@@ -28,7 +29,7 @@ RUN pip install --no-cache-dir --upgrade \
         fastapi==0.141.1 \
         uvicorn==0.52.3 \
         sentence-transformers==5.7.0 \
-        transformers==5.15.0 \
+        transformers==5.25.0 \
         msgpack==1.2.3 \
         certifi==2026.10.19 \
         filelock==4.2.1 \
@@ -68,7 +69,7 @@ COPY infra/embedding_service.py /app/embedding_service.py
 USER embedding
 CMD ["python", "-m", "uvicorn", "embedding_service:app", "--host", "0.0.0.0", "--port", "8000"]
 
-# BuildKit uses the approved model and Python environment for this security update.
+# Keep the approved serialized model and patch its existing Python environment.
 # The complete source recipe remains available with --target source-runtime.
 FROM ghcr.io/x1aob/project_snow-embedding@sha256:fd1e3313ae62712ee96b83ad89bbfdab8fb98e9df55741343da297deae482593 AS patched-runtime
 
@@ -93,5 +94,12 @@ RUN set -eu; \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
     test "$before" = "$(other_packages)"; \
     rm -rf /var/lib/apt/lists/*
+# The base venv has no pip. Use the Python image's installer to update only
+# the reviewed wheels in that venv. Never reserialize or redownload the model.
+RUN --mount=type=bind,source=infra/embedding-transformers.txt,target=/tmp/embedding-transformers.txt \
+    /usr/local/bin/python -m pip --python /opt/venv install --no-cache-dir --no-deps \
+        --only-binary=:all: --require-hashes -r /tmp/embedding-transformers.txt \
+    && /usr/local/bin/python -m pip --python /opt/venv check \
+    && /usr/local/bin/python -m pip --python /opt/venv uninstall -y setuptools
 COPY infra/embedding_service.py /app/embedding_service.py
 USER embedding

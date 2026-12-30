@@ -16,6 +16,27 @@ routes remain disallowed. Cloudflare may prepend its managed crawler policy.
 `Location: /privacy/`, preserving query parameters, so the edge's internal HTTP hop cannot
 create an HTTPS-to-HTTP redirect chain.
 
+For a public release, render the current reviewed profile and inspect the
+active overlay separately. An audience of `public` alone also matches the
+legacy rollback policy, which sends noindex even on the two canonical pages.
+Changing the application image alone does not replace that overlay. The
+private profile, aliases, non-200 responses and non-HTML resources retain
+their existing restrictions.
+
+Run `python -I -B scripts/check_public_indexing.py --loopback-port PORT`
+against the public gateway rehearsal, then explicitly run
+`python -I -B scripts/check_public_indexing.py --live-public` against the
+edge after an approved publication. Save each JSON result with the UTC time
+and candidate revision. The tool requires 12 responses, checks the two
+canonical GET and HEAD responses individually, and verifies the privacy
+redirect, read-only render dependencies, official site, robots and sitemap.
+It never follows redirects or prints cookies, arbitrary headers or bodies.
+An old deployment or rollback should fail only the four canonical header
+checks. Never use this as a forward gate on restricted or rollback profiles.
+Confirm both URLs with [URL Inspection](https://support.google.com/webmasters/answer/9012289)
+after the public check passes. Record eligibility, requested indexing and
+actual indexing as separate outcomes.
+
 After deployment, verify the **live** robots response, sitemap and both sitemap
 documents with a normal browser and Googlebot user agent. Check Search Console's
 affected URL examples before treating a 404 as a defect: unknown/private URLs
@@ -36,7 +57,7 @@ Submission acknowledges discovery; it does not guarantee indexing or a date.
 
 ## Public runtime
 
-The public process exposes only `/public/v1` and the static immersive client. The existing internal `/api/v1`, attachments, voice, agents and workspace are not mounted by `public_main.py`.
+The public process serves the static client and explicit routes under `/public/v1` and `/public/v2`. Check enabled capabilities against the candidate configuration and the live route table. Image input, player voice selection, circles, background mail and push each have their own access rules. Keep the internal `/api/v1` services, attachments, agents and workspace isolated. The two canonical HTML exceptions do not apply to API responses.
 
 The 0.9.6 client uses IndexedDB v4: messages and conversation metadata are stored separately, the first 60 messages are loaded eagerly and older history is paged in 40-message batches. Deterministic `displayBlocks` and optional whitelisted `stageMotion` metadata are stored with assistant messages. Stage motion is presented only for the live response and is never replayed by history rendering, character switching or reload. Drafts, pins, recent characters and sticker favourites remain browser-local. If IndexedDB is unavailable, the client falls back to a non-persistent in-memory session instead of blocking chat.
 

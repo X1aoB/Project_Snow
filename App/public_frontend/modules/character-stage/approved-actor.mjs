@@ -4,6 +4,7 @@ import {ActorPlayback} from './playback.mjs';
 import {assetURL,gpuImage,releaseImage} from './resources.mjs';
 import {loadApprovedController} from './approved-source.mjs';
 import {PreparationWork} from './preparation.mjs';
+import {bubuEyeMotion} from './animation.mjs';
 
 // Spine mesh UVs use the decoded texture size AND the original trim offsets.
 // Keep all eight values at the same (possibly half-pixel) scale before parsing attachments.
@@ -218,7 +219,13 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
       const bounds={x:visible.x-pad,y:visible.y-pad,width:visible.width+pad*2,height:visible.height+pad*2};
       const total=recipe.rig.bytes+entries.reduce((n,[,f])=>n+f.bytes,0);
       const blush=prepareHeldBlush(skeleton,manifest,recipe);
-      return {actor,skeleton,blush,bounds,data,atlas,textureKeys,skeletonBytes:total*2,descriptor,recipe,mouth:mouth.slots,voiceReady};
+      let eyeMotion=null;
+      if(manifest.gameId==='020'&&!isNeutral) {
+        const source=descriptor.items?.find(row=>row.state===recipe.state)?.face_animation;
+        const face=source&&clipList.find(([name])=>name===source)?.[1];
+        if(face)eyeMotion=bubuEyeMotion(face,null,clipList.find(([name])=>name===recipe.base)?.[1]);
+      }
+      return {actor,skeleton,blush,bounds,data,atlas,textureKeys,skeletonBytes:total*2,descriptor,recipe,mouth:mouth.slots,voiceReady,eyeMotion};
     }catch(error){drop({textureKeys});throw error;}
   }
   function select(value) {
@@ -267,6 +274,8 @@ export async function createApprovedActor({spine,context,asset,signal,work,relea
   }
   return {characterId:asset.characterId,playback,
     prepareReview,
+    get eyeMotion(){return active.eyeMotion;},
+    get waitForExpression(){return manifest.gameId==='020'&&!!loading;},
     get changing(){return !!loading;},get speaking(){return speaking;},get mouthDisabled(){return !active.voiceReady;},get skeleton(){return active.skeleton;},get atlas(){return active.atlas;},get bounds(){return framing;},
     get textureBytes(){return [...pool.values()].reduce((sum,p)=>sum+p.size,0);},
     get encodedBytes(){return [...pool.values()].reduce((sum,p)=>sum+p.encoded,0);},

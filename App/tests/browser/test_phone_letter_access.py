@@ -20,8 +20,8 @@ def running_site(tmp_path_factory):
         yield site
 
 
-def signed_in(visitor):
-    me = app(visitor, bridge=BRIDGE, letters=True)
+def signed_in(visitor, *, bridge=BRIDGE):
+    me = app(visitor, bridge=bridge, letters=True)
     me.scene_settled()
     fill_in(me, "choicecheck" + str(next(NAMES)), new=True, sync=False)
     me.until("""return host.state.account?.signed_in && !host.state.changingAccount &&
@@ -145,6 +145,51 @@ def test_chosen_device_term_is_real_and_shorter_than_a_month_for_letters(visitor
     body.get_by_role("button", name="查看线路").click()
     body.get_by_text("「她们主动发消息」已关闭。", exact=True).wait_for()
     assert "本次来信许可最晚到" not in body.inner_text()
+    assert not me.site.spent
+
+
+@pytest.mark.parametrize("offered", [True, False])
+def test_new_phone_explains_local_cost_and_actual_expiry_separately_from_notifications(visitor, offered):
+    features = """
+        SnowPhone.accountLetters = true;
+        SnowPhone.localLetterConsent = true;
+        SnowPhone.registerLocalLetter = fn => lettersProbe.decide = fn;
+    """
+    me = signed_in(visitor, bridge=BRIDGE + features)
+    me.page.set_viewport_size({"width": 320, "height": 660})
+    me.run("""host.state.config.proactive_messages.letters.local_notice_version =
+        value ? "phone-local-cost-1" : "unknown-notice";""", offered)
+    requests = []
+    me.page.on("request", lambda request: requests.append(urlsplit(request.url).path))
+    box = connect(me)
+    box.get_by_label("加密存到我的账号").uncheck()
+    text = box.inner_text()
+    assert "最长 7 天" not in text and "允许 2 小时" not in text
+    if offered:
+        assert "本机保存 30 天" in text and "我的 → 手机通知与来信" in text and "单独确认费用" in text
+    else:
+        assert "未开放本机后台来信" in text
+    box.get_by_label("API Key", exact=True).fill(KEY)
+    submit(box)
+    box.wait_for(state="detached")
+    me.until("return host.configured() && host.phoneLetters?.current()")
+    body = settings(me)
+    body.get_by_text("我的 → 手机通知与来信", exact=True).wait_for()
+    text = body.inner_text()
+    assert "本机线路 · 保存 30 天" in text and "最长 7 天" not in text
+    assert "允许 2 小时" not in text and "手机通知与应用更新" not in text
+    if offered:
+        assert "本机线路有效至" in text and "开启本机后台来信" in text
+        assert me.run("""return !host.state.account.line &&
+            host.state.credentialExpiresAt > Date.now() + 29*86400000""")
+    else:
+        assert "当前服务未开放本机后台来信" in text and "开启本机后台来信" not in text
+    for page in ("chat", "view"):
+        text = settings(me, page).inner_text()
+        assert "手机通知与来信" in text and "手机通知与应用更新" not in text
+        assert "允许 2 小时" not in text
+        assert me.run("return document.body.scrollWidth<=innerWidth+1")
+    assert not any("/letters/device/" in path or "/letters/hosted" in path for path in requests)
     assert not me.site.spent
 
 
@@ -281,6 +326,9 @@ def test_lost_approval_response_is_checked_only_and_changed_context_cannot_confi
     yes.click()
     body.get_by_role("button", name="重新检查").click()
     body.get_by_role("button", name="停止授权").click()
+    # Loading the revoke adapter is asynchronous. The control only returns
+    # to its original state after the server confirms the stop.
+    start.wait_for()
     assert me.run("return accessProbe.valid && accessProbe.issued===1 && accessProbe.stopped===1")
     start.click()
     yes.wait_for()

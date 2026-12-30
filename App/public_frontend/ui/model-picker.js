@@ -1,10 +1,10 @@
 import { h, icon, loadStyles, sheet } from "/ui/dom.js";
-import { listModels, providerName, validChatModel } from "/ui/line.js";
+import { listModels, mayUseSearch, providerName, validChatModel } from "/ui/line.js";
 
 const family = id => id.split("/").pop().match(/^[a-z]+/i)?.[0].toUpperCase() || "其他";
 function specialty(id) {
   if (/reason|thinking|think-|qwq|(?:^|\/)o\d|deepseek-r\d/i.test(id)) return "推理";
-  if (/vision|(?:^|[-_])(?:vl|omni)(?:$|[-_])/i.test(id)) return "多模态";
+  // Model names and self-reported relay metadata cannot establish image capability.
   if (/lite|mini|flash|turbo|haiku|nano|fast|small/i.test(id)) return "轻量";
   return "对话";
 }
@@ -17,7 +17,7 @@ export async function pickModel(host, onPick) {
   return new Promise(resolve => {
     let found, choosing = false, selected = "", filter = "", count = 40;
     const controller = new AbortController(), error = h("p.error", { role:"alert" });
-    const search = h("input", { type:"search", placeholder:"搜索模型名称或系列", "aria-label":"型号", autocomplete:"off", maxLength:200 });
+    const search = h("input", { type:"search", placeholder:"搜索模型名称或系列", "aria-label":"型号", autocomplete:"off", maxLength:400 });
     const rows = h("div.line-models", {role:"listbox", "aria-label":"对话模型"}, h("span.loader"));
     const chips = h("div.family-filter", {role:"group", "aria-label":"系列"});
     const stats = h("p.model-stats", {role:"status"}, "正在读取厂商目录…");
@@ -33,7 +33,8 @@ export async function pickModel(host, onPick) {
     function card(name) {
       const used = active === name, best = found.default_model === name;
       return h("button.line-model", { role:"option", dataset:{ category:kind(name) }, "aria-selected":String(used), onclick:() => void choose(name) },
-        h("i", {}, family(name).slice(0,2)), h("span", {}, h("b", {}, name), h("small", {}, specialty(name),
+        h("i", {}, family(name).slice(0,2)), h("span", {}, h("b", {}, name), h("small", {}, found.image_input_models?.includes(name) ? "支持识图" : specialty(name),
+          mayUseSearch(name) && h("em", {}, "可能另收搜索费"),
           best && h("em", {}, "推荐"), used && h("em", {}, "使用中"))), icon(used ? "check" : "chev"));
     }
     function paint() {

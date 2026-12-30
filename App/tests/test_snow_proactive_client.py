@@ -220,6 +220,64 @@ class SnowProactiveClientTests(TestCase):
         self.assertEqual(result["header"], {"X-Snow-Recovery-Only": "1"})
         self.assertEqual((result["recoveredCredential"], result["recoveredConsent"]), ("", ""))
 
+    def test_outfit_is_frozen_on_an_initial_reminder_or_foreground_letter_only(self):
+        result = self.page.evaluate("""async()=>{
+          const h=harness({context:{letters:{enabled:true, notice_version:'proactive-cost-3'}}});
+          h.controls.consentResponse={notice_version:'proactive-cost-3'};
+          const original=h.adapter.request, calls=[], looked=[];
+          h.adapter.readLetters=()=>[...h.records.values()].map(item=>structuredClone(item));
+          let active='look-first';
+          h.adapter.wornLook=cid=>{looked.push(cid);return {look_id:active};};
+          h.adapter.request=async(path,options)=>{
+            const body=JSON.parse(options.body), read=options.headers?.['X-Snow-Recovery-Only']==='1';
+            calls.push([path, body.look_id||'', read]);
+            if (path==='/rendezvous/consent') return original(path, options);
+            if (!read) throw Error('synthetic_lost');
+            return {request_id:body.request_id, character_id:body.character_id,
+              source:path==='/letters'?'letter':'proactive_reminder',status:'completed',
+              message_id:'synthetic:'+body.request_id, content_blocks:[{type:'message',text:'合成来信'}],
+              usage:{provider_calls:1},model_called:true};
+          };
+          const allowed=await h.client.enable({acceptedCostNotice:true});
+          const reminder=await h.client.send(h.reminder);
+          active='look-second';
+          await h.client.letter(h.reminder.characterId);
+          active='look-third';
+          await h.client.recover(reminder.requestId);
+          await h.client.recoverLetters();
+          return {enabled:allowed.ok,calls,looked,received:h.commits.length};
+        }""")
+        self.assertTrue(result["enabled"])
+        self.assertEqual(result["calls"], [
+            ["/rendezvous/consent", "", False],
+            ["/rendezvous/message", "look-first", False],
+            ["/letters", "look-second", False],
+            ["/rendezvous/message", "look-first", True],
+            ["/letters", "look-second", True],
+        ])
+        self.assertEqual(result["looked"], ["synthetic-a1", "synthetic-a1"])
+        self.assertEqual(result["received"], 2)
+
+    def test_outfit_failure_only_settles_a_definite_initial_422(self):
+        result = self.page.evaluate("""async()=>{
+          const h=harness({context:{letters:{enabled:true, notice_version:'proactive-cost-3'}}});
+          h.controls.consentResponse={notice_version:'proactive-cost-3'};
+          await h.client.enable({acceptedCostNotice:true});
+          h.adapter.wornLook=()=>({look_id:'look-old'});
+          let status=503;
+          h.adapter.request=async()=>{throw Object.assign(Error('invalid_look'),{httpStatus:status})};
+          h.adapter.readLetters=()=>[...h.records.values()].map(item=>structuredClone(item));
+          const statuses=()=>[...h.records.values()].filter(r=>r.letter).map(r=>r.status);
+          await h.client.letter(h.reminder.characterId);
+          const first=statuses();
+          status=422;
+          await h.client.recoverLetters();
+          const second=statuses();
+          await h.client.letter(h.reminder.characterId);
+          return [first,second,statuses()];
+        }""")
+        self.assertEqual(result, [["unknown"], ["unknown"], ["unknown", "failed"]])
+
     def test_lifecycle_changes_before_fetch_block_paid_calls(self):
         result = self.page.evaluate("""async()=>{
           const output=[];

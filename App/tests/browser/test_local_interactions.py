@@ -34,6 +34,35 @@ def test_busy_presence_opens_local_messages_without_reissuing_a_scene_action(vis
     assert not site.spent
 
 
+def test_a_refused_scene_read_is_asked_again_without_a_click(visitor, site):
+    """Another device, a letter or a character's post may hold the account's only turn. The read is free, so the page asks again."""
+    me = visitor(expected=("429 /public/v2/scene/action",))
+    me.scene_settled()
+    spotlight, seen = me.page.locator("#home-surface .spotlight"), []
+    star = spotlight.get_attribute("data-snow-character")
+    # The page asks for the person met last. Let that be the one on the home.
+    assert me.run("await host.openCharacter(value); host.go('home'); return host.state.selected === value", star)
+    me.until("return !host.busy() && host.state.featurePreferences?.lastCharacterId === value", star)
+
+    def busy_twice(route):
+        seen.append(bool(route.request.headers.get("x-snow-recovery-only")))
+        if len(seen) > 2:
+            answer = route.fetch()
+            found = answer.json()
+            found["scene_state"]["character_location"] = "合成观景台"
+            return route.fulfill(response=answer, json=found)
+        route.fulfill(status=429, json={"detail": {
+            "code": "subject_generation_busy", "retry_after_seconds": 2, "retryable": True,
+        }})
+
+    me.page.route("**/public/v2/scene/action", busy_twice)
+    me.page.reload()
+    me.until("return document.querySelector('#request-status').textContent.includes('这个账号还有一条在处理')")
+    spotlight.get_by_text("合成观景台").wait_for(timeout=20000)
+    assert seen == [False] * 3
+    assert not site.spent
+
+
 @pytest.mark.parametrize("method", ["mouse", "space"])
 def test_incoming_letter_does_not_cancel_a_pressed_map_button(visitor, site, method):
     me = visitor()
@@ -61,7 +90,7 @@ def test_incoming_letter_does_not_cancel_a_pressed_map_button(visitor, site, met
 
 @pytest.mark.parametrize("when", ["before-space", "held-space", "held-mouse"])
 def test_map_activation_across_the_first_announcement(visitor, site, when):
-    me = visitor(viewport={"width": 1280, "height": 540})
+    me = visitor(viewport={"width": 1280, "height": 420})  # low enough that the home has to scroll
     page, held = me.page, []
     me.scene_settled()
     page.route("**/announcements.json", lambda route: held.append(route), times=1)
@@ -288,17 +317,42 @@ def test_local_map_shortcut_opens_once_without_starting_a_chat(visitor, site):
     assert not site.spent
 
 
-def test_private_stage_index_is_same_origin_and_still_checks_approval(visitor, site):
+@pytest.fixture
+def serve_test_asset(site):
+    """Observe only the presence of our synthetic HttpOnly gate on the wire.
+
+    WebKit's interception hook runs before the browser attaches cookies. The
+    real synthetic HTTP listener is the authority for credential forwarding.
+    """
+    from starlette.responses import Response
+    from starlette.routing import Route
+
+    mounted = []
+
+    def serve(path, data, mime, observe):
+        async def send_asset(request):
+            observe(request.cookies.get("test_gate") == "synthetic")
+            return Response(data, media_type=mime, headers={"Cache-Control": "no-store"})
+
+        entry = Route(path, send_asset, methods=["GET"])
+        site.app.router.routes.insert(0, entry)
+        mounted.append(entry)
+
+    try:
+        yield serve
+    finally:
+        for entry in mounted:
+            site.app.router.routes.remove(entry)
+
+
+def test_private_stage_index_is_same_origin_and_still_checks_approval(serve_test_asset, visitor, site):
     me = visitor()
     seen = []
     me.context.add_cookies([dict(name="test_gate", value="synthetic", url=site.origin,
                                  httpOnly=True, sameSite="Strict")])
 
-    def index(route):
-        seen.append("test_gate=synthetic" in route.request.all_headers().get("cookie", ""))
-        route.fulfill(json={"schema": "unapproved"})
-
-    me.page.route("**/spine-stage/index.json", index)
+    serve_test_asset("/spine-stage/index.json", b'{"schema":"unapproved"}', "application/json", seen.append)
+    assert "test_gate=" not in me.page.evaluate("document.cookie")
     assert me.run("""const {createApprovedSource}=await import('/modules/character-stage/approved-source.mjs');
         try { createApprovedSource('https://unrelated.invalid/stage/'); return false; }
         catch(e) { if (e.message!=='stage_origin') return false; }
@@ -310,7 +364,7 @@ def test_private_stage_index_is_same_origin_and_still_checks_approval(visitor, s
 
 
 @pytest.mark.parametrize("released", [False, True])
-def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, released):
+def test_guide_wardrobe_does_not_enter_or_read_a_conversation(serve_test_asset, visitor, site, released):
     import hashlib
     import json
     from io import BytesIO
@@ -332,12 +386,11 @@ def test_guide_wardrobe_does_not_enter_or_read_a_conversation(visitor, site, rel
     def asset(data, suffix, mime):
         digest = hashlib.sha256(data).hexdigest()
         path = f"objects/{digest}.{suffix}"
-        def serve(route):
+        def observe(sent):
             if released:
-                received.append((path, "test_gate=synthetic" in route.request.all_headers().get("cookie", "")))
-            route.fulfill(content_type=mime, body=data)
+                received.append((path, sent))
 
-        page.route("**" + base + path, serve)
+        serve_test_asset(base + path, data, mime, observe)
         return dict(path=path, sha256=digest, bytes=len(data))
 
     raw = BytesIO()

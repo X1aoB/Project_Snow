@@ -1,13 +1,16 @@
 """Account rows on SQLite. ``test_accounts_sync_postgres.py`` runs the same cases on real PostgreSQL."""
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.pool import StaticPool
 
+from backend.snow_app.accounts import keys
 from backend.snow_app.accounts.keys import KeyRing, KeyRingError, hash_password, verify_password
 from backend.snow_app.accounts.runtime import create_local_schema
 from backend.snow_app.accounts.store import AccountError, AccountStore, normalize_email
@@ -268,8 +271,12 @@ def test_an_address_signs_in_with_its_password_and_names_may_repeat(accounts):
     assert accounts.sign_in_with_password("OldName", "synthetic password 1", platform="web").account_id == twin.account_id
 
 
-def test_password_hashes_are_salted_and_unicode_equivalent():
+def test_password_hashes_are_salted_and_unicode_equivalent(monkeypatch):
+    # conftest.py lowers the cost for every other test. This one uses the cost that ships.
+    shipped = re.search(r"^_SCRYPT = \((\d+), (\d+), (\d+)\)$", Path(keys.__file__).read_text(encoding="utf8"), re.M)
+    monkeypatch.setattr(keys, "_SCRYPT", tuple(map(int, shipped.groups())))
     first, second = hash_password("密码 ｐａｓｓ"), hash_password("密码 ｐａｓｓ")
+    assert first.startswith("scrypt$15$8$1$")
     assert first != second and verify_password("密码 pass", first) and verify_password("密码 pass", second)
     assert not verify_password("密码 Pass", first) and not verify_password("密码 pass", None)
 

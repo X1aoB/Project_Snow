@@ -80,6 +80,9 @@ def legacy_group_archive():
 
 def test_history_v1_file_is_a_merge_not_a_payment_or_a_transfer_between_accounts(visitor, site):
     me = visitor()
+    # The first scene can still hold the single-writer gate on slow devices.
+    # Exercise that refusal explicitly, then run two independent successful merges.
+    me.scene_settled()
     # The shape and filename produced by exportHistory in v1.0.0.
     now = int(datetime.now(timezone.utc).timestamp() * 1000)
     backup = {"schema":"project-snow-history-1","databaseVersion":4,"exportedAt":"2026-09-09T08:00:00Z",
@@ -88,18 +91,39 @@ def test_history_v1_file_is_a_merge_not_a_payment_or_a_transfer_between_accounts
                            "communicationChannel":"text","content":"旧版本测试消息","status":"sent","credential":"fixture"}],
               "appState":[{"key":"preferences"}], "groups":legacy_group_archive()}
     me.run("host.go('page','account')")
-    for text in ("旧版本测试消息", "不应覆盖第一份记录"):
-        backup["messages"][0]["content"] = text
+
+    def confirm_file():
         with me.page.expect_file_chooser() as chooser:
             me.page.get_by_role("button", name="选择文件").click()
         chooser.value.set_files({"name":"project-snow-history-2026-09-09.json","mimeType":"application/json",
                                  "buffer":json.dumps(backup).encode()})
         box = me.page.get_by_role("dialog", name="导入这份备份？")
         box.get_by_role("button", name="导入", exact=True).click()
+
+    me.run("host.state.presenceResolvePending += 1")
+    try:
+        assert me.run("return host.busy()")
+        confirm_file()
+        me.page.get_by_text("等她们说完，或者回到正在使用的标签页再来。", exact=True).wait_for()
+        assert me.run("""const group=await host.groups().client.store.state();
+            return !(await host.messagesOf(value)).length && !group.groups.length &&
+                !group.messages.length && !group.records.length;""", LIFU)
+        assert not site.spent
+    finally:
+        me.run("host.state.presenceResolvePending -= 1")
+
+    success = me.page.get_by_text("导入好了", exact=True).last
+    for text in ("旧版本测试消息", "不应覆盖第一份记录"):
+        backup["messages"][0]["content"] = text
+        # The message count is already one on the second import. Require
+        # a distinct completion notice before reloading the database.
+        success.wait_for(state="hidden")
+        me.until("return host.state.writerOwned && !host.busy()")
+        confirm_file()
         me.until("return (await host.messagesOf(value)).length===1", LIFU)
-        me.page.get_by_text("导入好了", exact=True).last.wait_for()
+        success.wait_for()
     me.page.reload()
-    me.started()
+    me.scene_settled()
     assert len(me.run(LINES, LIFU)) == 1
     assert me.run("const [m]=await host.messagesOf(value);return !m.credential && m.content==='旧版本测试消息'", LIFU)
     assert me.run("""const state=await host.groups().client.store.state();

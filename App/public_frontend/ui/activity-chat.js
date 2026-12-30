@@ -134,7 +134,7 @@ export function mountPlay(parent, place, render) {
     fast?.();
     lease?.stop();
     window.projectSnowVoice?.hush();
-    if (feed) feed.remove();
+    if (feed) { feed.remove(); delete $("talk").dataset.play; }
     if (copy) copy.remove();
     panel.remove();
     if (form.dataset.play === r.id) delete form.dataset.play;
@@ -216,7 +216,7 @@ export function mountPlay(parent, place, render) {
         !waiting && h("button.link", { type:"button", onclick:() => void ctx.act(end) }, "结束本局"));
       if (group) {
         const followed = place.timeline.scrollHeight - place.timeline.scrollTop - place.timeline.clientHeight < 80;
-        if (!feed.isConnected) place.timeline.append(feed);
+        if (!feed.isConnected) { place.timeline.append(feed); $("talk").dataset.play = r.id; }
         let start = 0;
         while (start < latest.length && feed.children[start]?.dataset.speaker === (latest[start].cid ?? "host")
           && feed.children[start].querySelector(".content-message")?.textContent === latest[start].text) start++;
@@ -236,7 +236,7 @@ export function mountPlay(parent, place, render) {
           prev.disabled = waiting || !index;
           next.disabled = waiting || index === latest.length - 1;
           position.textContent = (index + 1) + " / " + latest.length;
-          copy.replaceChildren(h("div.stage-speaker-line", {}, h("strong.plate", {}, label),
+          copy.replaceChildren(h("div.stage-speaker-line", {}, h("strong.plate" + (line.cid == null ? ".host" : ""), {}, label),
             latest.length > 1 && h("div.play-chat-pager", {}, prev, position, next)),
             h("div.stage-speech", { role:"status", tabIndex:0 }, line.text));
           showActor(line, index, liveLine === line);
@@ -258,6 +258,7 @@ export function mountPlay(parent, place, render) {
       for (const button of list) button.type = "button";
       if (list.length) panel.append(h("div.play-chat-choices", {}, list));
       if (input) panel.append(input);
+      panel.toggleAttribute("data-writing", Boolean(panel.querySelector("textarea")));
       if (group) {
         const timeline = place.timeline;
         if (timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 180 || waiting) timeline.scrollTop = timeline.scrollHeight;

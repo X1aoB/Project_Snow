@@ -47,7 +47,9 @@ def legacy_package(tmp_path,monkeypatch,request):
     prefix="App/backend/snow_app/"
     with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
         for entry in archive:
-            if entry.isfile() and entry.name.startswith(prefix) and entry.name.endswith(".py"):
+            # Heim validates the 0024 roster at import. Extract the registry from the same archived revision.
+            if entry.isfile() and entry.name.startswith(prefix) and (
+                    entry.name.endswith(".py") or entry.name == prefix + "mvp_character_registry.json"):
                 path=directory/entry.name.removeprefix(prefix)
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.write_bytes(archive.extractfile(entry).read())
@@ -84,6 +86,16 @@ def test_group_preserves_141_migrations_and_only_known_additions_follow():
         "App/migrations/versions/20261213_0018_voice_collection.py",
         "App/migrations/versions/20261216_0019_voice_settings.py",
         "App/migrations/versions/20261216_0020_group_speech.py",
+        "App/migrations/versions/20261226_0021_background_letters.py",
+        "App/migrations/versions/20261226_0022_heim_circle.py",
+        "App/migrations/versions/20261226_0023_world_circle.py",
+        "App/migrations/versions/20261226_0024_apns_permits.py",
+        "App/migrations/versions/20261228_0025_heim_auto.py",
+        "App/migrations/versions/20261228_0026_world_forum.py",
+        "App/migrations/versions/20261228_0027_circle_retention.py",
+        "App/migrations/versions/20261229_0028_heim_grace.py",
+        "App/migrations/versions/20261229_0029_world_review.py",
+        "App/migrations/versions/20261230_0030_world_mode.py",
     ])
     for name in baseline:
         original = subprocess.check_output(["git", "show", BASE + ":" + name], cwd=root)
@@ -142,7 +154,8 @@ def test_old_new_old_namespaces_and_schema_unchanged(database,legacy_package):
     old = legacy_package.PublicStore("",engine=database); before = signature(database)
     durable_v2 = {}
     with database.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261216_0020"
+        head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert head == "20261230_0030"
     assert "public_voice_survey_response" in before
     assert {table for table in before if "group" in table} == {"acct_group_speech"}
     request = envelope(); rid = request["chat"]["request_id"]

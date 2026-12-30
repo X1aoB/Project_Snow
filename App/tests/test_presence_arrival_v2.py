@@ -106,6 +106,26 @@ class ArrivalV2DurabilityTests(IsolatedAsyncioTestCase):
             claim.assert_not_called()
         self.legacy.finish_presence_arrival.assert_not_awaited()
 
+    async def test_worn_look_is_validated_before_arrival_and_bound_to_recovery(self):
+        from backend.snow_app.wardrobe_release import UnknownLook
+        from tests.worn_look_fixtures import selections
+        self.assertNotIn("look_id", self.payload.model_dump())
+        self.app.state.wardrobe = selections(self.payload.character_id, self.scene.other.character_id)
+        with self.assertRaises(UnknownLook):
+            await self.endpoint(self.request, self.payload.model_copy(update={"look_id": "look-test-1"}))
+        self.legacy.finish_presence_arrival.assert_not_awaited()
+        chosen = self.payload.model_copy(update={"look_id": "look-test-0"})
+        first = await self.endpoint(self.request, chosen)
+        prepared = self.legacy.finish_presence_arrival.await_args.args[0]
+        self.assertEqual(prepared["worn_look"], self.app.state.wardrobe.looks["look-test-0"])
+        self.app.state.wardrobe = None
+        replay = await self.endpoint(self.recovery(), chosen)
+        self.assertEqual(first["reaction"], replay["reaction"])
+        with self.assertRaises(HTTPException) as caught:
+            await self.endpoint(self.recovery(), self.payload)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(self.legacy.finish_presence_arrival.await_count, 1)
+
     async def test_ticket_and_parent_join_exact_binding_rejects_before_paid(self):
         changes = [dict(arrival_id=uuid4()), dict(segment_id=uuid4()),
                    dict(character_id=self.scene.other.character_id),

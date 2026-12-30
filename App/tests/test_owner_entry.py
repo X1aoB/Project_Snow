@@ -1,20 +1,20 @@
 """The native browser has no access to the Windows secret or the account session of another client."""
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
-import json
 from threading import Thread
 
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.routing import Route
 
-from backend.snow_app.owner_entry import OwnerEntry, ENTER, PREPARE, LIFETIME, ORIGIN, SCOPE
+from backend.snow_app.owner_entry import ENTER, LIFETIME, ORIGIN, PREPARE, SCOPE, OwnerEntry
 from ops import owner_access
 from scripts import open_owner_browser as launch
-from tests.test_owner_deployment import gateway, SAMPLE, FIXTURE, HOST
+from tests.test_owner_deployment import FIXTURE, HOST, SAMPLE, gateway
 
 LOCAL = "http://127.0.0.1:43210"
 VISIT = {"Origin": LOCAL, "Content-Type": "application/x-www-form-urlencoded",
@@ -25,7 +25,8 @@ OWNER = {"Origin": ORIGIN, "Content-Type": "application/json", "Cookie": launch.
 def test_single_use_and_local_binding(tmp_path, monkeypatch):
     clock = [10.]
     bridge = OwnerEntry(lambda: clock[0])
-    test = TestClient(Starlette(routes=[Route(url, bridge.handle, methods=["POST"]) for url in (ENTER, PREPARE)]))
+    routes = [Route(url, bridge.handle, methods=["POST"]) for url in (ENTER, PREPARE)]
+    test = TestClient(Starlette(routes=routes))
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
 
     def backend(handler):
@@ -41,7 +42,9 @@ def test_single_use_and_local_binding(tmp_path, monkeypatch):
         handler.end_headers()
         handler.wfile.write(result.content)
 
-    with gateway(tmp_path, handoff=backend) as (port, calls):
+    # Reuse one asyncio portal across the gateway's short-lived HTTP
+    # handlers. Stop the gateway before closing the client and event loop.
+    with test, gateway(tmp_path, handoff=backend) as (port, calls):
         def send(path, body, headers):
             with closing(HTTPConnection("127.0.0.1", port, timeout=4)) as client:
                 client.request("POST", path, body, {"Host": HOST, **headers})
@@ -69,7 +72,8 @@ def test_single_use_and_local_binding(tmp_path, monkeypatch):
         assert send(ENTER, token, {**VISIT, "Origin": LOCAL[:-1] + "1"})[0] == 403
         assert send(ENTER, token + "&anything", VISIT)[0] == 403
         assert send(ENTER, token + "x" * 150, VISIT)[0] == 403
-        status, headers, content = send(ENTER, token, {**VISIT, "Cookie": "acct=other", "Authorization": "unused"})
+        other = {**VISIT, "Cookie": "acct=other", "Authorization": "unused"}
+        status, headers, content = send(ENTER, token, other)
         assert status == 200 and headers.get_all("Set-Cookie") == [
             f"{launch.COOKIE}={SAMPLE}; Path=/; Secure; HttpOnly; SameSite=Strict"]
         assert "no-store" in headers["Cache-Control"] and "X-Snow-Owner-Granted" not in headers
@@ -90,8 +94,9 @@ def test_handoff_serves_one_navigation_only():
         try:
             def visit(path, **override):
                 with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=2)) as client:
-                    client.request("GET", path, headers={"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
-                                                         "Sec-Fetch-Dest": "document", **override})
+                    headers = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
+                               "Sec-Fetch-Dest": "document", **override}
+                    client.request("GET", path, headers=headers)
                     reply = client.getresponse()
                     return reply.status, reply.headers, reply.read()
             path = server.navigation

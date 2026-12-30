@@ -14,7 +14,8 @@ import hashlib
 import json
 from pathlib import Path
 
-INPUTS = ('.dockerignore', 'infra/embedding.Dockerfile', 'infra/embedding_service.py')
+INPUTS = ('.dockerignore', 'infra/embedding.Dockerfile', 'infra/embedding-transformers.txt',
+          'infra/embedding_service.py')
 
 
 def prepare(app_root: Path, previous_fingerprint: str = '', *, force_rebuild: bool = False) -> dict:

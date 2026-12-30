@@ -266,6 +266,8 @@ def neutral_fallback(context: dict, avoid: list[str]) -> str:
         address = ""
     if any(term in subject for term in avoid):
         subject = "我"
-    options = (f"{address}{subject}在听，你接着说。", "这件事，你想从哪里说起？", "嗯，慢慢来就好。")
+    options = (f"{address}{subject}还没想好。", "这事我得再想想。", "嗯，让我想想。")
+    recent = {turn.get("assistant") for turn in (context.get("session_context") or {}).get("turns", [])[-3:]}
+    options = tuple(line for line in options if line not in recent) or options
     return next((value for value in options if not any(term in value for term in avoid)), "嗯。")
 

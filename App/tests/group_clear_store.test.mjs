@@ -7,7 +7,7 @@ import {newGroup,chatSnapshot} from '../public_frontend/modules/group-protocol.m
 
 const app=readFileSync(new URL('../public_frontend/app.js',import.meta.url),'utf8');
 const clearSource=app.slice(app.indexOf('function historyScope()'),app.indexOf('async function confirmHistoryClear('))
-  +app.slice(app.indexOf('function historyWriterToken()'),app.indexOf('async function exportHistory()'));
+  +app.slice(app.indexOf('async function deleteCharacterHistory('),app.indexOf('async function exportHistory()'));
 const ids=['000000000001','000000000002','000000000003'];
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
 
@@ -21,12 +21,13 @@ class MainDatabase {
     const settle=()=>{if(queued)return;queued=true;queueMicrotask(()=>{queued=false;if(finished||pending)return;finished=true;this.data=data;tx.oncomplete?.();});};
     const tx={error:null,abort(){if(finished)return;finished=true;queueMicrotask(()=>tx.onabort?.());},
       objectStore:name=>({clear(){data[name].clear();},put(value){data[name].set(value.key,structuredClone(value));},
-        get(key){const request={};pending++;queueMicrotask(()=>{if(finished)return;request.result=data[name].get(key);request.onsuccess?.();pending--;settle();});return request;}})};
+        // IndexedDB resolves reads in request order, before a later clear.
+        get(key){const request={},value=structuredClone(data[name].get(key));pending++;queueMicrotask(()=>{if(finished)return;request.result=value;request.onsuccess?.();pending--;settle();});return request;}})};
     settle();return tx;
   }
 }
 function mainHost({db=new MainDatabase(),locks=true,open=async()=>db,writer='synthetic-a'}={}){
-  const ctx={state:{writerOwned:true,writerId:writer,storageAvailable:true},writerOwnershipGeneration:1,historyClearPending:null,writerReleasePending:null,
+  const ctx={host:{},state:{writerOwned:true,writerId:writer,storageAvailable:true,historyEpoch:0},writerOwnershipGeneration:1,historyClearPending:null,writerReleasePending:null,
     navigator:{locks:locks?{request(){}}:null},openDB:open,updateComposerAvailability(){},Date,Promise,Map,Error};
   vm.createContext(ctx);vm.runInContext(clearSource,ctx);return{ctx,db};
 }
@@ -126,6 +127,92 @@ test('missing persistent main database never acknowledges a cross-database clear
   }finally{a.close();b.close();}
 });
 
+test('clearing history retains only a valid account delivery cursor, never the letter or extra fields',async()=>{
+  const key='account_letter_cursor_v1';
+  for(const after of [9,0,-1,1.5,'9',Number.MAX_SAFE_INTEGER+1]){
+    const {ctx,db}=mainHost();
+    db.data.messages.set('synthetic',1);
+    db.data.app_state.set(key,{key,after,unexpected:'fixture'});
+    db.data.app_state.set('other',1);
+    await ctx.clearSingleHistorySafely();
+    assert.equal(db.data.messages.size,0);
+    assert.deepEqual([...db.data.app_state],after===9?[[key,{key,after:9}]]:[]);
+  }
+});
+
+test('account inbox clear is awaited once and a failed or stale result cannot acknowledge local deletion',async()=>{
+  for(const outcome of ['failure','writer','session','owner','epoch']){
+    const {ctx,db}=mainHost(),waiting=deferred(),requests=[];
+    let acknowledged=0;
+    db.data.threads.set('untouched',1);
+    ctx.state.account={session_id:'session',records:{enabled:true,owner_tag:'owner'}};
+    ctx.host.background={async clear(scope){
+      requests.push({...scope});
+      await waiting.promise;
+      if(outcome==='failure')throw Error('synthetic_inbox_error');
+    }};
+    Object.assign(ctx,{externalRequestBusy:()=>false,ensureGroupSupport:async()=>true,groupsRuntime:null,
+      readReceipt:()=>()=>{acknowledged++;}});
+    const first=ctx.clearAllHistory();
+    const rejection=assert.rejects(first,outcome==='failure'?/synthetic_inbox_error/:/history_busy/);
+    await new Promise(setImmediate);
+    assert.equal(ctx.clearAllHistory(),first);
+    assert.deepEqual(requests,[{session:'session',owner:'owner'}]);
+    assert.equal(db.transactions,0);
+    if(outcome==='writer')ctx.writerOwnershipGeneration++;
+    if(outcome==='session')ctx.state.account.session_id='next-session';
+    if(outcome==='owner')ctx.state.account.records.owner_tag='next-owner';
+    if(outcome==='epoch')ctx.state.historyEpoch++;
+    waiting.resolve();await rejection;
+    assert.equal(ctx.historyClearPending,null);
+    assert.equal(db.transactions,0);
+    assert.equal(acknowledged,0);
+    assert.equal(db.data.threads.get('untouched'),1);
+  }
+});
+
+test('both deletion paths recheck the original writer and sync scope after reading the account cursor',async()=>{
+  const {accountLetters}=await import('../public_frontend/modules/background-letters.mjs');
+  for(const target of ['all','thread'])for(const change of ['writer','paused','timeline','current']){
+    const {ctx,db}=mainHost(),cursor=deferred(),reads=[],requests=[];
+    const session='12345678-1234-4567-8123-123456789012';
+    ctx.state.account={signed_in:true,session_id:session,records:{enabled:true,owner_tag:'owner'}};
+    ctx.state.config={accounts:{enabled:true},proactive_messages:{letters:{background:{notice_version:'background-letter-cost-1'}}}};
+    Object.assign(ctx,{externalRequestBusy:()=>false,globalRequestBusy:()=>false,groupsRuntime:null,
+      ensureGroupSupport:async()=>true,readReceipt:()=>()=>assert.fail('premature acknowledgement')});
+    Object.assign(ctx.host,{state:ctx.state,emit(){},
+      storeGet:(...args)=>{reads.push(args);return cursor.promise;},
+      v2(path,options){
+        requests.push([path,options.method,options.headers['X-Snow-Record-Session'],JSON.parse(options.body)]);
+        throw Error('synthetic_service_failure');
+      }});
+    ctx.host.background=accountLetters(ctx.host,{owner:()=>'owner',bridge(){}});
+    const clear=target==='all'?ctx.clearAllHistory():ctx.deleteCharacterHistory(ids[0],ctx.historyScope());
+    const rejected=assert.rejects(clear,change==='current'?/synthetic_service_failure/:/history_busy/);
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,[['app_state','account_letter_cursor_v1']]);
+    if(change==='writer')ctx.writerOwnershipGeneration+=2;
+    if(change==='paused')ctx.state.cloud={paused:true};
+    if(change==='timeline')ctx.state.account.records.timeline='abc012ef3456';
+    if(target==='thread')await assert.rejects(ctx.clearAllHistory(),/history_busy/);
+    cursor.resolve({after:7});await rejected;
+    const payload={through:7,scope:target,...(target==='thread'?{character_id:ids[0]}:{})};
+    assert.deepEqual(requests,change==='current'?[['/letters/inbox/clear','POST',session,payload]]:[]);
+    assert.equal(db.transactions,0);
+  }
+});
+
+test('leaving this device never deletes the account inbox or sends a read receipt',async()=>{
+  const {ctx,db}=mainHost();
+  ctx.state.account={session_id:'session',records:{enabled:true,owner_tag:'owner'}};
+  ctx.host.background={clear:()=>assert.fail('account deletion during a local clear')};
+  Object.assign(ctx,{externalRequestBusy:()=>false,ensureGroupSupport:async()=>true,
+    readReceipt:()=>assert.fail('read receipt during a local clear'),
+    groupsRuntime:{beginClearAll:async()=>{throw Error('synthetic_group_stop');}}});
+  await assert.rejects(ctx.clearAllHistory({local:true}),/synthetic_group_stop/);
+  assert.equal(db.data.app_state.get('groups_clear_pending').pending,true);
+});
+
 test('a clear is local while sync is paused, even with a signed-in account',()=>{
   const {ctx}=mainHost();
   assert.deepEqual({...ctx.historyScope()},{session:'',owner:''});
@@ -141,6 +228,8 @@ test('a clear is local while sync is paused, even with a signed-in account',()=>
 test('whole-history clear deduplicates clicks and rejects ownership lost during optional boot',async()=>{
   const db=new MainDatabase(),waiting=deferred();db.data.threads.set('new-record',1);const{ctx}=mainHost({db});
   const prepared=[];let acknowledged=0;
+  ctx.state.account={session_id:'session',records:{enabled:true,owner_tag:'owner'}};
+  ctx.host.background={clear:()=>assert.fail('a stale writer cannot start an account inbox clear')};
   Object.assign(ctx,{externalRequestBusy:()=>false,ensureGroupSupport:()=>waiting.promise,groupsRuntime:null,
     readReceipt:(...args)=>{prepared.push(args);return ()=>{acknowledged++;};}});
   const first=ctx.clearAllHistory(),second=ctx.clearAllHistory();assert.equal(first,second);const rejection=assert.rejects(first,/history_busy/);

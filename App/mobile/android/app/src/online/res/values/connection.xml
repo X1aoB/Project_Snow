@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小吉终端 线上</string>
+    <string name="connecting">正在连接小吉终端官网…</string>
+    <string name="disconnected">暂时无法连接官网，请检查网络后重试。</string>
+</resources>

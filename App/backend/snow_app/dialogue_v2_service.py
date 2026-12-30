@@ -253,10 +253,10 @@ class DialogueV2Service:
                 return True
         return False
 
-    async def chat(self, envelope, subject, provider, api_key, *, gate_reserved=False):
+    async def chat(self, envelope, subject, provider, api_key, *, gate_reserved=False, image=None, worn_look=None):
         context, world, frame, prepared_intent = self.validate_chat(envelope, subject)
         chat = envelope.chat
-        intent = prepared_intent if self.settings.scene_actions_v2 else None
+        intent = prepared_intent if self.settings.scene_actions_v2 and image is None else None
         catalog = []
         previous_invitation = context.active_invitation
         if intent:
@@ -271,7 +271,9 @@ class DialogueV2Service:
                        for item in context.memories] if self.settings.session_memory_v2 else []
         internal = chat.model_copy(update={"state_package": sign_state(self.settings, world)})
         result = await self.legacy.chat(internal, subject, provider, api_key, gate_reserved=gate_reserved,
+            **({"image": image} if image is not None else {}),
             v2_context={"turn_frame": frame, "domain_routing": self.settings.dialogue_domains_v2,
+                        **({"worn_look": worn_look} if worn_look else {}),
                         "session_experiences": experiences, "movement_catalog": catalog})
         decision = result.pop("_v2_interaction_decision", None)
         memory_candidates = result.pop("_v2_memory_candidates", None) or []
@@ -314,7 +316,7 @@ class DialogueV2Service:
                 if disposition == "accept_now" and intent.time_scope == "future":
                     action.update(status="defer", type="invitation")
         # Statements retain their source rank; they are not invented joint facts.
-        if self.settings.session_memory_v2:
+        if self.settings.session_memory_v2 and image is None:
             for clause in frame.clauses:
                 if clause.completed_ordinary:
                     memories.append(self._memory(context, chat.request_id, "user_statement", clause.text))

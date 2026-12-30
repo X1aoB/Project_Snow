@@ -6,6 +6,7 @@ import pytest
 
 from tests.browser.site import LIFU, MIYA
 from tests.browser.test_groups import start_group
+from tests.browser.test_phone_invitation import check_session_summary
 from tests.browser.test_phone_lifecycle import APP
 from tests.browser.test_phone_letter_worker import asleep, check, cold_start, prepared, request_for
 
@@ -128,19 +129,31 @@ def test_a_worker_delivery_and_the_live_draft_both_survive_return(visitor, site,
     me.page.unroute_all(behavior="wait")
 
 
-@pytest.mark.parametrize("gate", ["tab", "tab-grant", "native", "chat", "cloud", "bad-detail", "foreground"])
-def test_busy_or_non_durable_owner_does_not_surrender_the_lock(visitor, site, gate):
-    me, plan = prepared(visitor, persistent=gate != "tab", duration="tab" if gate == "tab-grant" else "2h")
+@pytest.mark.parametrize("grant", ["tab", "tab-grant", "durable"])
+def test_busy_or_non_durable_owner_does_not_surrender_the_lock(visitor, site, grant):
+    me, plan = prepared(visitor, persistent=grant != "tab", duration="tab" if grant == "tab-grant" else "2h")
     register(me, plan)
-    if gate != "foreground":
-        asleep(me, "lock")
-    me.run("""if(value==='native') lettersProbe.consent=false;
-        if(value==='chat') host.state.arrivalPending=true;
-        if(value==='cloud') host.state.cloud.working=true""", gate)
-    assert not me.run("""return lettersProbe.leave(value==='bad-detail' ?
-        {...lettersProbe.task,extra:true} : lettersProbe.task)""", gate)
-    assert me.run("""return !lettersProbe.released.length && host.state.writerOwned &&
-        (await navigator.locks.query()).held.some(l=>l.name==='project-snow-public:writer:v1')""")
+
+    def refuses(reason, hold="", let_go="", detail="lettersProbe.task"):
+        assert me.run(f"""{hold};
+            const left=lettersProbe.leave({detail});
+            {let_go};
+            return !left && !lettersProbe.released.length && host.state.writerOwned &&
+                (await navigator.locks.query()).held.some(l=>l.name==='project-snow-public:writer:v1')"""), reason
+
+    if grant == "durable":
+        refuses("foreground")
+    asleep(me, "lock")
+    if grant != "durable":
+        refuses(grant)
+    else:
+        refuses("native", "lettersProbe.consent=false", "lettersProbe.consent=true")
+        refuses("chat", "host.state.arrivalPending=true", "host.state.arrivalPending=false")
+        refuses("cloud", "host.state.cloud.working=true", "host.state.cloud.working=false")
+        refuses("bad-detail", detail="{...lettersProbe.task,extra:true}")
+        # Nothing else stood in the way: without those reasons the same page does let go.
+        assert me.run("return lettersProbe.leave()")
+        assert me.until("return lettersProbe.released.at(-1)") == plan
     assert site.count("letter") == 0
     me.page.unroute_all(behavior="wait")
 
@@ -293,19 +306,20 @@ def test_withdrawn_notification_does_not_reopen_or_take_over_a_conversation(visi
     me.until("return !!lettersProbe.release")
     me.run("delete document.hidden; lettersProbe.back(); SnowPhone.resume(); lettersProbe.tap()")
     me.until("return (await lettersProbe.waiting())===1")
-    me.run("""const p=lettersProbe;
-        if(value==='pause') SnowPhone.pause();
-        if(value==='session'){
-            host.state.account={...host.state.account,session_id:crypto.randomUUID()};
-            host.emit('account-changed',{signedIn:true});
-        }
-        if(value==='manual') p.manual=host.takeOverSession();
-        if(value==='expired') p.delta+=45001;
-        if(value==='navigated') host.go('page','me');
-        if(value==='clearing'){
-            const get=host.storeGet;
-            host.storeGet=async(s,k)=>k==='groups_clear_pending'? {pending:true} : get(s,k);
-        }""", change)
+    with check_session_summary(me, change == "session"):
+        me.run("""const p=lettersProbe;
+            if(value==='pause') SnowPhone.pause();
+            if(value==='session'){
+                host.state.account={...host.state.account,session_id:crypto.randomUUID()};
+                host.emit('account-changed',{signedIn:true});
+            }
+            if(value==='manual') p.manual=host.takeOverSession();
+            if(value==='expired') p.delta+=45001;
+            if(value==='navigated') host.go('page','me');
+            if(value==='clearing'){
+                const get=host.storeGet;
+                host.storeGet=async(s,k)=>k==='groups_clear_pending'? {pending:true} : get(s,k);
+            }""", change)
     if change in ("pause", "session"):
         me.until("return !await lettersProbe.waiting()")
     if change == "manual":

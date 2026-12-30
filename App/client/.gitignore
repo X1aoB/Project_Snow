@@ -1,0 +1,3 @@
+# Local derivatives and delivery receipts, never source.
+/generated/
+/.pack-*/

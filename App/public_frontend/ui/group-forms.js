@@ -112,7 +112,7 @@ export async function openInvitation(context, item = null, seed = []) {
   const changed = () => {
     clearTimeout(retryTimer);
     const ready = chosen.size >= 2 && !submitting;
-    const blocked = !host.isWriter() || local && (client.active != null || client.unresolved || ui.busy());
+    const blocked = !host.isWriter() || local && (client.active != null || ui.busy());
     start.disabled = !ready || Boolean(blocked);
     const label = chosen.size < 2 ? `已选 ${chosen.size} 位，至少两位` : `已选 ${chosen.size} 位`;
     if (count.textContent !== label) count.textContent = label;

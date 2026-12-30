@@ -264,7 +264,7 @@ export function createFeatureLogic(adapter) {
     if (!receipt) return;
     const key = requestKey(receipt), previous = receipts.get(key);
     const merged = normalizeProactiveUsage([previous, receipt])[0];
-    const sources = {presence_arrival:"arrival", chat_failure:"reply", summary_failure:"summary", activity:"activity"};
+    const sources = {presence_arrival:"arrival", chat_failure:"reply", summary_failure:"summary", activity:"activity", heim:"heim"};
     if (typeof value.key === "string" && value.key.startsWith("operation_usage_v1:") && Object.hasOwn(sources,value.source)) {
       merged.key = value.key;
       merged.source = value.source;

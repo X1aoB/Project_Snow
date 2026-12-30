@@ -76,7 +76,7 @@ def test_empty_database_upgrade_and_repeated_upgrade(database):
         assert "public_rendezvous_authority" in tables
         assert "public_voice_operation_v1" in tables
         assert "public_voice_survey_response" in tables
-        assert schema.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261216_0020"
+        assert schema.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261230_0030"
     finally:
         schema.close()
 
@@ -99,7 +99,7 @@ def test_credential_retention_migration_is_additive_and_old_new_old_safe(databas
         assert "public_credential_revocation_expiry_idx" in indexes
 
     store = PublicStore("", engine=database)
-    # Revocations stay readable for eight days after their cutoff, so the cutoff
+    # Revocations stay readable for 31 days after their cutoff, so the cutoff
     # follows the real clock; the fixed fraction still checks the exact round trip.
     cutoff = (datetime.now(UTC) - timedelta(minutes=5)).replace(microsecond=789000)
     assert store.revoke_credentials("subject-retention", revoked_before=cutoff) == cutoff
@@ -402,7 +402,7 @@ def test_failed_migration_rolls_back_ddl_and_revision_atomically(database, tmp_p
     (tmp_path / "failed_revision.py").write_text(
         "from alembic import op\n"
         "revision = 'synthetic_failure'\n"
-        "down_revision = '20261216_0020'\n"
+        "down_revision = '20261230_0030'\n"
         "branch_labels = None\n"
         "depends_on = None\n"
         "def upgrade():\n"
@@ -426,7 +426,7 @@ def test_failed_migration_rolls_back_ddl_and_revision_atomically(database, tmp_p
         assert "failed_migration_probe" not in inspect(connection).get_table_names()
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "20261216_0020"
+            == "20261230_0030"
         )
     assert PublicStore("", engine=database).claim_request("after-failure", "subject", "hash")[0] == "claimed"
 

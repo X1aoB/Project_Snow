@@ -155,6 +155,150 @@ function clientHost(store,overrides={}){return {isWriter:()=>true,persistent:()=
   withNetwork:action=>action(),context:()=>context,busy:()=>false,...overrides};}
 const eventStream=result=>'event: state\ndata: '+JSON.stringify(result)+'\n\n';
 
+test('a disconnected room keeps its original receipt across reload and does not lock another room',async t=>{
+  const {store,g}=await setup(),other=await store.create(group()),requests=[];
+  const fetcher=async(_,options)=>{
+    const body=JSON.parse(options.body),d=body.chat,lookup=options.headers['X-Snow-Recovery-Only']==='1';
+    requests.push([d.group_id,lookup]);
+    if(!lookup&&d.group_id===g.groupId)throw TypeError('synthetic_disconnect');
+    if(lookup)assert.deepEqual(body,original.snapshot.envelope);
+    else assert.equal(d.credential,context.credential);
+    return new Response(eventStream(terminal({requestId:d.request_id,groupId:d.group_id})));
+  };
+  const first=new GroupClient(clientHost(store),{store,fetcher});await first.ready;
+  await first.send(g.groupId,input);const original=(await store.state(g.groupId)).records[0];
+  await store.saveDraft(g.groupId,'text',{text:'synthetic-draft'});
+  first.close();
+  const next=new GroupClient(clientHost(store),{store,fetcher});t.after(()=>next.close());await next.ready;
+  await next.send(other.groupId,input);
+  assert.equal(next.pendingChat(g.groupId)?.requestId,original.requestId);
+  assert.equal(next.pendingChat(other.groupId),null);
+  await assert.rejects(next.send(g.groupId,input),/subject_generation_busy/);
+  await assert.rejects(store.exportBackup(),/group_backup_pending/);
+  await next.recover(original.requestId);
+  await next.recover(original.requestId);
+  assert.deepEqual(requests,[[g.groupId,false],[other.groupId,false],[g.groupId,true]]);
+  const result=await store.state();
+  assert.equal(result.messages.length,4);assert.equal(next.unresolved,false);
+  assert.deepEqual(result.groups.find(row=>row.groupId===g.groupId).drafts.text,{text:'synthetic-draft'});
+  await assert.rejects(store.commit(original,[],{phase:'recovering'}),/history_busy/);
+});
+
+test('text and each meeting have separate pending receipts; late lines rejoin their own round in a valid backup',async()=>{
+  const {store,g}=await setup(),meeting={id:uuid(),participants:g.members};
+  const original=await begin(store,g);
+  await store.commit(original,[],{phase:'recovering',errorCode:'network_error'});
+  const inPerson=async gathering=>{
+    const current=(await store.state(g.groupId)).groups[0];
+    return store.begin(chatSnapshot(current,[],context,{gathering,blocks:[{type:'speech',text:'合成'}]}));
+  };
+  const first=await inPerson(meeting);
+  await store.commit(first,[],{phase:'recovering',errorCode:'request_timeout'});
+  await assert.rejects(inPerson(meeting),/subject_generation_busy/);
+  const second=await inPerson({...meeting,id:uuid()});
+  await store.commit(second,[],{phase:'failed',errorCode:'generation_validation'});
+  await store.markRead(g.groupId,3);
+  const line={...utterance(),content_blocks:[{type:'speech',text:'合成'}],performance:{expression_state:'neutral',stage_motion:'none'}};
+  await store.commit(first,[line],{terminal:{...terminal(first,[line]),communication_channel:'in_person'}});
+  await store.commit(original,[utterance()],{terminal:terminal(original)});
+  const {groups:[room],messages}=await store.state(g.groupId);
+  assert.deepEqual(messages.map(m=>m.seq),[1,2,3,4,5]);
+  assert.deepEqual(messages.map(m=>m.roundSeq),[1,1,2,2,3]);
+  assert.equal(room.lastReadSeq,5);
+  assert.deepEqual(room.drafts.unreadCarry,[original.requestId+':0']);
+  assert.equal((await store.exportBackup()).messages.length,5);
+});
+
+test('a final rejection cannot be reopened by a late stream or failure callback',async()=>{
+  const {store,g}=await setup(),record=await begin(store,g);
+  await store.commit(record,[],{phase:'failed',errorCode:'generation_validation'});
+  await store.commit(record,[],{phase:'recovering',errorCode:'network_error'});
+  await store.commit(record,[utterance()],{terminal:terminal(record)});
+  const state=await store.state(g.groupId);
+  assert.equal(state.records[0].phase,'failed');assert.equal(state.messages.length,1);
+});
+
+test('a throttled lookup or mismatched rejection does not release an unknown paid result for retry',async t=>{
+  const {store,g}=await setup(),record=await begin(store,g),calls=[];
+  const errors=[
+    {code:'rate_limit_exceeded',stage:'generation_queue',request_id:record.requestId},
+    {code:'generation_validation',stage:'generation_validation',request_id:uuid()},
+    {code:'generation_validation',stage:'generation_validation',request_id:record.requestId},
+  ];
+  const client=new GroupClient(clientHost(store),{store,fetcher:async(_,options)=>{
+    calls.push(options);
+    return Response.json({detail:errors.shift()},{status:calls.length===1?429:422});
+  }});t.after(()=>client.close());await client.ready;
+  for(let i=0;i<2;i++){
+    await client.recover(record.requestId);
+    assert.equal(client.pendingChat(g.groupId)?.phase,'recovering');
+    await assert.rejects(client.send(g.groupId,input),/subject_generation_busy/);
+  }
+  await client.recover(record.requestId);
+  assert.equal(client.unresolved,false);
+  assert.equal((await store.state()).records[0].phase,'failed');
+  assert.equal(calls.length,3);
+  for(const call of calls){
+    assert.equal(call.headers['X-Snow-Recovery-Only'],'1');
+    assert.deepEqual(JSON.parse(call.body),record.snapshot.envelope);
+  }
+});
+
+test('an in-progress receipt yields the network after bounded lookups and leaves its prefix recoverable',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {store,g}=await setup(),calls=[],other=await store.create(group());
+  const record=await store.begin(chatSnapshot(g,[],{...context,v2:true},input));
+  const prefix={...terminal(record),protocol:'public-group-chat-v2',delivery_version:2,disposition:'partial',in_progress:true};
+  const client=new GroupClient(clientHost(store),{store,fetcher:async(_,options)=>{
+    calls.push(options);const d=JSON.parse(options.body).chat;
+    return new Response(eventStream(d.group_id===g.groupId?prefix:terminal({requestId:d.request_id,groupId:d.group_id})));
+  }});t.after(()=>client.close());await client.ready;
+  const checking=client.recover(record.requestId);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  await flush();
+  for(let i=0;i<6;i++){t.mock.timers.tick(5000);await flush();}
+  assert.equal(client.active,null);
+  await checking;
+  assert.equal(client.pendingChat(g.groupId)?.requestId,record.requestId);
+  assert.ok(calls.length>1&&calls.length<=4);
+  const count=calls.length;
+  assert.ok(calls.every(call=>call.headers['X-Snow-Recovery-Only']==='1'&&call.body===JSON.stringify(record.snapshot.envelope)));
+  await client.send(other.groupId,input);
+  assert.equal(calls.length,count+1);
+  prefix.in_progress=false;prefix.disposition='complete';
+  await client.recover(record.requestId);
+  const state=await store.state(g.groupId);
+  assert.equal(state.messages.length,2);assert.equal(state.records[0].phase,'committed');
+  assert.equal(calls.at(-1).headers['X-Snow-Recovery-Only'],'1');
+});
+
+test('a writer handoff during request preparation preserves the draft and never dispatches the retired request',async t=>{
+  const {store,g}=await setup();let calls=0;
+  const client=new GroupClient(clientHost(store,{context:()=>({...context,v2:true}),memoryContext:async()=>{
+    await client.writerChanged(false);await client.writerChanged(true);
+  }}),{store,fetcher:async()=>{calls++;throw TypeError('unexpected fetch');}});
+  t.after(()=>client.close());await client.ready;
+  await store.saveDraft(g.groupId,'text',{text:'synthetic draft'});
+  await assert.rejects(client.send(g.groupId,input),/history_busy/);
+  const state=await store.state();assert.equal(calls,0);assert.equal(state.records.length,0);
+  assert.equal(state.groups[0].drafts.text.text,'synthetic draft');
+});
+
+test('losing the failure write leaves a receipt to look up but no global transport lock',async t=>{
+  const {store,g}=await setup(),other=await store.create(group());
+  const client=new GroupClient(clientHost(store),{store,fetcher:async(_,options)=>{
+    const d=JSON.parse(options.body).chat;
+    if(d.group_id===g.groupId)throw TypeError('synthetic disconnect');
+    return new Response(eventStream(terminal({requestId:d.request_id,groupId:d.group_id})));
+  }});t.after(()=>client.close());await client.ready;
+  const commit=store.commit.bind(store);
+  store.commit=async()=>{store.commit=commit;throw Error('history_storage_required');};
+  await client.send(g.groupId,input);
+  assert.equal(client.pendingChat(g.groupId)?.phase,'pending');
+  assert.equal((await client.send(other.groupId,input)).disposition,'complete');
+  await assert.rejects(client.send(g.groupId,input),/subject_generation_busy/);
+});
+
 test('offline, timed-out and untyped HTTP failures preserve the original request until explicit credential-free recovery',async()=>{
   for(const failure of ['offline','timeout','http']){
     const{store,g}=await setup();let calls=0,paid=0,original,networkContext=context;

@@ -57,11 +57,13 @@ def test_early_exit_does_not_acknowledge_a_late_panel(visitor, site):
     me.scene_settled()
     page, held = me.page, []
     page.locator(CARD).wait_for()
+    # The page reads the build once by itself. That request must not take the place of the one below.
+    me.until("return performance.getEntriesByType('resource').some(item => item.name.includes('/public/v1/build-info'))")
     page.route("**/public/v1/build-info*", lambda route: held.append(route), times=1)
     try:
         with page.expect_request("**/public/v1/build-info*"):
             page.locator(CARD).click()
-        me.until("return !!document.querySelector('.pbody .loader')")
+        me.until("return document.querySelector('.pbody .loader')?.offsetHeight > 20")  # Seen, not only present.
         assert len(held) == 1
         me.run("host.go('home')")
         page.locator(CARD).wait_for()

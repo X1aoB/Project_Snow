@@ -5,6 +5,7 @@ import { MINUTE, delayMinutes, invitationTime, nextInvitation } from "/modules/p
 import { freeToWrite, whoMightWrite, letterHistory } from "/modules/letter-choices.mjs";
 
 const VISIT = "letters_visit_v1", PREFIX = "letter_request_v1:";
+const DEVICE = "project-snow-public:phone-letter-device:v1", HORIZON = 26 * 60 * MINUTE;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const valid = plan => typeof plan?.planId === "string" && uuid.test(plan.planId) &&
   Number.isSafeInteger(plan.at) && plan.at > 0;
@@ -12,6 +13,16 @@ const same = (a, b) => valid(a) && a.planId === b?.planId && a.at === b?.at;
 const wire = ({ planId, at }) => ({ v: 1, planId, at });
 const send = (type, detail) => window.dispatchEvent(new CustomEvent("snow:phone-letter-" + type, { detail }));
 const due = plan => plan.at <= Date.now() && Date.now() - plan.at <= 15 * MINUTE;
+// Scan actual instants so repeated and skipped wall-clock minutes follow
+// the same clock as delivery. Never replay the missed quiet-hour request.
+function nextAvailable(at, quiet) {
+  if (!quiet(at)) return at;
+  const limit = at + HORIZON;
+  for (let next = at - at % MINUTE + MINUTE; next <= limit; next += MINUTE) {
+    if (!quiet(next)) return next;
+  }
+  return null;
+}
 function trusted(cold) {
   return window.top === window && location.origin === "https://snow.xiaob.dev" &&
     !location.username && !location.password && !location.search &&
@@ -31,20 +42,49 @@ const reasons = new Set(["login", "consent", "line", "session", "quiet", "disabl
 const checkedRequest = (host, path, options) => host.v2(path, { ...options, redirect: "error" });
 const get = (host, path) => checkedRequest(host, path, { method: "GET", timeoutMs: 10000, cache: "no-store" });
 
-export async function installPhoneLetters(host, { cold = false, busy, run, idle, prepare = async () => true, durable = () => true }) {
+// Keep the model and verified relay name inside the trusted page. The
+// Android scheduler only receives a one-use answer for an opaque plan.
+async function askLocalCost(host, value, relay, valid) {
+  const [{ h, sheet }, { providerName }] = await Promise.all([import("/ui/dom.js"), import("/ui/line.js")]);
+  if (!valid()) return false;
+  const name = relay ? "中转站 · " + relay : providerName(host, value.provider);
+  return new Promise(resolve => {
+    let agreed = false;
+    const box = sheet({ title: "开启本机后台来信？", body: [
+      h("p", {}, "当前线路　", h("bdi", {}, name)),
+      h("p", {}, "当前型号　", h("bdi", {}, value.model)),
+      h("p", {}, "即使你关掉小吉终端，少女们也可能用这条线路给你写信。服务商可能按次或用量收费。只授权主动来信，系统通知另设。"),
+      h("p", {}, "本机会把与这位少女最近至多 6 条已完成的消息发给小吉终端，供写信参考。交给模型的每条正文最多 200 字。"),
+      h("p", {}, "任意连续 2 小时最多尝试 3 次，角色不重复，至少相隔 30 分钟。发起后即使失败或结果不明，也占用次数。免打扰期间不发，错过不补发。省电、断网或系统后台限制可能延迟或暂停来信。"),
+      h("p", {}, "许可持续到本机线路或登录失效。换线、换型号或退出后需重新确认。可随时在「手机通知与来信」关闭本机后台来信。")
+    ], foot: [
+      h("button.btn", { autofocus: true, onclick: () => box.close() }, "取消"),
+      h("button.btn.primary", { onclick: event => {
+        if (event.isTrusted && valid()) agreed = true;
+        box.close();
+      } }, "确认开启")
+    ], onclose: () => resolve(agreed) });
+  });
+}
+
+export async function installPhoneLetters(host, { cold = false, busy, run, idle, registering, prepare = async () => true, durable = () => true }) {
   if (!trusted(cold)) return;
   const { state, phoneLetters: tools } = host;
+  const modern = window.SnowPhone.accountLetters === true;
+  const localConsent = modern && window.SnowPhone.localLetterConsent === true;
   const read = key => host.storeGet("app_state", key);
   const quiet = at => invitationTime(state.featurePreferences, at).quiet;
   const scope = () => owner(state.account);
   const managed = () => Boolean(state.credential?.startsWith(host.constants.ACCOUNT_LINE));
   let stopped = false, wasHosted = false, lastReason = "";
+  let accountEnabled = false, accountPending = tools.accountActive === true;
   const sameLine = account => account?.line?.credential === state.credential && account.line.model === state.model &&
     account.line.provider === state.provider && account.line.expires_ms === state.credentialExpiresAt;
   const identity = () => ({ scope: scope(), session: state.account?.session_id, epoch: state.historyEpoch });
   const owns = record => record.session === state.account?.session_id && record.epoch === state.historyEpoch &&
     record.scope === scope();
-  const current = () => trusted(cold) && scope() && state.storageAvailable && tools.current() &&
+  const current = () => trusted(cold) && scope() && state.storageAvailable && !tools.accountActive && !accountEnabled &&
+    (tools.current() || cold && modern && !state.writerOwned && !managed() && typeof tools.refreshDay === "function") &&
     !state.config?.local_connected && !state.config?.offline_preview && !state.config?.simulated_review &&
     state.credential && state.credential !== host.constants.LOCAL_DEMO_SESSION && state.credentialExpiresAt > Date.now() &&
     state.config?.providers?.some(p => p.provider_id === state.provider) &&
@@ -57,7 +97,7 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
     value.model === state.model && value.credential === state.credential && value.retention === state.credentialRetention &&
     value.expires === state.credentialExpiresAt && value.reasoning_effort === tools.effort();
   let armed = null, task = null, transfer = null, revision = 0, closed = false, needsReady = true;
-  let confirmedChange = null, issuedHere = null;
+  let confirmedChange = null, issuedHere = null, confirming = null, consentEpoch = 0;
   function recoverable(grant) {
     if (!grant?.persistent || !navigator.locks?.request || !current()) return false;
     if (managed()) return grant.managed === true && hosted(state.config) && sameLine(state.account);
@@ -68,9 +108,26 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
         saved.retention === state.credentialRetention && saved.provider === state.provider && saved.model === state.model);
     } catch { return false; }
   }
+  // A random installation-local alias names this exact account, session,
+  // consent and saved line. Do not pass the binding through the bridge.
+  // Only the visible writer may create one. A cold worker can only match it.
+  function deviceAlias(grant, create = false) {
+    if (!modern || grant?.managed || !recoverable(grant)) return "";
+    try {
+      const saved = JSON.parse(host.localPreferences.getItem(DEVICE) || "null");
+      if (saved?.binding === grant.binding && saved.until === grant.expires && uuid.test(saved.id)) return saved.id;
+      if (create && !cold && state.writerOwned && host.foreground()) {
+        const id = crypto.randomUUID();
+        host.localPreferences.setItem(DEVICE, JSON.stringify({ id, binding: grant.binding, until: grant.expires }));
+        return deviceAlias(grant);
+      }
+    } catch { /* A storage failure cannot turn into background permission. */ }
+    return "";
+  }
   const details = (plan, grant) => ({ ...plan, recoverable: recoverable(grant), expiresAt: grant.expires,
     managed: grant.managed === true });
   const announce = plan => send("plan", { ...wire(plan), recoverable: plan.recoverable, expiresAt: plan.expiresAt,
+    ...(modern && plan.localGrant ? {localGrant:plan.localGrant} : {}),
     reason: plan.recoverable ? "ready" : "session" });
   function enabled(plan) {
     try { return trusted(cold) && window.SnowPhone.letterAllowed(plan.planId, plan.at) === true; }
@@ -97,6 +154,13 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
   }
   const client = createProactiveClient({
     phoneLetter: { cold, documentId: crypto.randomUUID(), line, allowed, account: () => state.account, managed,
+      local: localConsent, localStorage: host.localPreferences,
+      localAlias: () => {
+        try {
+          const saved = JSON.parse(host.localPreferences.getItem(DEVICE) || "null");
+          return typeof saved?.id === "string" ? saved.id : "";
+        } catch { return ""; }
+      },
       v2: (path, options) => checkedRequest(host, path, options),
       requestId: () => task.planId, binding: () => task.binding },
     letterScope: scope, storageForRetention: kind => kind === "tab" ? host.tabPreferences : host.localPreferences,
@@ -132,9 +196,12 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
     lastReason = status;
     send("plan", { v: 1, planId: "", at: 0, recoverable: false, expiresAt: 0, reason: status });
   }
-  async function publish(handshake = false) {
+  async function publish(handshake = false, approval = null) {
     if (task || transfer || closed || !trusted(cold)) return;
     needsReady ||= handshake;
+    // A native refresh may arrive while writing the newly approved plan.
+    // Join that handshake instead of invalidating the only writer's revision.
+    if (confirming && confirming !== approval) return;
     const seq = ++revision, context = identity();
     const live = () => seq === revision && !task && !closed && owns(context);
     const before = await read(VISIT);
@@ -143,30 +210,39 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
     // seed a missing, future check here. Never run a letter or touch a claim.
     const seed = !cold && confirmedChange && owns(confirmedChange) && host.foreground() &&
       navigator.onLine && state.writerOwned && !before?.phone && !before?.nextAt;
-    const at = seed ? nextInvitation(before) : before?.nextAt;
+    let at = seed ? nextInvitation(before) : before?.nextAt;
     let grant = current() && (at || armed) ? await client.inspectLetter() : null;
     if (!live()) return;
     if (grant?.managed) wasHosted = true;
     if (seed && !recoverable(grant) || managed() && wasHosted && !grant?.managed) grant = null;
+    const local = modern && !grant?.managed && recoverable(grant);
+    const alias = local ? deviceAlias(grant, true) : "";
+    if (local && !alias) grant = null;
+    const scheduled = alias && Number.isSafeInteger(at) && at > Date.now() ? nextAvailable(at, quiet) : at;
+    const move = scheduled !== at && !cold && host.foreground();
+    if (move) at = scheduled;
+    const repair = alias && cold && at <= Date.now();
     let next;
     if (grant && current() && (cold || state.writerOwned) && Number.isSafeInteger(at) &&
-        at >= Date.now() - 15 * MINUTE && at <= Date.now() + 130 * MINUTE &&
-        grant.expires > at && !quiet(at) && !quiet()) {
+        (repair || at >= Date.now() - 15 * MINUTE) && at <= Date.now() + (alias ? HORIZON : 130 * MINUTE) &&
+        grant.expires > at && (repair || !quiet(at) && (alias || !quiet()))) {
       const existing = before?.phone;
       const prior = grant.managed ? confirmedChange && owns(confirmedChange) :
-        issuedHere && owns(issuedHere) && same(issuedHere, existing);
-      if (valid(existing) && existing.at === at && existing.binding === grant.binding) next = existing;
+        confirming?.approved && owns(confirming) || issuedHere && owns(issuedHere) && same(issuedHere, existing);
+      if (valid(existing) && existing.at === at && existing.binding === grant.binding &&
+          (!alias || existing.localGrant === alias)) next = existing;
       // Explicit consent can arrive after this page planned the same future
       // check under its initial grant. Never rebind an old document's tab
       // consent, a due alarm, or any request which might already have cost.
-      else if (!cold && at > Date.now() && (!existing || host.foreground() && prior && valid(existing) &&
-          existing.at === at && !await read(PREFIX + existing.planId))) {
+      else if (!cold && at > Date.now() && (!existing || host.foreground() && valid(existing) &&
+          (prior && existing.at === at || alias && existing.binding === grant.binding &&
+            (move || !existing.localGrant && existing.at === at)) && !await read(PREFIX + existing.planId))) {
         const latest = await read(VISIT);
         if (latest?.nextAt !== before?.nextAt || latest?.phone?.planId !== existing?.planId || !live() ||
             at <= Date.now() || !current() || !state.writerOwned) return;
         const save = async () => {
-          if (seed && (!host.foreground() || !navigator.onLine || !recoverable(grant) || quiet(at) || quiet())) return;
-          next = { planId: crypto.randomUUID(), at, binding: grant.binding };
+          if (seed && (!host.foreground() || !navigator.onLine || !recoverable(grant) || quiet(at) || !alias && quiet())) return;
+          next = { planId: crypto.randomUUID(), at, binding: grant.binding, ...(alias ? {localGrant:alias} : {}) };
           issuedHere = { ...context, ...wire(next) };
           await host.saveFeatureState(VISIT, { ...before, nextAt: at, phone: next });
         };
@@ -174,7 +250,7 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
         if (!next || !live()) return;
         const confirmed = await client.inspectLetter();
         if (!live()) return;
-        if (confirmed?.binding !== grant.binding || !state.writerOwned || !current() || quiet(at) || quiet()) next = null;
+        if (confirmed?.binding !== grant.binding || !state.writerOwned || !current() || quiet(at) || !alias && quiet()) next = null;
       }
     }
     if (!live()) return;
@@ -196,35 +272,49 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
       cancel(reason(at, grant), certain);
     }
     if (next && (changed || handshake) && !task) announce(next);
-    if (next && seed) host.emit("letter-planned", { nextAt: at });
+    if (next && (seed || move)) host.emit("letter-planned", { nextAt: at });
   }
   async function advance(at) {
     const live = () => !closed && task.revision === revision && owns(task) && state.writerOwned &&
-      current() && !quiet() && enabled(task);
+      current() && (!quiet() || task.localGrant) && (enabled(task) || repairing(task));
     if (!live() || !same(task, (await read(VISIT))?.phone)) return;
     const grant = await client.inspectLetter();
     if (grant?.binding !== task.binding || !live()) return;
-    const phone = grant.expires > at && at <= Date.now() + 130 * MINUTE && !quiet(at)
-      ? { at, planId: crypto.randomUUID(), binding: grant.binding } : null;
+    if (task.localGrant) {
+      if (deviceAlias(grant) !== task.localGrant) return;
+      at = nextAvailable(at, quiet);
+      if (!at) return;
+    }
+    const phone = grant.expires > at && at <= Date.now() + (task.localGrant ? HORIZON : 130 * MINUTE) && !quiet(at)
+      ? { at, planId: crypto.randomUUID(), binding: grant.binding,
+        ...(task.localGrant ? {localGrant:task.localGrant} : {}) } : null;
     await host.saveFeatureState(VISIT, { nextAt: at, ...(phone && { phone }) });
     if (!live() || (await client.inspectLetter())?.binding !== task.binding || !live()) return;
     if (phone && (quiet(at) || at <= Date.now())) return;
     armed = phone && details(phone, grant);
     host.emit("letter-planned", { nextAt: at });
   }
+  function repairing(plan) {
+    return !!plan.localGrant && window.SnowPhone?.rescheduleLetter?.(plan.planId, plan.at) === true;
+  }
   async function check() {
     if (!state.writerOwned || busy()) return "busy";
-    if (!due(task)) return "expired";
-    if (!enabled(task) || !navigator.onLine || !await prepare()) return "unavailable";
-    if (quiet() || quiet(task.at)) return "skipped";
+    if (!due(task) && !repairing(task)) return "expired";
+    if (!(enabled(task) || repairing(task)) || !navigator.onLine || !await prepare()) return "unavailable";
+    if (!task.localGrant && (quiet() || quiet(task.at))) return "skipped";
     const visit = await read(VISIT);
     if (!same(task, visit?.phone) || visit.nextAt !== task.at || visit.phone.binding !== task.binding) return "expired";
     const account = await get(host, "/account");
     if (!owner(account) || owner(account) !== scope() || task.session !== account.session_id) return "unavailable";
     if (managed() && !sameLine(account)) return "unavailable";
     const grant = await client.inspectLetter();
-    if (!grant || grant.binding !== task.binding) return "unavailable";
+    if (!grant || grant.binding !== task.binding || task.localGrant && deviceAlias(grant) !== task.localGrant) return "unavailable";
     task.expires = grant.expires;
+    if (repairing(task) || task.localGrant && (quiet() || quiet(task.at))) {
+      if (await read(PREFIX + task.planId)) return "unknown";
+      await advance(Date.now() + delayMinutes(6, 12));
+      return "skipped";
+    }
     if (!allowed()) return "unavailable";
     const prior = await read(PREFIX + task.planId);
     let result;
@@ -271,7 +361,8 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
       // Android can destroy a cold WebView synchronously upon receiving the result.
       if (status !== "unknown" && armed) {
         if (!same(finished, armed)) {
-          if (finished.revision === revision && current() && enabled(finished) && !quiet() && !quiet(armed.at))
+          if (finished.revision === revision && current() && (enabled(finished) || repairing(finished)) &&
+              (!quiet() || armed.localGrant) && !quiet(armed.at))
             announce(armed);
           else armed = null;
         }
@@ -280,7 +371,86 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
       if (owns(finished) && !needsReady) send("result", { ...wire(finished), status });
     });
   }
-  const sync = () => { void publish(true).catch(() => {}); };
+  function forgetLocal(close = null) {
+    if (!localConsent || cold) return;
+    consentEpoch++;
+    let result;
+    try { result = client.revokeLocal(close); } catch { result = null; }
+    host.localPreferences.removeItem(DEVICE);
+    return result;
+  }
+  const closeState = value => value?.state === "revoked" || value === true ? { state: "revoked" } :
+    value?.state === "mismatch" ? { state: "mismatch" } : { state: "pending" };
+  async function decideLocal(on, close = null) {
+    if (cold || !localConsent || !trusted(false)) return false;
+    if (!on) {
+      if (close) {
+        const grant = await client.inspectLetter();
+        const alias = deviceAlias(grant);
+        if (!alias || typeof close.binding !== "string") return { state: "mismatch" };
+        const bytes = new TextEncoder().encode(alias);
+        const raw = await crypto.subtle.digest("SHA-256", bytes);
+        const binding = [...new Uint8Array(raw)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+        if (binding !== close.binding) return { state: "mismatch" };
+        close = { ...close, alias, model_session_id: grant.model_session_id };
+      }
+      let result;
+      try { result = await forgetLocal(close); } catch { result = null; }
+      cancel("consent", true);
+      return closeState(result);
+    }
+    if (confirming || !host.foreground() || !state.writerOwned || managed() || !current() ||
+        !state.model || !recoverable({persistent:true}) || task || transfer || !navigator.onLine ||
+        state.config.proactive_messages?.letters?.local_notice_version !== "phone-local-cost-1") return false;
+    const value = line(), relay = value.provider === host.constants.RELAY_PROVIDER ? state.relayHost : "";
+    if (value.provider === host.constants.RELAY_PROVIDER && (!relay || new URL(state.relayBase).hostname !== relay)) return false;
+    const ctx = confirming = { ...identity(), epochAtStart: consentEpoch };
+    const validNow = () => !closed && !task && !transfer && ctx.epochAtStart === consentEpoch && owns(ctx) &&
+      host.foreground() && navigator.onLine && state.writerOwned && matches(value) && recoverable({persistent:true}) &&
+      (!relay || state.relayHost === relay);
+    let success = false;
+    registering?.(true);
+    try {
+      const challenge = await client.prepareLocal(value, validNow);
+      if (!challenge || !validNow()) return false;
+      if (!await askLocalCost(host, value, relay, validNow)) return { cancelled:true };
+      // A foreground schedule read may overlap opening this non-billable
+      // sheet. Keep new authorization and alarm writes exclusive.
+      if (!validNow() || !idle() || !await client.confirmLocal(value, () => idle() && validNow(), challenge))
+        return false;
+      ctx.approved = true;
+      confirmedChange = ctx;
+      await publish(true, ctx);
+      if (!validNow() || !armed?.localGrant || armed.at <= Date.now()) return false;
+      const grant = await client.inspectLetter();
+      if (!validNow() || !armed || armed.binding !== grant?.binding || deviceAlias(grant) !== armed.localGrant) return false;
+      success = true;
+      return { ...wire(armed), localGrant: armed.localGrant };
+    } catch {
+      // An interrupted acceptance is never a reason to try issuing it again.
+      return false;
+    } finally {
+      confirming = null;
+      registering?.(false);
+      if (ctx.approved && !success && ctx.epochAtStart === consentEpoch && owns(ctx)) {
+        forgetLocal();
+        cancel("consent", true);
+      }
+      // A dropped dialog or late sync still needs a projection. Never
+      // issue consent, a model request or a second alarm from that refresh.
+      if (needsReady) void publish(true).catch(() => {});
+    }
+  }
+  const retryClose = () => {
+    if (localConsent && !cold && !closed && !confirming && navigator.onLine && state.writerOwned)
+      void client.pendingClose();
+  };
+  const register = () => {
+    retryClose();
+    if (localConsent && !cold) window.SnowPhone.registerLocalLetter?.(decideLocal);
+  };
+  register();
+  const sync = () => { register(); void publish(true).catch(() => {}); };
   window.addEventListener("snow:phone-letter-request", request);
   window.addEventListener("snow:phone-sync", sync);
   window.addEventListener("pagehide", event => { if (!event.persisted) closed = true; });
@@ -300,7 +470,7 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
       const visit = await read(VISIT), grant = await client.inspectLetter();
       return recoverable(grant) && grant.binding === ctx.binding && visit?.phone?.binding === ctx.binding &&
         same(ctx, visit.phone) && visit.nextAt === ctx.at && ctx.at >= Date.now() - 15 * MINUTE &&
-        !quiet(ctx.at) && !quiet() && eligible(ctx);
+        !quiet(ctx.at) && (!quiet() || ctx.localGrant) && eligible(ctx);
     };
     async function restore(ctx, signal) {
       const active = () => !closed && !signal.aborted && owns(ctx) && !state.changingAccount && state.storageAvailable;
@@ -422,17 +592,37 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
     window.addEventListener("snow:phone-letter-return", event => {
       if (event.detail?.v === 1 && Object.keys(event.detail).length === 1 && trusted(false)) back();
     });
+    window.addEventListener("online", retryClose);
+    window.addEventListener("snow:resume", retryClose);
     window.addEventListener("snow:resume", back);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); else back(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); else { retryClose(); back(); } });
     const update = () => {
       if (!current()) cancel();
       if (!task) void publish().catch(() => {});
     };
+    host.on("account-letters-changed", info => {
+      // The host keeps a separate, conservative guard until its status GET
+      // settles. An initial "disabled" projection cannot clear that guard.
+      // A scope handshake also republishes the same account projection.
+      // Invalidating it here would swallow the new deadline before announce().
+      const enabled = info?.enabled === true, pending = tools.accountActive === true;
+      if (accountEnabled === enabled && accountPending === pending) return;
+      accountEnabled = enabled;
+      accountPending = pending;
+      if (accountEnabled) {
+        forgetLocal();
+        host.localPreferences.removeItem(DEVICE);
+        cancel("disabled", true);
+      } else update();
+    });
     let session = state.account?.session_id;
     host.on("account-changed", info => {
       if (transfer && (!owns(transfer) || info?.signedIn === false)) retire();
       if (session !== state.account?.session_id) {
+        forgetLocal();
         session = state.account?.session_id;
+        accountEnabled = false;
+        accountPending = tools.accountActive === true;
         needsReady = true; // The native scope has been reset, including the old handshake.
         lastReason = "";
         stopped = wasHosted = false;
@@ -454,17 +644,25 @@ export async function installPhoneLetters(host, { cold = false, busy, run, idle,
       confirmedChange = issuedHere = null;
       // Selecting a model finishes line setup. The ordinary consent callback
       // can now fill an empty deadline, but only after persistence is verified.
+      if (modern && name === "line-changed") {
+        forgetLocal();
+        host.localPreferences.removeItem(DEVICE);
+      }
       if (name === "line-changed" && host.foreground() && !managed() && state.credential && state.model &&
           state.credentialRetention !== "tab" && state.provider !== host.constants.SUBSCRIPTION_PROVIDER)
         confirmedChange = identity();
-      cancel(name === "line-changed" ? "line" : "session");
+      cancel(name === "line-changed" ? "line" : "session", localConsent && name === "line-changed");
       update();
     });
     let policy = "";
     const preferences = () => {
       const next = JSON.stringify([state.featurePreferences?.proactivePreferences?.enabled,
         state.featurePreferences?.viewPreferences?.quietHours, tools.current()]);
-      if (policy !== next) { policy = next; update(); }
+      if (policy !== next) {
+        policy = next;
+        if (state.featurePreferences?.proactivePreferences?.enabled === false) forgetLocal();
+        update();
+      }
     };
     for (const name of ["preferences-changed", "world-changed"]) host.on(name, preferences);
     host.on("proactive-changed", () => { if (!armed?.managed || !current()) update(); });
@@ -531,13 +729,19 @@ export async function startLetterWorker(host, { takeBootRequest, writer, databas
     state.worldPackage = (await read("world"))?.statePackage || "";
     state.dayContinuityPreference = (await read("preferences"))?.dayContinuityPreference === "continue_previous"
       ? "continue_previous" : "start_today";
-    return state.storageAvailable && host.phoneLetters.current();
+    if (!state.storageAvailable) return false;
+    if (host.phoneLetters.current()) return true;
+    // A stale signed day may be inspected but never used to generate.
+    // Refresh only after acquiring the writer and verifying this account.
+    return !managed && window.SnowPhone.accountLetters === true && typeof host.phoneLetters.refreshDay === "function";
   }
   if (!await restore()) return;
   await installPhoneLetters(host, {
     cold: true, durable, busy: () => host.busy(),
     async prepare() {
       if (!await restore() || (await findSpace(account)).name !== space.name) return false;
+      if (!host.phoneLetters.current() && (!state.writerOwned || !durable() ||
+          !await host.phoneLetters.refreshDay() || !host.phoneLetters.current())) return false;
       state.threads.clear();
       await Promise.all(state.characters.map(c => host.dbGetThread(c.character_id, 1)));
       return state.storageAvailable;

@@ -32,5 +32,4 @@ __pycache__/
 /scripts/voicepay_preview/
 /scripts/serve_voicepay_preview.py
 /scripts/check_voicepay_browser.py
-/scripts/check_voice_v1_mutations.py
 /scripts/prepare_voicepay_candidate.py

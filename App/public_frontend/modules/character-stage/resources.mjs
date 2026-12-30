@@ -1,4 +1,5 @@
 import { PreparationWork } from './preparation.mjs';
+import { ios } from '../native-ios.mjs';
 import { parseAssetJson } from './parse-json.mjs';
 const HASH = /^[a-f0-9]{64}$/;
 export async function sha256(bytes) {
@@ -15,6 +16,23 @@ export function assetURL(root, path) {
 export async function verifiedBytes(root, file, signal, { fetcher = fetch, timeout = 12000 } = {}) {
   if (!file || !HASH.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes > 16 * 1024 * 1024) throw Error('stage_asset_descriptor');
   const url = assetURL(root, file.path);
+  // Never trust bytes merely because they came from the installed bundle.
+  // A stale or corrupt copy gets the same size + hash checks as the network.
+  if (ios.available && fetcher === fetch && new URL(url).origin === location.origin && !signal?.aborted) {
+    const path = new URL(url).pathname;
+    const bundle = async (_, { signal: request }) => {
+      const stopped = new Promise((_, reject) => {
+        const stop = () => reject(new DOMException('Aborted', 'AbortError'));
+        if (request.aborted) stop();
+        else request.addEventListener('abort', stop, { once: true });
+      });
+      const local = await Promise.race([ios.asset(path), stopped]);
+      if (!local) throw Error('stage_asset_missing');
+      return local;
+    };
+    try { return await verifiedBytes(root, file, signal, { fetcher: bundle, timeout }); }
+    catch (error) { if (signal?.aborted) throw error; }
+  }
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });

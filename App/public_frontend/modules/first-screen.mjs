@@ -1,6 +1,7 @@
 // This small module can run while the main application is downloading.
 // It may read public catalogues and warm static code, never accounts, local
 // records or a provider. The app consumes each early promise at most once.
+import "/modules/compatibility.mjs";
 import { createHttpClient } from "/modules/runtime.js";
 import { loadOptionalModule, loadStyles } from "/ui/dom.js";
 

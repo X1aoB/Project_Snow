@@ -699,6 +699,24 @@ class DialogueV2RealGenerationStackTests(TestCase):
         return asyncio.run(self.fixture.service.chat(self.fixture.request(message, **kwargs),
             self.fixture.subject, PROVIDERS["openai"], "synthetic-key", gate_reserved=True))
 
+    def test_trusted_look_reaches_the_model_in_text_and_in_person(self):
+        from tests.worn_look_fixtures import selections
+        self.mvp._style_index_cache = {}
+        look = selections(self.fixture.character.character_id).looks["look-test-0"]
+        for channel in ("text", "in_person"):
+            request = self.fixture.request("我们继续聊。", channel=channel)
+            self.assertNotIn("look_id", request.model_dump(mode="json"))
+            result = asyncio.run(self.fixture.service.chat(
+                request.model_copy(update={"look_id": "look-test-0"}), self.fixture.subject,
+                PROVIDERS["openai"], "synthetic-key", gate_reserved=True, worn_look=look))
+            self.assertEqual(result["terminal_error"], "")
+            self.assertIn(look.note(), self.mvp._call_model.call_args.args[0])
+            self.assertNotIn("look-test-", self.mvp._call_model.call_args.args[0])
+            style = self.mvp.retrieve.call_args.kwargs["style_context"]
+            self.assertEqual((style["armor_name"], style["costume_name"]), (look.armor, look.title))
+            self.mvp._resolve_style_context.assert_not_called()
+        self.assertEqual(self.mvp._call_model.call_count, 2)
+
     def test_structured_acceptance_survives_real_mvp_validation_with_one_call(self):
         result = self.run_chat("一起去公园吧。")
         self.assertEqual(result["terminal_error"], "")

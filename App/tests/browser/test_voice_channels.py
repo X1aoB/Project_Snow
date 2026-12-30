@@ -26,9 +26,16 @@ def test_leave_after_recording_an_inline_game_stops_manual_playback(room, site):
     me.page.locator("#arrival-curtain").wait_for(state="hidden")
     me.until("return !host.busy()")
     me.say("演示")
-    me.until("return host.currentThread().messages.some(m => m.voiceProof) && !host.busy()")
-    me.run("""await projectSnowVoice.finished();
-        window.saved = host.currentThread().messages.findLast(m => m.role === 'assistant' && m.voiceProof)""")
+    # The arrival greeting already has a voice proof. While the send is
+    # awaiting local storage the host can still be idle with just that greeting.
+    me.until("""const rows = host.currentThread().messages;
+        const sent = rows.findLast(m => m.role === 'user');
+        const reply = rows.findLast(m => m.role === 'assistant');
+        if (!sent?.requestId || sent.status !== 'sent' || reply?.requestId !== sent.requestId ||
+            reply.status !== 'sent' || !reply.voiceProof || host.busy()) return false;
+        window.saved = reply;
+        return true""")
+    me.run("await projectSnowVoice.finished()")
     me.page.locator("#message-input").fill("保留")
     game = open_truth(me.page, face=True)
     game.locator("textarea").fill("测试")

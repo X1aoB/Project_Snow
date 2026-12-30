@@ -376,12 +376,19 @@ export function floorPlan(host, names, places, { scenery, at = "", events = new 
       return h("div.map-visitor", { dataset: { located: focus === id } }, node,
         call("msg","发消息",scenery.message), call("pin","去见她",scenery.visit));
     }));
+    // The old engines have no :has(), so the layout is told what the panel holds.
+    const event = events.has(key);
+    if (actions.length) inspector.dataset.links = actions.length;
+    else delete inspector.dataset.links;
+    inspector.toggleAttribute("data-date", destinations.has(key));
+    inspector.toggleAttribute("data-event", event);
+    inspector.closest("dialog")?.toggleAttribute("data-event", event);
     inspector.replaceChildren(
       h("header", {}, h("div", {}, h("small", {}, code), h("h3", {}, key === "generic" ? "基地外" : names[key])),
         people.length ? h("span", { role:"status" }, `${people.length} 人在这里`)
           : h("span", {}, `当前 · ${host.periodNames[host.currentPeriod()]}`)),
       ...(actions.length ? [h("div.room-landscape", {}, actions)] : []),
-      ...(events.has(key) ? [h("button.zone-open", { onclick: () => encounter(events.get(key)) }, icon("star", true),
+      ...(event ? [h("button.zone-open", { onclick: () => encounter(events.get(key)) }, icon("star", true),
         h("span", {}, h("small", {}, "偶遇 · " + host.characterById(events.get(key).cid).display_name), h("b", {}, events.get(key).title)), icon("chev"))] : []),
       people.length ? deck : vacantRoom(key, names[key], scenery));
     host.bindAvatarImages(inspector);

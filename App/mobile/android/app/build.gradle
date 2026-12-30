@@ -1,0 +1,161 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Only the public, computer-specific certificate is supplied at build time.
+// Restrict the resource set to a generated directory containing exactly this file.
+def phoneUsbRes = providers.gradleProperty('phoneUsbRes').orNull
+def entryScreens = providers.gradleProperty('entryScreens').orNull == 'true'
+def phonePack = providers.gradleProperty('phonePack').orNull
+def developmentIndex = providers.gradleProperty('developmentIndex').orNull
+def frontEntry = ''
+if (phonePack != null) {
+    def receipt = new File(file(phonePack), 'pack.json')
+    def index = new groovy.json.JsonSlurper().parse(receipt)
+    frontEntry = index.entry
+    def original = index
+    def baseline = 'ba78f4b717f1f3ede1652c13370d3abc8d6cdbc288916be3eaf0d3fdaf995ed5'
+    def checksum = java.security.MessageDigest.getInstance('SHA-256').digest(receipt.bytes).encodeHex().toString()
+    if (checksum != (developmentIndex ?: baseline)) throw new GradleException('Unexpected resident pack digest')
+    if (developmentIndex != null) {
+        original = index.public200
+        if (original?.index != baseline || !(index.source ==~ /[0-9a-f]{40}/) ||
+                !(frontEntry ==~ /\/app\.[a-f0-9]{16}\.js/) ||
+                !index.files[frontEntry]?.startsWith(frontEntry.substring(5,21)) || frontEntry == original.entry) {
+            throw new GradleException('Invalid development entry')
+        }
+    }
+    if (original.entry != '/app.d5b4db52fe7918f4.js' ||
+            original.source != '00b14ed336e6a7449b142e719e3bcb8c6cd5fe2c' ||
+            index.files[original.entry] != 'd5b4db52fe7918f416e93476f304d08c5368dbad82e1ae5df4d33e88dfa7deef' ||
+            index.public146?.entry != '/app.877248a1b7e045cb.js' ||
+            index.public146?.source != 'ca04105c28056e68367481be02f99f7afd0e835c' ||
+            index.files[index.public146.entry] != '877248a1b7e045cbbc29e21c5433417c93c7fd9411c29f339d38fe7f88684252' ||
+            index.prior?.entry != '/app.6d125ef8d8ea621e.js' || index.prior?.source != '848a569983fad62826f34901a39f476341fd55ce' ||
+            index.files[index.prior.entry] != '6d125ef8d8ea621eb34ea38b8a5281132ae08366217403ab94864e99aabbb725' ||
+            index.rollback?.entry != '/app.178ff6c66ed461f7.js' ||
+            index.deployed?.entry != '/app.42718b24e5de1fbb.js' || !index.files.containsKey(index.deployed.entry) ||
+            index.legacy?.entry != '/app.5de4ad2374527506.js' || !index.files.containsKey(index.legacy.entry) ||
+            !index.files.containsKey(frontEntry) || !index.files.containsKey(index.rollback.entry)) {
+        throw new GradleException('Invalid resident front-end entry')
+    }
+} else if (developmentIndex != null) throw new GradleException('An exact development pack is required')
+if (phoneUsbRes != null) {
+    def dir = file(phoneUsbRes)
+    if (!dir.isDirectory() || fileTree(dir).files != [new File(dir, 'raw/usb_host.der')] as Set ||
+            !new File(dir, 'raw/usb_host.der').isFile()) {
+        throw new GradleException('Expected only raw/usb_host.der in phoneUsbRes')
+    }
+    def cert = new File(dir, 'raw/usb_host.der').bytes
+    def publicHost = java.security.cert.CertificateFactory.getInstance('X.509')
+            .generateCertificate(new ByteArrayInputStream(cert))
+    if (!Arrays.equals(cert, publicHost.encoded) || publicHost.basicConstraints >= 0 ||
+            !publicHost.subjectAlternativeNames.any { it[0] == 2 && it[1] == 'localhost' }) {
+        throw new GradleException('A public localhost leaf certificate is required')
+    }
+    publicHost.checkValidity()
+}
+
+android {
+    namespace 'com.projectsnow.mobile'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.projectsnow.mobile'
+        minSdk 29
+        targetSdk 36
+        versionCode 13
+        versionName '2.1.0-internal.13'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        release {
+            // Signed offline using the Windows user's private release keystore.
+            debuggable false
+            buildConfigField 'String', 'PACK_ENTRY', '"' + frontEntry + '"'
+            buildConfigField 'String', 'SNOW_ORIGIN', '"https://snow.xiaob.dev"'
+        }
+        debug {
+            applicationIdSuffix '.internal'
+            buildConfigField 'String', 'SNOW_ORIGIN', '"http://localhost:8916"'
+        }
+        usb {
+            initWith release
+            applicationIdSuffix '.usb'
+            signingConfig signingConfigs.debug
+            debuggable false
+            matchingFallbacks = ['release']
+            buildConfigField 'String', 'SNOW_ORIGIN', '"https://localhost:8926"'
+        }
+        online {
+            initWith release
+            applicationIdSuffix '.online'
+            signingConfig signingConfigs.debug
+            debuggable false
+            matchingFallbacks = ['release']
+            buildConfigField 'String', 'SNOW_ORIGIN', '"https://snow.xiaob.dev"'
+        }
+    }
+    ['debug', 'usb', 'online'].each { sourceSets.getByName(it).java.srcDir('src/noAccess/java') }
+    if (entryScreens) {
+        testOptions.unitTests.includeAndroidResources = true
+        sourceSets.testRelease.java.srcDir('src/entryScreens/java')
+    }
+    if (phoneUsbRes != null) sourceSets.usb.res.srcDir(phoneUsbRes)
+    if (phonePack != null) sourceSets.release.assets.srcDir(file(phonePack))
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// A normal developer build never produces the distribution variant.
+def personalRelease = providers.gradleProperty('personalRelease').orNull == 'true'
+androidComponents.beforeVariants(androidComponents.selector().withBuildType('release')) {
+    it.enable = personalRelease
+}
+androidComponents.beforeVariants(androidComponents.selector().withBuildType('usb')) {
+    if (phoneUsbRes == null) it.enable = false
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    if (variant.buildType == 'release') {
+        variant.outputs.each {
+            it.versionCode.set(13)
+            it.versionName.set("2.1.0")
+        }
+    }
+    if (variant.buildType in ['usb', 'online']) {
+        variant.outputs.each {
+            it.versionCode.set(13)
+            it.versionName.set("2.1.0-" + variant.buildType + ".13")
+        }
+    }
+}
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.18.0'
+    implementation 'androidx.activity:activity-ktx:1.13.0'
+    testImplementation 'junit:junit:4.13.2'
+    if (entryScreens) {
+        testReleaseImplementation 'org.robolectric:robolectric:4.17'
+    }
+}
+if (entryScreens) {
+    tasks.withType(Test).matching { it.name == "testReleaseUnitTest" }.configureEach {
+        // Robolectric's API 36+ file descriptor implementation runs only in this test JVM.
+        jvmArgs '--add-exports=java.base/jdk.internal.access=ALL-UNNAMED', '--enable-native-access=ALL-UNNAMED'
+        systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        if (providers.gradleProperty('androidJars').isPresent()) {
+            systemProperty 'robolectric.dependency.dir', providers.gradleProperty('androidJars').get()
+        }
+    }
+}

@@ -80,8 +80,11 @@ export function speechTimeline(stop, schedule = globalThis) {
   return {
     ready,
     start(context, at, seconds) { if (!closed) { clear(); audio = context; start = at; duration = seconds; announce(true); } },
-    finish, skip,
+    // The clip is decoded, but iOS requires a gesture before it can play.
+    // The player's continue/skip buttons now own this wait, not the provider timer.
+    hold: clear, finish, skip,
     get done() { return closed; },
+    get started() { return Boolean(audio); },
     get waiting() { return !audio && !closed; },
     offset(text) {
       if (closed) return text.length;

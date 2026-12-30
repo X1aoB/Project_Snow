@@ -1,6 +1,7 @@
 // 资料卡：照片、档案（全名、生日、身高、装甲，来自审过的角色事实卡）、她此刻在做什么、她的声音、约定、手账、共同的群。
 // 「一起去」不放在这里：它是聊天里的事，在聊天顶上。
 import { hasVoice } from "/ui/voice-access.js";
+import { setImage } from "/modules/native-ios.mjs";
 import { h, icon, loadOptionalModule, toast, sheet, loadStyles, loadHandwriting, clock, dayLabel } from "/ui/dom.js";
 import { box, face, photo } from "/ui/parts.js";
 import { loadFeed, daysUntil } from "/ui/feed.js";
@@ -94,7 +95,7 @@ function armorCard(host, character) {
       if (!item) return h("li", {}, h("span", {}, name));
       const image = h("img", { alt:"", loading:"lazy", decoding:"async" });
       image.onerror = () => image.remove();
-      image.src = wardrobe.image(item, true);
+      void setImage(image, wardrobe.image(item, true));
       return h("li", {}, h("button", { dataset: { equipped: String(current?.armor === name) },
         "aria-label": `试穿${name}`, onclick: () => void host.openWardrobe(character, item) }, image,
         h("span", {}, h("b", {}, name), choices.length > 1 && h("small", {}, `含 ${choices.length - 1} 款时装`))));

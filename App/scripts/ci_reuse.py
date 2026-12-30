@@ -7,12 +7,13 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 
-# Only tree-local checks. Security scans the commit range. Publishing, image
-# equivalence, current CVEs and production health have independent evidence.
-REUSABLE = {"contracts", "ui", "data", "deploy", "egress-proxy",
-            "full-validation", "postgres-contracts", "frontend-contracts", "desktop-smoke"}
+if __package__:
+    from .ci_release_gate import BROWSER_PARTS, REUSABLE
+else:
+    from ci_release_gate import BROWSER_PARTS, REUSABLE
 
 
 def successful_jobs(run: dict, jobs: list[dict], tree: str, pr: dict, repo: str) -> list[str]:
@@ -21,6 +22,10 @@ def successful_jobs(run: dict, jobs: list[dict], tree: str, pr: dict, repo: str)
             and run["conclusion"] == "success" and run["path"] == ".github/workflows/ci.yml"
             and run["head_sha"] == pr["head"]["sha"] and run["head_repository"]["full_name"] == repo
             and (not run["pull_requests"] or any(row["number"] == pr["number"] for row in run["pull_requests"]))):
+        return []
+    expected = set(BROWSER_PARTS)
+    names = Counter(j["name"] for j in jobs)
+    if any(names[name] > 1 for name in REUSABLE | expected | {"changes", "gate"}):
         return []
     passed = {j["name"] for j in jobs if j["conclusion"] == "success"}
     measured = any(
@@ -33,8 +38,7 @@ def successful_jobs(run: dict, jobs: list[dict], tree: str, pr: dict, repo: str)
     # Do not accept a partial matrix (or a successful rerun of just one
     # shard) as the whole browser suite. UI covers the first-screen budget too.
     passed.discard("ui")
-    expected = {f"browser-{n}" for n in (1, 2, 3)}
-    if expected <= passed and all(j["conclusion"] == "success" for j in jobs if j["name"] in expected):
+    if expected <= passed:
         passed.add("ui")
     return sorted(REUSABLE & passed)
 
@@ -48,8 +52,11 @@ def lookup(repo: str, commit: str, tree: str, get) -> list[str]:
         runs = get(f"repos/{repo}/actions/workflows/ci.yml/runs?event=pull_request&status=success"
                    f"&head_sha={pr['head']['sha']}&per_page=100")["workflow_runs"]
         for run in runs:
-            jobs = get(f"repos/{repo}/actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs"
-                       "?per_page=100")["jobs"]
+            receipt = get(f"repos/{repo}/actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs"
+                          "?per_page=100")
+            jobs = receipt["jobs"]
+            if not isinstance(jobs, list) or len(jobs) != receipt["total_count"]:
+                continue
             usable = successful_jobs(run, jobs, tree, pr, repo)
             if usable:
                 return usable

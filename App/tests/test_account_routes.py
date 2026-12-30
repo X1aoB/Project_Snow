@@ -478,6 +478,25 @@ def test_a_hosted_key_works_for_its_own_account_only_and_never_comes_back(site, 
     assert phone.get()["line"] is None
 
 
+def test_hosted_model_length_preserves_the_selected_name_and_saved_line(site):
+    """This also runs under the PostgreSQL API role via test_accounts_sync_postgres."""
+    browser = site.browser()
+    browser.sign_in()
+    browser.post("/public/v1/byok/session", provider="deepseek", api_key="synthetic-fixture",
+                 accepted_transit_notice=True, accepted_cost_notice=True, accepted_local_history_notice=True,
+                 turnstile_token="development-bypass", store="account", accepted_key_hosting=DOCUMENTS["key_hosting"])
+    model = "chat-" + "雪" * 154 + "🌨"
+    assert len(model) == 160
+    current = browser.post(PREFIX + "/line", action="model", model=model)["line"]
+    assert current["model"] == model
+    for length in (161, 200):
+        name = model + "x" * (length - len(model))
+        error = browser.post(PREFIX + "/line", 422, action="model", model=name)
+        assert error == "hosted_model_too_long"
+        assert browser.get()["line"] == current
+    assert browser.post(PREFIX + "/line", 422, action="model", model="abc\x00def") == "invalid_request"
+
+
 class Authenticator:
     """A software passkey that signs whatever page asks, so the server has to notice."""
 

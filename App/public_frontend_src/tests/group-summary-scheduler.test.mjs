@@ -100,6 +100,21 @@ test('unknown summary keeps its original ID and recovery never automatically sub
   await client.recover(original);await tick(t);
   assert.deepEqual(summaries().map(call=>[call.requestId,call.recovery]),[[original,false],[original,true]]);
 });
+test('unresolved summary permits a manual round in the same room but no new summary or automatic invitation',async t=>{
+  const {client,group,state,seed,summaries}=await setup(t);await seed(11);
+  state.summaryMode='unknown';client.scheduleSummary(group.groupId);await tick(t);
+  const original=summaries()[0].requestId;
+  await client.send(group.groupId,input);
+  assert.equal(client.pendingSummary(group.groupId)?.requestId,original);
+  assert.equal(client.pendingChat(group.groupId),null);
+  await assert.rejects(client.send(group.groupId,{...input,trigger:'proactive'}),/subject_generation_busy/);
+  await tick(t,10000);
+  assert.deepEqual(state.calls.map(call=>call.operation),['summary','chat']);
+  await client.recover(original);
+  assert.equal(client.pendingSummary(group.groupId),null);
+  assert.deepEqual(summaries().map(call=>[call.requestId,call.recovery]),[[original,false],[original,true]]);
+  assert.equal((await client.store.state()).messages.length,24);
+});
 for(const action of ['cancel','clear','writer','close','disabled'])test(`${action} removes a waiting summary intent and does not revive it later`,async t=>{
   const {client,group,state,seed,summaries}=await setup(t);await seed(11);state.busy=true;client.scheduleSummary(group.groupId);await tick(t);
   if(action==='cancel')client.cancelSummary();
@@ -128,6 +143,7 @@ test('cancelling after the pending record is persisted still prevents the first 
   assert.equal(summaries().length,0);
   const records=(await client.store.state()).records.filter(r=>r.operation==='summary');
   assert.equal(records.length,1);assert.equal(records[0].phase,'failed');
+  assert.equal(client.unresolved,false);
   client.scheduleSummary(group.groupId);await tick(t);assert.equal(summaries().length,0);
 });
 test('multiple requests to evaluate the same group coalesce before idle and do not create duplicate summaries',async t=>{

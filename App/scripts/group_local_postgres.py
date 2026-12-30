@@ -53,6 +53,8 @@ def main():
             (data / "pg_hba.conf").write_text("host all all 127.0.0.1/32 trust\n", encoding="ascii")
             with (data / "postgresql.conf").open("a", encoding="ascii") as f:
                 f.write(f"\nlisten_addresses = '127.0.0.1'\nport = {args.port}\nmax_connections = 30\nshared_buffers = '32MB'\n")
+                # Test data only: nothing here has to survive a power cut. Stopping or killing the server is still safe.
+                f.write("fsync = off\nfull_page_writes = off\n")
             marker.write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
         run(tools, "pg_ctl", "-D", data, "-l", root / "postgres.log", "-w", "start")
         print(f"TEST_POSTGRES_URL=postgresql+psycopg://snow_group_test@127.0.0.1:{args.port}/postgres")

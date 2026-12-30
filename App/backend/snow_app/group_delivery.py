@@ -29,6 +29,12 @@ def durable_document(result):
 
 
 def public_result(document, replay=False):
+    if (document.get("disposition") == "partial" and not document.get("utterances")
+            and not document.get("in_progress") and document.get("delivery_version") == 2
+            and any(call.get("image_input") for call in document.get("usage", {}).get("calls", ()))):
+        # A worker can die after a paid image reservation and before the first
+        # utterance. Expose the saved receipt as a stopped, continuable round.
+        document = {**document, "disposition": "stopped"}
     keys = ("protocol", "request_id", "group_id", "communication_channel", "disposition", "utterances",
             "site_day", "segment_id", "usage", "delivery_version", "in_progress", "unavailable_members", "summary", "summary_through_seq", "member_memories", "remember_sources", "voice_proofs")
     return {**{k: deepcopy(document[k]) for k in keys if k in document and
@@ -103,10 +109,14 @@ class GroupProgress:
         if self.document["disposition"] == "stopped":
             raise GroupRoundStopped(self.document)
 
-    async def reserve(self,purpose=None,character_id=None):
+    async def reserve(self,purpose=None,character_id=None, *, image_input=False):
         next_document=deepcopy(self.document)
         calls=next_document["usage"]["calls"]
+        if image_input and (purpose != "speaker" or character_id not in self.members
+                            or any(call.get("image_input") for call in calls)):
+            raise ValueError("invalid image call owner")
         calls.append({"call_index":len(calls),"purpose":purpose,"character_id":character_id,"accounting_status":"unknown",
+                      **({"image_input": True} if image_input else {}),
                       "input_tokens":None,"output_tokens":None,"total_tokens":None})
         next_document["usage"]=group_usage(receipt(calls), self.data, "chat")
         await self.save(next_document,True)
@@ -118,6 +128,9 @@ class GroupProgress:
         if type(index) is not int or not 0<=index<len(calls) or event["accounting_status"] not in {"confirmed","unknown"}:
             raise ValueError("invalid group call receipt")
         row=calls[index]
+        if (row.get("image_input") != event.get("image_input") or row.get("image_input") and (
+                row["character_id"] != event.get("character_id") or row["purpose"] != event.get("purpose"))):
+            raise ValueError("image receipt changed")
         if event["purpose"] not in {"director","speaker","repair"} or event.get("character_id") not in self.members|{None}:
             raise ValueError("invalid group call owner")
         for key in ("input_tokens","output_tokens","total_tokens"):

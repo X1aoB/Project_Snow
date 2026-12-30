@@ -20,11 +20,21 @@ UPKEEP_SECONDS = 15 * 60
 # Any constant works; it only has to be the same in every worker process.
 _UPKEEP_LOCK = 0x534E4F57
 _REVISIONS = ("20261207_0014_accounts_v1", "20261207_0015_chat_sync_v1", "20261213_0018_voice_collection",
-              "20261216_0019_voice_settings", "20261216_0020_group_speech")
+              "20261216_0019_voice_settings", "20261216_0020_group_speech",
+              "20261226_0021_background_letters", "20261226_0022_heim_circle",
+              "20261226_0023_world_circle", "20261226_0024_apns_permits",
+              "20261228_0025_heim_auto", "20261228_0026_world_forum",
+              "20261228_0027_circle_retention", "20261229_0028_heim_grace",
+              "20261229_0029_world_review", "20261230_0030_world_mode")
 
 
 def create_local_schema(engine) -> None:
     """Tables for a local preview or a test database. Production only ever uses the migrations."""
+    if engine.dialect.name == "sqlite":
+        # The preview StaticPool keeps this one connection. As on PostgreSQL,
+        # ending a login must cascade to its devices and letter authorization.
+        with engine.connect() as db:
+            db.exec_driver_sql("PRAGMA foreign_keys=ON")
     for name in _REVISIONS:
         statements = import_module("migrations.versions." + name).STATEMENTS
         table = statements[0].split()[2]
@@ -32,6 +42,22 @@ def create_local_schema(engine) -> None:
             if not inspect(db).has_table(table):
                 for statement in statements:
                     db.execute(text(statement))
+
+
+def expire_posts(accounts, purge: Callable[..., int], table: str, **options) -> int:
+    """Called under the existing upkeep lock. Keep each cascade transaction small."""
+    now = accounts.now_ms()
+    deleted = 0
+    for _ in range(8):
+        with accounts._begin() as db:
+            if not deleted and not inspect(db).has_table(table):
+                # The accounts-only recovery app can still be on the older schema.
+                return 0
+            count = purge(db, now, 100, **options)
+        deleted += count
+        if count < 100:
+            break
+    return deleted
 
 
 class AccountRuntime:

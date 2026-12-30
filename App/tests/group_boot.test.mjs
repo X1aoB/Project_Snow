@@ -162,7 +162,9 @@ test('boot overlaps wardrobe loading with group recovery and awaits both before 
   const events = [];
   const gate = Promise.withResolvers();
   const clothing = Promise.withResolvers();
+  const mailbox = Promise.withResolvers();
   const context = {
+    letterCode: mailbox.promise, delay: () => new Promise(() => {}),
     config, isPreview: () => false,
     startTabCoordination: async () => {}, openDB: async () => {},
     loadClothing(value) {
@@ -193,6 +195,9 @@ test('boot overlaps wardrobe loading with group recovery and awaits both before 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(events, ['wardrobe', 'gate', 'migrate', 'configure']);
   clothing.resolve(null);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['wardrobe', 'gate', 'migrate', 'configure', 'ready']);
+  mailbox.resolve(null);
   await finished;
   assert.deepEqual(events, ['wardrobe', 'gate', 'migrate', 'configure', 'ready', 'display']);
 });

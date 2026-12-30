@@ -83,12 +83,18 @@ def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None, responses=Non
             if handoff and self.path.startswith("/_owner/"):
                 handoff(self)
                 return
+            body = (responses or {}).get(self.path, b'{"status":"ok","version":"2.0.0"}')
+            if callable(body):
+                body(self)
+                return
             self.send_response(404 if self.path.startswith("/missing.") else 200)
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write((responses or {}).get(self.path, b'{"status":"ok","version":"2.0.0"}'))
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
+        do_HEAD = do_GET
         do_POST = do_GET
 
     with socket() as sock:
