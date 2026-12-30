@@ -263,6 +263,20 @@ jobs:
           install -m 600 /dev/null /tmp/project-snow-public.env
           install -m 600 /dev/null /tmp/project-snow-mailer.env
           docker compose -f compose.prod.yml --profile blue --profile admin config --quiet
+      - name: Validate both optional worker profiles without starting any services
+        working-directory: App
+        env:
+          HOSTED_210_API_SHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          HOSTED_210_STATE_KEY_ID: ci-fixture
+          HOSTED_210_PROVIDERS: deepseek
+          HOSTED_210_DATA_ROOT: /srv/project-snow/data/releases/ci-fixture
+          HOSTED_210_DATA_VERSION: ci-fixture
+          HOSTED_210_MEMORY: 512m
+          HOSTED_210_DATA_NETWORK: ci-data
+          HOSTED_210_EGRESS_NETWORK: ci-egress
+          HOSTED_210_WEATHER: "true"
+        run: |
+          docker compose -f ops/hosted_210/compose.hosted.yml --profile hosted-letters --profile hosted-heim config --quiet
       - name: Check owner access and an active SSE across reload and restart
         working-directory: App
         env:
