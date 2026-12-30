@@ -8,7 +8,7 @@ import pytest
 from backend.snow_app.dialogue_history import sign_link
 from backend.snow_app.group_speaker_round import RoundCalls
 from tests.browser.site import FENNI, LIFU, MIYA
-from tests.browser.test_groups import say, settled, start_group
+from tests.browser.test_groups import settled, start_group
 from tests.browser.test_preview_feedback import click, preview, running_site  # noqa: F401
 
 
@@ -50,10 +50,15 @@ def test_speaker_handoff_in_persisted_room_and_back_to_the_participant(visitor, 
     me.started()
     me.until("return !host.busy() && host.groups()")
     start_group(me, FENNI, LIFU, MIYA)
-    say(me, "@芬妮 刚才呢？")
+    form = page.locator(".group-composer")
+    field = form.get_by_role("textbox", name="输入消息")
+    send = form.get_by_role("button", name="发送", exact=True)
+    field.fill("@芬妮 刚才呢？")
+    send.click()
     settled(me, 1)
     assert seen[0] == (True, True, True)
-    say(me, "@芬妮 接下来呢？")
+    field.fill("@芬妮 接下来呢？")
+    send.click()
     me.until("""const s=await host.groups().client.store.state();
         return s.records.filter(r=>r.phase==='committed').length === 2""")
     assert seen[1] == (True, True, True)
@@ -80,6 +85,43 @@ def test_speaker_handoff_in_persisted_room_and_back_to_the_participant(visitor, 
     data = sent.value.post_data_json
     assert any(item["memory"]["memory_id"].startswith("g:") for item in data["memory_candidates"])
     me.until("return !host.busy()")
+
+
+def test_committed_round_keeps_next_draft_until_final_refresh(visitor, site):
+    me = visitor(phone=False)
+    page = preview(me)
+    me.scene_settled()
+    start_group(me, FENNI, LIFU, MIYA)
+    # Hold the final IndexedDB read, after the transport stops accepting interruptions.
+    me.run("""const client = host.groups().client, refresh = client.refresh.bind(client);
+        client.refresh = async (record, ...args) => {
+            if (record?.operation === 'chat' && !client.active) {
+                client.refresh = refresh;
+                await new Promise(resolve => window.finishGroupRefresh = resolve);
+            }
+            return refresh(record, ...args);
+        }""")
+    form = page.locator(".group-composer")
+    field = form.get_by_role("textbox", name="输入消息")
+    button = form.locator("button[type=submit]")
+    field.fill("@芬妮 第一轮")
+    button.click()
+    settled(me, 1)
+    me.until("return !!window.finishGroupRefresh && host.busy() && !host.groups().client.active")
+    second = "@芬妮 第二轮"
+    try:
+        field.fill(second)
+        assert button.is_disabled() and button.get_attribute("aria-label") == "发送"
+    finally:
+        me.run("window.finishGroupRefresh()")
+    me.until("return !host.busy() && !host.groups().unresolved")
+    assert field.input_value() == second and button.is_enabled() and site.count("group") == 1
+    button.click()
+    settled(me, 2)
+    assert site.count("group") == 2 and not field.input_value()
+    assert me.run("""const s=await host.groups().client.store.state();
+        return s.records.length === 2 && s.records.every(r=>r.phase==='committed' && !r.stopped)
+            && s.messages.filter(m=>m.role==='user').length === 2""")
 
 
 def test_synced_history_rebuilds_only_the_current_conversations_keys(visitor):

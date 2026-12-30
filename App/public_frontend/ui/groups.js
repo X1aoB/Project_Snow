@@ -420,7 +420,7 @@ export async function installGroups(host) {
     const mine = active?.groupId === selected && active.operation === "chat" &&
       (chatOf(active)?.gathering_id || null) === (gathering?.id || null);
     renderRound(item, mine ? active : null);
-    composer.update({ locked: !host.isWriter() || stage?.presenting() || working() || !!queued || !(gathering ? caps().gathering : caps().text),
+    composer.update({ locked: !host.isWriter() || stage?.presenting() || working() || !!inFlight || !!queued || !(gathering ? caps().gathering : caps().text),
       interruptible: !stage?.presenting() && mine && canInterrupt(), ready: ui.configured() });
     if (gathering) return stage?.refresh(item, mine, pendingChat());
     if (dedicated(group)) return void leave();
@@ -963,6 +963,12 @@ export async function installGroups(host) {
       if (value.record.groupId === selected && away.length) toast(`${away.map(item => nameOf(item.character_id)).join("、")}这一轮没有发言。`);
       if (value.record.groupId === selected && gathering?.id === chatOf(value.record)?.gathering_id) stage?.roundEnded(value.record.requestId);
     } else if (type === "writer" && !value && gathering) void endGathering();
+    // The transport clears active before its final IndexedDB refresh. Retire the
+    // interrupt action now, keeping the next draft editable until send() settles.
+    if ((type === "complete" || type === "failure") && visible && value.record.groupId === selected) {
+      composer.update({ locked: true, interruptible: false, ready: ui.configured() });
+      stopButton.disabled = true;
+    }
   });
   const wake = () => { if (!document.hidden) void readVisible(); };
   document.addEventListener("visibilitychange", wake);
