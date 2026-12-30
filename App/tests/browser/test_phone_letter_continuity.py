@@ -127,23 +127,42 @@ def test_phone_local_model_change_and_revert_never_restore_the_previous_permissi
     assert not site.count("letter")
 
 
+def assert_old_alarm_rejected(me, plan):
+    # The bridge dispatches synchronously. Restore the virtual clock in the
+    # same turn so an unrelated foreground wake cannot see a due visit.
+    assert me.run("""const delta=lettersProbe.delta;
+        let due=false, accepted;
+        addEventListener("snow:phone-letter-request", ({detail, cancelable}) => {
+            const age=Date.now()-detail.at;
+            due=cancelable && detail.planId===value.planId && detail.at===value.at &&
+                age>=0 && age<=15*60000;
+        }, {once:true});
+        try { accepted=lettersProbe.ask({v:1,planId:value.planId,at:value.at}); }
+        finally { lettersProbe.delta=delta; }
+        return due && !accepted && !await host.storeGet("app_state","letter_request_v1:"+value.planId)""", plan)
+
+
 def test_turning_off_phone_costs_never_reuses_the_previous_approval_or_its_alarm(visitor, site):
     me, _ = prepared(visitor, local=True)
+    calls = []
+    me.page.on("request", lambda r: calls.append(True) if r.url.endswith("/rendezvous/consent") else None)
     cost_sheet(me).get_by_role("button", name="确认开启", exact=True).click()
     original = me.until("return lettersProbe.answer")
     assert original.get("localGrant")
-    me.run("""await lettersProbe.decide(false);
-        dispatchEvent(new Event("snow:phone-sync"));""")
+    assert me.run("""const closed=await lettersProbe.decide(false);
+        dispatchEvent(new Event("snow:phone-sync"));
+        return closed.state""") == "revoked"
     me.until("return lettersProbe.plans.at(-1)?.at===0")
-    assert not me.run("""return !!host.localPreferences.getItem("project-snow-public:phone-local-consent:v1") ||
-        lettersProbe.ask({v:1,planId:value.planId,at:value.at})""", original)
-    me.run("lettersProbe.delta=lettersProbe.base")
+    assert not me.run("return !!host.localPreferences.getItem('project-snow-public:phone-local-consent:v1')")
+    assert_old_alarm_rejected(me, original)
+    assert len(calls) == 1 and not site.count("letter")
     assert me.run("return host.configured() && host.state.featurePreferences.proactivePreferences.enabled")
     cost_sheet(me).get_by_role("button", name="确认开启", exact=True).click()
     replacement = me.until("return lettersProbe.answer")
-    assert replacement["localGrant"] != original["localGrant"]
+    assert replacement.get("localGrant") and replacement["localGrant"] != original["localGrant"]
     assert replacement["planId"] != original["planId"]
-    assert not site.count("letter")
+    assert_old_alarm_rejected(me, original)
+    assert len(calls) == 2 and not site.count("letter")
 
 
 def test_relay_identity_stays_on_screen_and_a_changed_model_cannot_use_the_open_sheet(visitor, site):
@@ -197,11 +216,8 @@ def test_offline_phone_close_requires_retirement_before_a_new_challenge(visitor,
     me.until("return lettersProbe.plans.at(-1)?.at===0")
     assert me.run("""const pending=JSON.parse(host.localPreferences.getItem(lettersProbe.closeKey));
         return pending && Object.keys(pending).sort().join()==='expires,installation_id,owner' &&
-          !host.localPreferences.getItem("project-snow-public:phone-local-consent:v1") &&
-          !lettersProbe.ask({v:1,planId:value.planId,at:value.at})""", permission)
-    # Asking about the expired alarm moved only the synthetic clock. Return to
-    # the original visit before exercising an explicit foreground decision.
-    me.run("lettersProbe.delta=lettersProbe.base")
+          !host.localPreferences.getItem("project-snow-public:phone-local-consent:v1")""")
+    assert_old_alarm_rejected(me, permission)
     assert not me.run("return !!await lettersProbe.decide(true) || !!document.querySelector('dialog[open]')")
     assert calls
     offline = False
