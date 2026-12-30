@@ -13,6 +13,15 @@ if __name__ == "__main__":
     sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
 from ops import owner_access, release_access
+from ops.windows_test_210 import MARKER, WINDOWS_TEST_210, WindowsTest210, verify_windows_file
+
+
+def _test_package(policy: bytes) -> WindowsTest210 | None:
+    # Extract only the two bounded pins. identify() checks every byte of the
+    # regenerated policy, Caddyfile and seals before these pins can be used.
+    match = re.search(rb'>X-Snow-Windows-Test "' + re.escape(MARKER.encode())
+                      + rb' ([1-9][0-9]{0,9}) ([0-9a-f]{64})"', policy)
+    return WindowsTest210(match[2].decode("ascii"), int(match[1])) if match else None
 
 
 def _matches(files: dict[str, bytes], expected: dict[str, bytes]) -> bool:
@@ -42,9 +51,11 @@ def identify(files: dict[str, bytes]) -> str:
         return release_access.Audience.RESTRICTED.value
     # Installer routes require the current gateway. Never pair them with a
     # rollback Caddyfile, even if the mixed files have been resealed.
+    pin = _test_package(files["access.caddy"])
     for audience in release_access.Audience:
         if files == release_access.render(
-                infra, sticker, secret, audience=audience, formal=True, installers_210=True):
+                infra, sticker, secret, audience=audience, formal=True, installers_210=True,
+                windows_test_210=pin):
             return audience.value
     for formal in (False, True):
         for audience in release_access.Audience:
@@ -63,9 +74,13 @@ def selected(root: Path, configuration: Path) -> str:
     overlay = owner_overlay(root, configuration)
     if overlay is None:
         return "plain"
-    return identify({name: (overlay.parent / name).read_bytes() for name in (
+    files = {name: (overlay.parent / name).read_bytes() for name in (
         "Caddyfile", "access.caddy", "overlay.json", "page/waiting.html", "sealed.json"
-    )})
+    )}
+    audience = identify(files)
+    if pin := _test_package(files["access.caddy"]):
+        verify_windows_file(root / "private" / WINDOWS_TEST_210[1:], pin)
+    return audience
 
 
 if __name__ == "__main__":

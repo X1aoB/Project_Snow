@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ops import owner_access
+from ops.windows_test_210 import WINDOWS_TEST_210, WindowsTest210
 
 
 class Audience(Enum):
@@ -82,21 +83,38 @@ def _formal(policy: str) -> str:
     return policy
 
 
-def _installers_210(policy: str) -> str:
+def _installers_210(policy: str, test: WindowsTest210 | None) -> str:
     """Reserve the entire desktop namespace, then allow only exact original targets."""
     _, windows, *mac = INSTALLERS_210
+    paths = INSTALLERS_210
+    test_header = ""
+    if test is not None:
+        # Keep the unsigned NSIS package separate from all release and updater paths.
+        paths = (*paths, WINDOWS_TEST_210)
+        windows += " " + WINDOWS_TEST_210
+        test_header = (
+            f"\t\t@windows_test_210 path {WINDOWS_TEST_210}\n"
+            "\t\theader @windows_test_210 {\n"
+            f'\t\t\t>X-Snow-Windows-Test "{test.marker}"\n'
+            "\t\t\tmatch {\n"
+            "\t\t\t\tstatus 200\n"
+            f"\t\t\t\theader Content-Length {test.size}\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+        )
     edits = (
         ("'/downloads/android/*')", "'/downloads/android/*', '/downloads/desktop', '/downloads/desktop/*')"),
         ("(?:official|downloads/android)", "(?:official|downloads/android|downloads/desktop)"),
-        (repr(FORMAL_APK), ", ".join(map(repr, (FORMAL_APK, *INSTALLERS_210)))),
+        (repr(FORMAL_APK), ", ".join(map(repr, (FORMAL_APK, *paths)))),
         ("@script path *.js *.mjs", (
-            f"@installer_210 path {' '.join(INSTALLERS_210)}\n"
+            f"@installer_210 path {' '.join(paths)}\n"
             '\t\theader @installer_210 Content-Disposition '
             '"attachment; filename={http.request.uri.path.file}"\n'
             f"\t\t@windows_210 path {windows}\n"
             "\t\theader @windows_210 Content-Type application/vnd.microsoft.portable-executable\n"
             f"\t\t@mac_210 path {' '.join(mac)}\n"
             "\t\theader @mac_210 Content-Type application/x-apple-diskimage\n"
+            f"{test_header}"
             "\t\t@script path *.js *.mjs"
         )),
     )
@@ -128,13 +146,16 @@ respond @restricted 404
 
 
 def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, formal: bool = False,
-           legacy_public: bool = False, installers_210: bool = False) -> dict[str, bytes]:
+           legacy_public: bool = False, installers_210: bool = False,
+           windows_test_210: WindowsTest210 | None = None) -> dict[str, bytes]:
     """Produce root-only files in memory. Reproduce old public seals for rollback only.
 
     For 2.1.0 use render(infra, sticker, secret, audience=Audience.RESTRICTED,
     formal=True, installers_210=True). Select Audience.PUBLIC for the public policy.
     This seals routes only. Stage independently accepted, signed regular files under
     private/downloads and retain the previous packages and Android feed for rollback.
+    For the separate unsigned Windows test only, pass windows_test_210 from
+    ops.windows_test_210.verify_windows_test_210. Omit it to withdraw that route.
     Never log the returned files or include them in public artifacts.
     """
     if not isinstance(audience, Audience):
@@ -145,6 +166,8 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, form
         raise ValueError("Invalid legacy public profile")
     if type(installers_210) is not bool or (installers_210 and (not formal or legacy_public)):
         raise ValueError("Invalid 2.1.0 installer profile")
+    if windows_test_210 is not None and (type(windows_test_210) is not WindowsTest210 or not installers_210):
+        raise ValueError("Invalid Windows test profile")
     template = (infra / "owner-access.caddy").read_text(encoding="utf-8")
     if sha256(template.encode()).hexdigest() != BASE_POLICY:
         raise ValueError("Unreviewed base policy")
@@ -166,7 +189,7 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, form
     if formal:
         policy = _formal(policy)
     if installers_210:
-        policy = _installers_210(policy)
+        policy = _installers_210(policy, windows_test_210)
     files["access.caddy"] = policy.encode()
     seals = json.loads(files["sealed.json"])
     seals["access.caddy"] = sha256(files["access.caddy"]).hexdigest()
