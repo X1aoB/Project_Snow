@@ -9,8 +9,9 @@ const later = (ms, value) => new Promise(resolve => setTimeout(resolve, ms, valu
 /** Opened from the home screen or the desktop, without the browser's own bars. */
 export const standalone = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** The ordinary page. The official apps have their own window, updates and offline page. */
-const inBrowser = () => window.isSecureContext && window.top === window && !window.SnowNative && !window.SnowPhone &&
-  !window.SnowDesktop && !window.ProjectSnowIOS && !/\bElectron\//.test(navigator.userAgent);
+const nativeShell = () => Boolean(window.SnowNative || window.SnowPhone || window.SnowDesktop ||
+  window.ProjectSnowIOS || /\bElectron\//.test(navigator.userAgent));
+const inBrowser = () => window.isSecureContext && window.top === window && !nativeShell();
 export const canInstall = () => inBrowser() && !standalone();
 
 // ---------- 离线入口 ----------
@@ -87,7 +88,7 @@ export function startWebApp(host) {
   async function published() {
     const [build, web] = await Promise.all([
       host.api("/build-info", { timeoutMs: 8000, cache: "no-store" }),
-      fetch("/pwa/version.json", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) })
+      nativeShell() ? null : fetch("/pwa/version.json", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) })
         .then(answer => answer.ok ? answer.json() : null).catch(() => null)]);
     return { ...build, release: web?.release || "", worker: web?.worker_ready === true };
   }

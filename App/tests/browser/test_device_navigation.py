@@ -25,6 +25,24 @@ def shell(visitor):
     return me
 
 
+def test_phone_keeps_the_api_release_check_without_polling_the_web_worker(visitor):
+    me = visitor(phone=True)
+    me.scene_settled()
+    me.page.add_init_script(SHELL + """
+        const fetchAPI = window.fetch;
+        window.versionReads = {app: 0, pwa: 0};
+        window.fetch = function (input, options) {
+          const path = new URL(input.url || input, location.href).pathname;
+          if (path === '/pwa/version.json') versionReads.pwa++;
+          if (path === '/public/v1/build-info') versionReads.app++;
+          return fetchAPI.call(this, input, options);
+        };
+    """)
+    me.page.reload()
+    me.until("return window.deviceReady && document.getElementById('network-banner') && versionReads.app > 0")
+    assert me.page.evaluate("versionReads.pwa") == 0
+
+
 def test_back_closes_top_surface_once_and_never_walks_tabs(visitor):
     me = shell(visitor)
     me.run("host.go('page', 'me'); host.go('home'); host.go('list')")

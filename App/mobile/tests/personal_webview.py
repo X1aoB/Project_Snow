@@ -322,7 +322,9 @@ def check_stage_pages(page, height, keyboard):
                 count=visible('.snow-page-count'), next=visible('.snow-page-next',44,44),
                 edit=visible('#message-input',120,40), send=visible('#send-message',40,40);
             const sideBySide=name.right<=action.left && Math.max(name.bottom,action.bottom)<=speech.top;
-            verify((compact ? sideBySide : name.bottom<=action.top && action.bottom<=speech.top) &&
+            // All open keyboards use the side-by-side header. The tighter
+            // stage threshold affects available vertical space independently.
+            verify((ime ? sideBySide : name.bottom<=action.top && action.bottom<=speech.top) &&
                 // Layout can round the sum of two CSS coordinates by one Blink
                 // layout unit. Still reject any painted-pixel overlap.
                 speech.bottom<=Math.min(prev.top,next.top)+1/64 && prev.right<=count.left &&
