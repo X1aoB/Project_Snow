@@ -25,13 +25,13 @@ def serve(handler):
         handler.wfile.write((file / "index.html" if file.is_dir() else file).read_bytes())
 
 
-@pytest.mark.parametrize("legacy", [True, False])
-def test_two_canonical_documents_on_a_real_formal_gateway(tmp_path, monkeypatch, legacy):
+@pytest.mark.parametrize("legacy,installers_210", [(True, False), (False, False), (False, True)])
+def test_two_canonical_documents_on_a_real_formal_gateway(tmp_path, monkeypatch, legacy, installers_210):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
     private = tmp_path / "private" / "official"
     private.mkdir(parents=True)
     (private / "index.html").write_bytes(b"synthetic")
-    config = release_access.render(APP / "infra", FIXTURE, SAMPLE, formal=True,
+    config = release_access.render(APP / "infra", FIXTURE, SAMPLE, formal=True, installers_210=installers_210,
                                    audience=release_access.Audience.PUBLIC, legacy_public=legacy)
     responses = dict.fromkeys((*probe.DOCUMENTS, "/privacy", "/robots.txt", "/sitemap.xml"), serve)
     with gateway(tmp_path, rendered=config, responses=responses) as (port, calls):

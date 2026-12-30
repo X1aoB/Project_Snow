@@ -163,11 +163,14 @@ compose() { printf '%s' "$*"; return "$fail"; }
                           cwd=tmp_path, text=True, capture_output=True, timeout=10)
 
 
-@pytest.mark.parametrize("formal", [False, True])
+@pytest.mark.parametrize("formal,installers_210", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("audience", list(release_access.Audience))
-def test_overlay_promotion_checks_the_actual_audience(tmp_path, monkeypatch, formal, audience):
+def test_overlay_promotion_checks_the_actual_audience(
+    tmp_path, monkeypatch, formal, installers_210, audience
+):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
-    files = release_access.render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=formal)
+    files = release_access.render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=formal,
+                                  installers_210=installers_210)
     mode = smoke_audience.identify(files)
     assert mode == audience.value
     result = smoke_arguments(tmp_path, mode, mode, legacy=1)

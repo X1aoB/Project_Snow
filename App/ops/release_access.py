@@ -23,6 +23,12 @@ APK = "/downloads/android/Xiaoji-2.0.0-11.apk"
 LAST_APK = "/downloads/android/Xiaoji-2.0.0-10.apk"
 OLD_APK = "/downloads/android/Xiaoji-2.0.0-9.apk"
 FORMAL_APK = "/downloads/android/Xiaoji-2.0.0-12.apk"
+INSTALLERS_210 = (
+    "/downloads/android/Xiaoji-2.1.0-13.apk",
+    "/downloads/desktop/Xiaoji-2.1.0-win32-x64.exe",
+    "/downloads/desktop/Xiaoji-2.1.0-darwin-arm64.dmg",
+    "/downloads/desktop/Xiaoji-2.1.0-darwin-x64.dmg",
+)
 FILMS = ("/official/media/film/720p.mp4", "/official/media/film/1080p.mp4")
 POSTER = "/official/media/film/poster.webp"
 
@@ -76,6 +82,31 @@ def _formal(policy: str) -> str:
     return policy
 
 
+def _installers_210(policy: str) -> str:
+    """Reserve the entire desktop namespace, then allow only exact original targets."""
+    _, windows, *mac = INSTALLERS_210
+    edits = (
+        ("'/downloads/android/*')", "'/downloads/android/*', '/downloads/desktop', '/downloads/desktop/*')"),
+        ("(?:official|downloads/android)", "(?:official|downloads/android|downloads/desktop)"),
+        (repr(FORMAL_APK), ", ".join(map(repr, (FORMAL_APK, *INSTALLERS_210)))),
+        ("@script path *.js *.mjs", (
+            f"@installer_210 path {' '.join(INSTALLERS_210)}\n"
+            '\t\theader @installer_210 Content-Disposition '
+            '"attachment; filename={http.request.uri.path.file}"\n'
+            f"\t\t@windows_210 path {windows}\n"
+            "\t\theader @windows_210 Content-Type application/vnd.microsoft.portable-executable\n"
+            f"\t\t@mac_210 path {' '.join(mac)}\n"
+            "\t\theader @mac_210 Content-Type application/x-apple-diskimage\n"
+            "\t\t@script path *.js *.mjs"
+        )),
+    )
+    for old, new in edits:
+        if policy.count(old) != 1:
+            raise ValueError("Unexpected 2.1.0 gateway input")
+        policy = policy.replace(old, new)
+    return policy
+
+
 def _open(policy: str) -> str:
     """Replace only the waiting handler. Keep the guarded launcher, file rules and cookie stripping."""
     start = policy.index("@visitor not header_regexp owner_cookie ")
@@ -97,14 +128,23 @@ respond @restricted 404
 
 
 def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, formal: bool = False,
-           legacy_public: bool = False) -> dict[str, bytes]:
-    """Produce root-only files in memory. Reproduce old public seals for rollback only."""
+           legacy_public: bool = False, installers_210: bool = False) -> dict[str, bytes]:
+    """Produce root-only files in memory. Reproduce old public seals for rollback only.
+
+    For 2.1.0 use render(infra, sticker, secret, audience=Audience.RESTRICTED,
+    formal=True, installers_210=True). Select Audience.PUBLIC for the public policy.
+    This seals routes only. Stage independently accepted, signed regular files under
+    private/downloads and retain the previous packages and Android feed for rollback.
+    Never log the returned files or include them in public artifacts.
+    """
     if not isinstance(audience, Audience):
         raise ValueError("Explicit audience required")
     if type(formal) is not bool:
         raise ValueError("Explicit release selection required")
     if type(legacy_public) is not bool or (legacy_public and audience is not Audience.PUBLIC):
         raise ValueError("Invalid legacy public profile")
+    if type(installers_210) is not bool or (installers_210 and (not formal or legacy_public)):
+        raise ValueError("Invalid 2.1.0 installer profile")
     template = (infra / "owner-access.caddy").read_text(encoding="utf-8")
     if sha256(template.encode()).hexdigest() != BASE_POLICY:
         raise ValueError("Unreviewed base policy")
@@ -125,6 +165,8 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, form
             policy = PUBLIC_DOCUMENTS + policy
     if formal:
         policy = _formal(policy)
+    if installers_210:
+        policy = _installers_210(policy)
     files["access.caddy"] = policy.encode()
     seals = json.loads(files["sealed.json"])
     seals["access.caddy"] = sha256(files["access.caddy"]).hexdigest()

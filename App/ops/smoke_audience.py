@@ -40,6 +40,12 @@ def identify(files: dict[str, bytes]) -> str:
     # The pre-publication owner gateway also remains a valid rollback target.
     if _matches(files, owner_access.render(infra, sticker, secret)):
         return release_access.Audience.RESTRICTED.value
+    # Installer routes require the current gateway. Never pair them with a
+    # rollback Caddyfile, even if the mixed files have been resealed.
+    for audience in release_access.Audience:
+        if files == release_access.render(
+                infra, sticker, secret, audience=audience, formal=True, installers_210=True):
+            return audience.value
     for formal in (False, True):
         for audience in release_access.Audience:
             if _matches(files, release_access.render(infra, sticker, secret, audience=audience, formal=formal)):
