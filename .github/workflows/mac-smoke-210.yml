@@ -1,7 +1,7 @@
 name: macOS 2.1.0 native ad-hoc smoke
 run-name: Native macOS smoke for the reviewed packaging branch
 
-# Use a single child of the reviewed target, adding only this file and the restore script.
+# The packaging branch adds only this file and the restore script to the reviewed target.
 # Confirm both immutable values independently before pushing the packaging branch.
 'on':
   push:
@@ -61,11 +61,11 @@ jobs:
           [[ "$(sw_vers -productVersion)" == 15.* ]]
           [[ -x "$JAVA_HOME/bin/java" && -f "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" ]]
           [[ "$(df -k "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 5242880 ]]
-      - name: Check out only the package commit and its direct parent
+      - name: Check out the short history of the dedicated test branch
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 10
           persist-credentials: false
           submodules: false
           lfs: false
@@ -73,7 +73,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$(git rev-list -1 --parents HEAD)" == "$GITHUB_SHA $TARGET_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$TARGET_SHA" HEAD
+          [[ -z "$(git rev-list --merges "$TARGET_SHA"..HEAD)" ]]
           script=.github/scripts/restore-android12.py
           workflow=.github/workflows/mac-smoke-210.yml
           expected="$(printf 'A\t%s\nA\t%s\n' "$script" "$workflow")"

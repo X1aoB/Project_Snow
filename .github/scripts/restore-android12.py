@@ -54,9 +54,13 @@ def download(apk):
     # One direct HTTPS request. No redirects, cookies, proxy or ambient credentials.
     connection = http.client.HTTPSConnection(HOST, timeout=60)
     try:
-        connection.request("GET", RESOURCE, headers={"Accept-Encoding": "identity"})
+        connection.request("GET", RESOURCE, headers={
+            "User-Agent": "Project-Snow/2.1.0 (macOS build; public Android resource check)",
+            "Accept": "application/vnd.android.package-archive, application/octet-stream, */*",
+            "Accept-Encoding": "identity",
+        })
         with connection.getresponse() as response, apk.open("xb") as target:
-            require(response.status == 200, "APK HTTP status")
+            require(response.status == 200, f"APK HTTP status {response.status}")
             require(response.getheader("Content-Encoding", "identity") == "identity", "Unexpected encoding")
             require(response.getheader("Content-Length") in (None, str(APK_BYTES)), "APK length header")
             while chunk := response.read(1024 * 1024):
