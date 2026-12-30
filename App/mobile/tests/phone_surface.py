@@ -217,7 +217,13 @@ def surface_cases(page, wait, folder, engine):
     page.locator(".welcome .xiaoji").tap()
     page.get_by_text("继续教程", exact=True).tap()
     anchor(2)
-    for n, expected in ((3, ("小聚", "群聊")), (4, ("语音抽奖",)), (5, ("用量", "同步"))):
+    # The loopback phone fixture offers a simulated draw with a real consent screen.
+    # In this mode the tour states the eligibility, recipient and charges explicitly.
+    for n, expected in (
+        (3, ("小聚", "群聊")),
+        (4, ("角色声音", "年满 18 周岁", "抽一个", "角色录音交给百炼", "试听和朗读", "计费")),
+        (5, ("用量", "同步")),
+    ):
         dialog.get_by_text("下一步", exact=True).click()
         anchor(n)
         assert all(word in dialog.inner_text() for word in expected)
@@ -253,6 +259,7 @@ def surface_cases(page, wait, folder, engine):
     arrivals = []
 
     def greet(route):
+        assert not route.request.headers.get("x-snow-recovery-only")
         data = route.request.post_data_json
         arrivals.append(data["arrival_id"])
         route.fulfill(
@@ -291,19 +298,23 @@ def surface_cases(page, wait, folder, engine):
     arrived()
     assert len(arrivals) == 1
     assert run("SnowPhone.back() && location.hash==='#home'")
+    # Match test_visit_intent: Back alone is free. An explicit home visit is
+    # a new encounter even if the last thread was left on the stage.
     colocated = run("!!testUI.host.state.scene?.co_located")
+    assert colocated and len(arrivals) == 1
     assert run("key=>testUI.host.visitCharacter(key)", FENNI)
     arrived()
     print("home after face", colocated, "arrival count", len(arrivals), flush=True)
-    assert colocated and len(arrivals) == 1
+    assert len(arrivals) == len(set(arrivals)) == 2
     page.locator("#stage-more").tap()
     page.get_by_text("离开芬妮身边，用通讯器聊", exact=True).tap()
     wait("!testUI.host.busy() && testUI.host.currentThread()?.channel==='text'")
     assert run("SnowPhone.back() && location.hash==='#home'")
+    assert len(arrivals) == 2
     assert run("key=>testUI.host.visitCharacter(key)", FENNI)
     arrived()
     print("home after leaving in-person", len(arrivals), flush=True)
-    assert len(arrivals) == 2 and len(set(arrivals)) == 2
+    assert len(arrivals) == len(set(arrivals)) == 3
     assert run("SnowPhone.back() && location.hash==='#home'")
     passed("exact prompt, keyboard back, face to text to face one arrival, home creates new arrival")
     run(
@@ -317,14 +328,21 @@ def surface_cases(page, wait, folder, engine):
       document.dispatchEvent(new Event('visibilitychange'));
       host.state.birthdayCalendar=[]; host.state.birthdaysToday=[];
       const thread=await host.dbGetThread(key);
-      thread.messages=[{id:'local',role:'assistant',characterId:key,status:'sent',communicationChannel:'text',
-        createdAt:at,contentBlocks:[{type:'message',text:'synthetic-unread'}]}];
-      host.state.threads.set(key,thread); host.state.featurePreferences.unread={[key]:1};host.renderHome();
+      // Older records without source are normalized by the real IndexedDB reader.
+      // Bypassing it would create an ineligible in-memory bubble.
+      await host.dbPutThread(thread);
+      await host.storePut('messages',{id:'local',role:'assistant',characterId:key,status:'sent',
+        conversationSegmentId:thread.conversationSegmentId,communicationChannel:'text',
+        createdAt:at,contentBlocks:[{type:'message',text:'synthetic-unread'}]});
+      await host.saveUiPreferences({unread:{[key]:1}},true);
+      await host.reloadHistory();
+      host.renderHome();
       window.advance=()=>{time+=12000;document.dispatchEvent(new Event('visibilitychange'));};
     }""",
         LIFU,
     )
     page.locator(".spot-line").filter(has_text="synthetic-unread").wait_for()
+    assert run("key=>testUI.host.state.threads.get(key).messages[0].source==='chat'", LIFU)
     run("advance()")
     # This account has a second, recent in-person thread. Its legitimate
     # headline may replace the old preview once the local date changes.
@@ -332,7 +350,12 @@ def surface_cases(page, wait, folder, engine):
         && !document.querySelector('#home-surface').textContent.includes('synthetic-unread')
         && !document.querySelector('#home-surface').textContent.includes('在等你回复')""")
     assert run(
-        "key=>testUI.host.unread(key)===1 && testUI.host.state.threads.get(key).messages.length===1", LIFU
+        """async key=>{
+          const {host}=testUI, thread=host.state.threads.get(key);
+          return host.unread(key)===1 && thread.messages.length===1 &&
+            (await host.storeGet('app_state','ui_preferences'))?.unread?.[key]===1 &&
+            (await host.storeGet('messages','local'))?.characterId===key;
+        }""", LIFU
     )
     passed("local midnight removes only home preview, retaining previous unread and thread")
     return dict(checks=checks, geometry=geometry, arrivals=len(arrivals))
