@@ -163,12 +163,13 @@ def test_phone_reads_the_release_once_and_only_displays_the_semantic_version(vis
     page = me.page
     me.until("return window.phoneScopeSeen && phoneReady.length")
     page.route("**/public/v1/build-info*", lambda route: route.fulfill(
-        json={"app_version": "2.0.0", "revision": "deadbeef" * 5}))
+        json={"app_version": "2.1.0", "revision": "deadbeef" * 5}))
     page.locator("#home-surface .today-card.update").click()
     page.locator(".pbody .release-note[open]").wait_for()
-    assert "小吉终端正式发布" in page.locator(".release-note[open]").inner_text()
+    assert "2.1.0 · 基地里的新鲜事" in page.locator(".release-note[open]").inner_text()
+    assert "2.0.0 · 小吉终端正式发布" in page.locator(".pbody").text_content()
     assert page.locator(".release-note[open]").count() == 1
-    assert page.locator(".pbody .sr").filter(has_text="版本").locator("small").inner_text() == "2.0.0"
+    assert page.locator(".pbody .sr").filter(has_text="版本").locator("small").inner_text() == "2.1.0"
     assert "deadbeef" not in page.locator(".pbody").text_content()
     me.run("host.go('home'); SnowPhone.pause(); SnowPhone.resume()")
     page.locator("#home-surface .xiaoji").wait_for()

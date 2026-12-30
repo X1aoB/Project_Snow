@@ -430,6 +430,11 @@ function updateGroups(host, updates) {
   if (!updates.length) return [group("更新了什么", h("p.prose", {}, "更新内容没有读出来，过一会儿再看。"))];
   const [latest, ...older] = updates.slice(0, 8);
   const visible = line => {
+    const config = host.state.config;
+    if (line.startsWith("海姆圈 · ")) return config?.heim_circle?.enabled;
+    if (line.startsWith("互动与天气 · ")) return config?.heim_circle?.auto_enabled;
+    if (line.startsWith("世界圈 · ")) return config?.world_circle?.direct_publish;
+    if (line.startsWith("发张图 · ")) return config?.image_input?.enabled;
     if (line.startsWith("角色声音 · ")) return Boolean(host.state.config?.voice_draw?.characters?.length);
     if (line.startsWith("手机与电脑 · ")) return Boolean(host.state.config?.accounts?.enabled);
     return true;

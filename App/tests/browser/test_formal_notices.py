@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.browser.site import Site
 from tests.browser.test_pages import PROBLEMS
 
 
@@ -11,6 +12,16 @@ CATALOG = Path(__file__).resolve().parents[2] / "public_frontend" / "announcemen
 READ = "project-snow-public:announcements:read:v1"
 RELEASE = "snow-2-1-0-release"
 CARD = "#home-surface .today-card.update"
+
+
+@pytest.fixture(scope="module")
+def running_site(tmp_path_factory):
+    # Exercise the public 2.1 feature set. The generic site can also run in the
+    # older review mode, where promising direct publication would be incorrect.
+    with Site(tmp_path_factory.mktemp("formal"), heim_circle_v1=True, heim_auto_v1=True, weather_v1=True,
+              world_circle_v1=True, world_direct_v1=True, world_review_v1=False, world_filter_path=None,
+              image_input_v1=True, image_check_v1=True).running() as active:
+        yield active
 
 
 @pytest.mark.parametrize("width", [320, 390, 820, 1280])
@@ -29,6 +40,7 @@ def test_formal_notice_is_independent_and_persists_across_upgrade(visitor, site,
     assert notes.evaluate_all("nodes => nodes.map(node => node.open)") == [True, False, False, False]
     assert "2.1.0 · 基地里的新鲜事" in notes.first.inner_text()
     assert "海姆圈" in notes.first.inner_text() and "世界圈" in notes.first.inner_text()
+    assert "发张图 · " in notes.first.inner_text() and "互动与天气 · " in notes.first.inner_text()
     assert "给她挑个声音" not in page.locator(".pbody").text_content()
     assert "百炼" not in notes.first.inner_text()
     assert page.locator(".pbody .sr").filter(has_text="版本").locator("small").inner_text() == "2.1.0"

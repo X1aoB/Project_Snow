@@ -23,7 +23,12 @@ def builder(monkeypatch):
     from scripts import prepare_public_frontend
 
     calls = []
-    monkeypatch.setattr(prepare_public_frontend, "prepare", lambda app_root, output: dict(IDENTITY))
+    def prepare(app_root, output):
+        output.mkdir()
+        (output / prepare_public_frontend.MANIFEST_FILE).write_bytes(b'{"inputs":"committed"}')
+        return dict(IDENTITY)
+
+    monkeypatch.setattr(prepare_public_frontend, "prepare", prepare)
 
     def verify(output, *, expected_source_commit=None):
         calls.append((output, expected_source_commit))
@@ -43,8 +48,19 @@ def test_host_reconstructs_identity_without_any_existing_build_directory(builder
 
 def test_ci_verifies_both_reconstructed_source_and_actual_docker_input(builder, tmp_path):
     artifact = tmp_path / "docker-input"
+    artifact.mkdir()
+    (artifact / builder[0].MANIFEST_FILE).write_bytes(b'{"inputs":"committed"}')
     release_manifest.read_frontend_binding(tmp_path, commit_sha=COMMIT, frontend_bundle=artifact)
     assert len(builder[1]) == 2
+    assert builder[1][-1] == (artifact, COMMIT)
+
+
+def test_matching_static_files_do_not_allow_an_unapproved_preview_selector(builder, tmp_path):
+    artifact = tmp_path / "docker-input"
+    artifact.mkdir()
+    (artifact / builder[0].MANIFEST_FILE).write_bytes(b'{"inputs":"preview"}')
+    with pytest.raises(ValueError, match="differs from the trusted source"):
+        release_manifest.read_frontend_binding(tmp_path, commit_sha=COMMIT, frontend_bundle=artifact)
     assert builder[1][-1] == (artifact, COMMIT)
 
 

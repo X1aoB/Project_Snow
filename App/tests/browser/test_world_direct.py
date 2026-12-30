@@ -12,6 +12,24 @@ from tests.browser.site import Visitor
 from tests.browser.test_circles import Reader
 
 
+def test_direct_disclosures_follow_the_enabled_services(chrome):
+    with preview(direct=True) as (scene, _):
+        me = Visitor(scene.site, chrome, phone=True)
+        try:
+            page = me.page
+            me.run("host.go('page','about')")
+            note = page.locator(".pbody .release-note[open]")
+            note.get_by_text("世界圈 · 登录玩家", exact=False).wait_for()
+            assert "海姆圈 · " in note.inner_text() and "互动与天气 · " in note.inner_text()
+            page.goto(scene.site.origin + "/privacy/")
+            page.locator('a[href="#circles"]').wait_for()
+            for text in ("海姆圈 · ", "世界圈 · ", "天气 · ", "选档不会开启自动互动", "举报与申诉只在站内提醒"):
+                page.locator("#circles").get_by_text(text, exact=False).first.wait_for()
+            assert not scene.calls and not scene.site.spent
+        finally:
+            me.context.close()
+
+
 def test_home_opens_both_circles_no_filter_no_unapproved_generation(chrome):
     with preview(direct=True) as (scene, private):
         assert private is None
@@ -131,6 +149,42 @@ def _verify_owner(me, phone, via_settings=False):
     else:
         panel.get_by_text("手账的第一页", exact=True).wait_for()
     return panel
+
+
+def test_inflight_status_cannot_swallow_a_budget_choice_or_restore_the_old_setting(chrome):
+    with preview(direct=True) as (scene, _):
+        me = Visitor(scene.site, chrome, phone=False, viewport={"width": 1280, "height": 760})
+        held = []
+        try:
+            page = me.page
+            me.run("host.go('page','chat')")
+            choices = page.get_by_role("radiogroup", name="自动互动消耗档位")
+            choices.get_by_role("radio", name="标准", checked=True).wait_for()
+            # Hold a real response from this isolated site across an explicit write.
+            status = scene.site.origin + "/public/v2/heim/auto/status"
+
+            def hold(route):
+                reply = route.fetch(max_redirects=0)
+                assert reply.status == 200
+                held.append((route, reply))
+                page.evaluate("() => { document.documentElement.dataset.budgetReplyHeld = 'yes' }")
+
+            page.route(status, hold, times=1)
+            me.run("document.dispatchEvent(new Event('visibilitychange'))")
+            page.locator("html[data-budget-reply-held=yes]").wait_for(state="attached")
+            assert len(held) == 1
+            choices.get_by_role("radio", name="节省").click()
+            choices.get_by_role("radio", name="节省", checked=True).wait_for(timeout=5000)
+            route, reply = held.pop()
+            with page.expect_response(status):
+                route.fulfill(response=reply)
+            me.run("await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            assert choices.get_by_role("radio", name="节省", checked=True).is_visible()
+            assert not scene.calls and not scene.site.spent and not me.unexpected()
+        finally:
+            for route, reply in held:
+                route.fulfill(response=reply)
+            me.context.close()
 
 
 @pytest.mark.parametrize("width", [320, 360, 1280])

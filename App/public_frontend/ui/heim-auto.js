@@ -71,7 +71,12 @@ export function startAuto(host) {
       stopping = true;
       host.localPreferences.setItem(pendingKey, "1");
     }
-    if (running && path !== "disable") {
+    // A cached status is displayed while a silent refresh is in flight.
+    // Let an explicit preference write supersede that read. Advancing the
+    // sequence below prevents its late response from restoring old values.
+    // Paid work, consent changes and other writes remain serialized.
+    const supersede = running === "status" && status && (path === "budget" || path === "settings");
+    if (running && path !== "disable" && !supersede) {
       refreshDue = true;
       return false;
     }
