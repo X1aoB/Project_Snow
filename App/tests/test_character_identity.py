@@ -113,9 +113,15 @@ class SelfKnowledgePromptTests(TestCase):
 
     def test_today_context_marks_her_birthday_on_that_beijing_date_only(self):
         on_the_day = user_prompt(character(KATHYA), datetime(2026, 11, 8, 0, 0, tzinfo=TZ))["today_context"]
-        self.assertEqual(on_the_day, {"date": "2026年11月8日", "weekday": "星期日", "timezone": "北京时间",
-                                      "own_birthday_today": True, "birthdays_today": [],
-                                      "occasion": {"theme": "生日"}})
+        self.assertEqual(on_the_day, {
+            "date": "2026年11月8日", "weekday": "星期日", "timezone": "北京时间",
+            "own_birthday_today": True, "birthdays_today": [],
+            "occasion": {
+                "theme": "生日",
+                "scene": "把生日愿望拆成两半，一半留着逗人，一半认真说。",
+                "sample": "今年的生日嘛，甜言蜜语我想听，你平常喊我的声音，我也想听。",
+            },
+        })
         before = user_prompt(character(KATHYA), datetime(2026, 11, 7, 23, 59, tzinfo=TZ))["today_context"]
         self.assertFalse(before["own_birthday_today"])
         self.assertEqual(before["date"], "2026年11月7日")
