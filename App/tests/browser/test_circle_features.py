@@ -41,6 +41,9 @@ def test_heim_tier_is_account_scoped_even_when_opening_chat_settings_in_another_
     second = me.open("#page/chat")
     other = second.get_by_role("radiogroup", name="自动互动消耗档位")
     other.get_by_role("radio", name="活跃", checked=True).wait_for()
+    # WebKit can suspend animation frames in a background tab. Switch back as
+    # a player would before clicking Sign out. Keep observing the other tab.
+    me.page.bring_to_front()
     with second.expect_event("domcontentloaded"):
         sign_out(me)
     me.started(second)

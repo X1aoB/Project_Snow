@@ -290,8 +290,7 @@ def test_owner_verifies_in_app_can_clean_and_leaves_no_management_data(chrome, w
             page = me.page
             panel = _verify_owner(me, phone)
             badge = page.locator(".pbody .world-notice")
-            page.wait_for_function("""() =>
-                document.querySelector('.pbody .world-notice')?.textContent === '举报 1 · 申诉 1'""")
+            me.until("""return document.querySelector('.pbody .world-notice')?.textContent === '举报 1 · 申诉 1'""")
             assert badge.count() == 1
             assert not panel.locator('input[type=password], [aria-label="审核一次性凭证"]').count()
             assert panel.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
@@ -311,15 +310,13 @@ def test_owner_verifies_in_app_can_clean_and_leaves_no_management_data(chrome, w
             panel.get_by_text("忽略举报", exact=True).first.click()
             page.get_by_role("button", name="确认忽略举报", exact=True).click()
             panel.get_by_text("已处理。", exact=True).wait_for()
-            page.wait_for_function("""() =>
-                document.querySelector('.pbody .world-notice')?.textContent === '申诉 1'""")
+            me.until("""return document.querySelector('.pbody .world-notice')?.textContent === '申诉 1'""")
             select.select_option("appealing")
             panel.get_by_text("这是一次模拟申诉", exact=False).first.wait_for()
             panel.get_by_text("恢复内容", exact=True).first.click()
             page.get_by_role("button", name="确认恢复内容", exact=True).click()
             panel.get_by_text("已处理。", exact=True).wait_for()
-            page.wait_for_function("""() =>
-                document.querySelector('.pbody .world-notice')?.textContent === '暂无待处理'""")
+            me.until("""return document.querySelector('.pbody .world-notice')?.textContent === '暂无待处理'""")
             select.select_option("post")
             panel.get_by_text("手账的第一页", exact=True).wait_for()
             assert not page.evaluate("""() => /wm_[a-zA-Z0-9_-]{43}|合成举报说明|模拟申诉/.test(
