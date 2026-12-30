@@ -24,9 +24,13 @@ def resource(data, mime):
     return lambda route: route.fulfill(content_type=mime, body=data)
 
 
-def install_art(me, *, hold=None, broken=False):
+def install_art(me, *, hold=None, broken=False, save=False, network="4g"):
     me.scene_settled()
     page, hits = me.page, []
+    # Chromium adapts its network estimate to other traffic on the runner.
+    # Explicitly exercise both the high-resolution path and the slow-link fallback.
+    connection = json.dumps({"saveData": save, "effectiveType": network})
+    page.add_init_script(f"Object.defineProperty(navigator, 'connection', {{value:{connection}}})")
     wardrobe, raw = catalogue()
     catalog = json.loads(raw)
     artwork = {}
@@ -90,15 +94,15 @@ def install_art(me, *, hold=None, broken=False):
     return hits
 
 
-@pytest.mark.parametrize("phone,dpr,save,broken", [
-    (True, 3, False, False), (True, 3, True, False), (True, 3, False, True), (False, 1, False, False),
+@pytest.mark.parametrize("phone,dpr,save,broken,network", [
+    (True, 3, False, False, "4g"), (True, 3, True, False, "4g"),
+    (True, 3, False, True, "4g"), (False, 1, False, False, "4g"),
+    (True, 3, False, False, "3g"), (True, 3, False, False, "slow-2g"),
 ])
-def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, broken):
+def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, broken, network):
     me = visitor(phone=phone, device_scale_factor=dpr, timezone_id="UTC")
     me.page.clock.set_fixed_time("2026-12-19T11:00:00Z")
-    if save:
-        me.page.add_init_script("Object.defineProperty(navigator, 'connection', {value:{saveData:true}})")
-    hits = install_art(me, broken=broken)
+    hits = install_art(me, broken=broken, save=save, network=network)
     me.until("return host.state.birthdayCalendar?.length === 22")
     assert me.run("return !host.state.birthdaysToday.length")
     # Resolving the calendar can replace the spotlight. Sample the finished
@@ -109,8 +113,9 @@ def test_spotlight_samples_only_the_featured_actor(visitor, phone, dpr, save, br
                 Math.ceil(img.getBoundingClientRect().height * devicePixelRatio)]""")
     cid, height, needed = result
     assert (needed > 768) == phone
-    assert height == (1024 if phone and not save and not broken else 768)
-    assert set(hits) == ({f"{cid}.webp"} if phone and not save else set())
+    high = phone and not save and network == "4g"
+    assert height == (1024 if high and not broken else 768)
+    assert set(hits) == ({f"{cid}.webp"} if high else set())
     assert me.run("""return (await host.homePortrait(host.characterById(value), {thumbnail:true}))
                      === host.wardrobe().neutralImage(value,'thumbnail')""", cid)
 
