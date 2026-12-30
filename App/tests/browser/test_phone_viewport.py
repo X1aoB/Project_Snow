@@ -39,6 +39,30 @@ def assert_fits(field, visible_bottom):
         ...[...el.closest('.composer-row').children].map(b=>b.clientWidth)]"""))
 
 
+def test_narrow_group_voice_while_picture_styles_are_pending(visitor):
+    me = visitor(phone=True)
+    p = prepare(me, 320, 700)
+    choose(me)
+    held = []
+    p.route("**/ui/chat-image*.css*", lambda route: held.append(route))
+    try:
+        with p.expect_request("**/ui/chat-image*.css*"):
+            start_group(me, LIFU, FENNI)
+        p.locator(".group-voice").click()
+        field = p.locator(".group-composer").get_by_role("textbox", name="输入消息")
+        assert len(held) == 1
+        assert_fits(field, 673)
+        field.fill("草稿保留")
+    finally:
+        for route in held:
+            route.continue_()
+    p.locator(".group-composer .photo-input").wait_for()
+    assert field.input_value() == "草稿保留"
+    assert p.locator(".group-voice").get_attribute("aria-pressed") == "true"
+    field.fill("")
+    assert_fits(field, 673)
+
+
 @pytest.mark.parametrize("width,height",[(320,700),(360,800),(393,852),(430,932)])
 def test_group_field_clears_keyboard_and_safe_area_with_voice_button(visitor,site,width,height):
     me = visitor(phone=True)
