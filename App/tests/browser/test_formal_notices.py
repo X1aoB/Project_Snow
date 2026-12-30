@@ -41,6 +41,7 @@ def test_formal_notice_is_independent_and_persists_across_upgrade(visitor, site,
     assert "2.1.0 · 基地里的新鲜事" in notes.first.inner_text()
     assert "海姆圈" in notes.first.inner_text() and "世界圈" in notes.first.inner_text()
     assert "发张图 · " in notes.first.inner_text() and "互动与天气 · " in notes.first.inner_text()
+    assert "节日与生日 · " in notes.first.inner_text() and "星祈节" in notes.first.inner_text()
     assert "给她挑个声音" not in page.locator(".pbody").text_content()
     assert "百炼" not in notes.first.inner_text()
     assert page.locator(".pbody .sr").filter(has_text="版本").locator("small").inner_text() == "2.1.0"
