@@ -10,11 +10,11 @@ import pytest
 from backend.snow_app.config import PublicSettings
 from tests.browser.site import LIFU, MIYA, Site
 from tests.browser.test_groups import say, settled, start_group
-from tests.browser.test_pages import PAGES, PROBLEMS, SHEETS
+from tests.browser.test_pages import PAGES, PROBLEMS, SEEN, SHEETS
 
 APP = Path(__file__).resolve().parents[2]
 VOICE = "语音|声音|充值|额度|账目|听她说"
-TEXT = """return [...document.querySelectorAll('body *')].filter(node => node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert]'))
+TEXT = SEEN + """return [...document.querySelectorAll('body *')].filter(seen)
   .map(node => [...[...node.childNodes].filter(item => item.nodeType === 3).map(item => item.data.trim()), node.getAttribute('aria-label'), node.title, node.placeholder].filter(Boolean).join(' ')).filter(Boolean).join('\\n');"""
 
 

@@ -102,8 +102,10 @@ export function createReadingLogic(adapter) {
     messageIndex.clear();
     for (const [characterId, record] of records) for (const item of record.messages) messageIndex.set(item.messageId, { characterId, ...item });
   }
-  async function refresh() {
-    generation += 1; cancel(); records.clear(); messageIndex.clear();
+  async function refresh(keepStage = false) {
+    generation += 1;
+    if (!keepStage) cancel();
+    records.clear(); messageIndex.clear();
     const captured = token(), values = await (adapter.readStates?.() || []);
     if (!current(captured)) return;
     for (const record of array(values)) {
@@ -162,8 +164,8 @@ export function createReadingLogic(adapter) {
     if (!session || !pager || disposed) return;
     const item = session, page = item.pages[item.index], duration = autoDelayMs(Array.from(pageText(item, item.index)).length);
     const elapsed = item.autoElapsed + (item.autoBegan === null ? 0 : Math.max(0, clock.now() - item.autoBegan));
-    pager.render({ text: item.text, lead: item.lead, pages: clone(item.pages), index: item.index, revealedEnd: item.revealedEnd,
-      waitingForSound: Boolean(item.track?.waiting), read: pageRead(item, item.index), auto, autoProgress: auto ? Math.min(1, elapsed / duration) : 0 });
+    pager.render({ key: item.key, text: item.text, lead: item.lead, pages: clone(item.pages), index: item.index, revealedEnd: item.revealedEnd,
+      waitingForSound: Boolean(item.track?.waiting && !item.browsing), read: pageRead(item, item.index), auto, browsing: Boolean(item.browsing), autoProgress: auto ? Math.min(1, elapsed / duration) : 0 });
     if (!item.painted && (page.lead || item.revealedEnd > page.start)) { item.painted = true; notify(item.onFirstPaint); }
   }
   function finish(reason) {
@@ -186,7 +188,7 @@ export function createReadingLogic(adapter) {
   }
   function scheduleAuto() {
     stopAuto();
-    if (!session || session.track || !auto || paused() || session.finished || session.revealedEnd < session.pages[session.index].end) return;
+    if (!session || session.track || session.browsing || !auto || paused() || session.finished || session.revealedEnd < session.pages[session.index].end) return;
     const item = session, duration = autoDelayMs(Array.from(pageText(item, item.index)).length);
     item.autoBegan = clock.now();
     const tick = () => {
@@ -231,6 +233,9 @@ export function createReadingLogic(adapter) {
           draw();
         }
         if (item.track.done) {
+          // The audio context can finish between paints while the page is
+          // suspended. A failed start still needs to be readable from page 1.
+          if (item.track.started && offset >= item.text.length) item.index = item.pages.length - 1;
           item.track = null;
           completePage();
           return;
@@ -267,7 +272,7 @@ export function createReadingLogic(adapter) {
     if (!session) return false;
     const item = session;
     if (item.track && skipping) { item.track.skip(); item.track = null; clearReveal(); }
-    if (item.track) item.browsing = true;
+    if (item.track || nextPage) item.browsing = true;
     if (item.revealedEnd < item.pages[item.index].end) {
       if (item.track) revealPage();
       else completePage();
@@ -276,7 +281,7 @@ export function createReadingLogic(adapter) {
     if (item.index === item.pages.length - 1) return false;
     let next = item.index + 1;
     if (skipping && preferences.fastForwardRead) while (next < item.pages.length - 1 && pageRead(item, next)) next += 1;
-    item.index = next; revealPage(); return true;
+    item.index = next; revealPage(nextPage || item.finished ? item.pages[next].end : null); return true;
   }
   // The dialogue, keyboard and in-site Back gesture share one speech guard.
   function protectsSpeech() { return Boolean(session?.track && !session.track.done && !preferences.skipEnabled); }
@@ -289,7 +294,7 @@ export function createReadingLogic(adapter) {
   function back() {
     if (!session || session.index === 0) return false;
     const item = session;
-    if (item.track) item.browsing = true;
+    item.browsing = true;
     item.index -= 1; revealPage(item.pages[item.index].end); return true;
   }
   function cancel(reason = "cancelled") { session?.track?.skip(); clearReveal(); stopAuto(); finish(reason); session = null; }
@@ -313,7 +318,10 @@ export function createReadingLogic(adapter) {
     store(adapter.tabPreferences, AUTO_KEY, auto);
     if (adapter.defaultAuto) store(adapter.localPreferences, AUTO_KEY, auto);
     stopAuto();
-    if (session) session.autoElapsed = 0;
+    if (session) {
+      session.autoElapsed = 0;
+      if (auto) session.browsing = false;
+    }
     scheduleAuto();
     draw();
     adapter.emit?.("reading-auto", { auto });
@@ -385,7 +393,7 @@ export function createReadingLogic(adapter) {
       promise.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
     });
   }
-  const unsubscribe = adapter.on?.("history-changed", () => { void refresh().catch(() => {}); });
+  const unsubscribe = adapter.on?.("history-changed", detail => { void refresh(detail?.keepStage === true).catch(() => {}); });
   const ready = refresh();
   return { ready, refresh, readUpTo, markRead, autoDelayMs, setPager, present, reflow, wait, skip: () => advance(true), back, cancel, protectsSpeech, warnBeforeLeaving,
     enabled: () => !disposed && pager !== null, owns: key => !disposed && finishes.has(key), active: () => !disposed && session !== null && !session.finished,

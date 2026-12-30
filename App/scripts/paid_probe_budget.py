@@ -3,10 +3,11 @@
 This module has no provider or credential access. Unknown outcomes keep their
 reservation and block further calls until an operator reconciles the evidence.
 """
-from contextlib import contextmanager
-from decimal import Decimal
+
 import json
 import os
+from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -41,13 +42,22 @@ class PaidProbeBudget:
 
     def read(self):
         if not self.path.exists():
-            return {"schema": "snow-paid-probe-budget-1", "currency": "CNY", "cap_cny": str(self.cap),
-                    "input_ceiling_per_million": str(self.input_rate), "output_ceiling_per_million": str(self.output_rate),
-                    "tariff_source": self.source, "calls": []}
+            return {
+                "schema": "snow-paid-probe-budget-1",
+                "currency": "CNY",
+                "cap_cny": str(self.cap),
+                "input_ceiling_per_million": str(self.input_rate),
+                "output_ceiling_per_million": str(self.output_rate),
+                "tariff_source": self.source,
+                "calls": [],
+            }
         data = json.loads(self.path.read_text(encoding="utf-8"))
         if data.get("schema") != "snow-paid-probe-budget-1" or Decimal(data["cap_cny"]) != self.cap:
             raise BudgetBlocked("budget identity mismatch")
-        if Decimal(data["input_ceiling_per_million"]) != self.input_rate or Decimal(data["output_ceiling_per_million"]) != self.output_rate:
+        if (
+            Decimal(data["input_ceiling_per_million"]) != self.input_rate
+            or Decimal(data["output_ceiling_per_million"]) != self.output_rate
+        ):
             raise BudgetBlocked("tariff changed: explicit reconciliation required")
         return data
 
@@ -60,9 +70,11 @@ class PaidProbeBudget:
         os.replace(temporary, self.path)
 
     def cost(self, prompt_tokens, completion_tokens):
-        return (Decimal(prompt_tokens) * self.input_rate + Decimal(completion_tokens) * self.output_rate) / 1_000_000
+        return (
+            Decimal(prompt_tokens) * self.input_rate + Decimal(completion_tokens) * self.output_rate
+        ) / 1_000_000
 
-    def reserve(self, *, case, request_id, prompt_bound, output_bound):
+    def reserve(self, *, case, request_id, prompt_bound, output_bound, unique_case=False):
         if any(type(n) is not int or n < 0 for n in (prompt_bound, output_bound)):
             raise ValueError("nonnegative integer token bounds required")
         amount = self.cost(prompt_bound, output_bound)
@@ -70,12 +82,23 @@ class PaidProbeBudget:
             data = self.read()
             if any(row["status"] != "confirmed" for row in data["calls"]):
                 raise BudgetBlocked("unresolved paid outcome must be reconciled first")
+            if unique_case and any(row["case"] == case for row in data["calls"]):
+                raise BudgetBlocked("case already attempted")
             spent = sum((Decimal(row["cost_ceiling_cny"]) for row in data["calls"]), Decimal(0))
             if spent + amount > self.cap:
                 raise BudgetBlocked("authorized cumulative CNY cap would be exceeded")
             call_id = str(uuid4())
-            data["calls"].append({"call_id": call_id, "case": case, "request_id": request_id,
-                "prompt_bound": prompt_bound, "output_bound": output_bound, "reserved_cny": str(amount), "status": "reserved"})
+            data["calls"].append(
+                {
+                    "call_id": call_id,
+                    "case": case,
+                    "request_id": request_id,
+                    "prompt_bound": prompt_bound,
+                    "output_bound": output_bound,
+                    "reserved_cny": str(amount),
+                    "status": "reserved",
+                }
+            )
             self.save(data)
             return call_id
 
@@ -87,8 +110,16 @@ class PaidProbeBudget:
         with self.locked():
             data = self.read()
             row = next(item for item in data["calls"] if item["call_id"] == call_id)
-            if row["status"] != "reserved" or prompt > row["prompt_bound"] or completion > row["output_bound"]:
+            if (
+                row["status"] != "reserved"
+                or prompt > row["prompt_bound"]
+                or completion > row["output_bound"]
+            ):
                 raise BudgetBlocked("usage reconciliation requires review")
-            row.update(status="confirmed", prompt_tokens=prompt, completion_tokens=completion,
-                       cost_ceiling_cny=str(self.cost(prompt, completion)))
+            row.update(
+                status="confirmed",
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                cost_ceiling_cny=str(self.cost(prompt, completion)),
+            )
             self.save(data)

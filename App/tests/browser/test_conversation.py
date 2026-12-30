@@ -62,6 +62,14 @@ def test_reopening_during_startup_recovers_one_scene_read(visitor, site, monkeyp
     me = visitor(expected=("409 /public/v2/scene/action",))
     me.scene_settled()
     me.run("await host.openCharacter(value)", LIFU)
+    interrupt_scene_after_claim(me, site, monkeypatch,
+                               lambda: me.run("await host.openCharacter(value)", LIFU))
+    assert me.run("return host.state.selected === value && !!host.state.sceneByCharacter.get(value)", LIFU)
+    assert not site.spent
+
+
+def interrupt_scene_after_claim(me, site, monkeypatch, reopen):
+    """Allow a second lookup while the one real scene resolution is still in progress."""
     service, store = site.app.state.dialogue_v2_service, site.app.state.public_store
     resolve, commit = service.scene_action, store.complete_request
     started, release, committed = threading.Event(), threading.Event(), threading.Event()
@@ -100,17 +108,17 @@ def test_reopening_during_startup_recovers_one_scene_read(visitor, site, monkeyp
     try:
         me.page.reload()
         me.until("return window.sceneClaimed()")
-        me.run("await host.openCharacter(value)", LIFU)
+        reopen()
+        # reload() can finish loading HTML before the next lookup reaches the server.
+        # Keep the claim open until the route above has seen its processing response.
+        me.scene_settled()
     finally:
         release.set()
-    me.scene_settled()
     assert actions == ["resolve"]
     assert len({key for key, _ in calls}) == 1
     assert [flag for _, flag in calls] == [None, "1", "1"]
     assert answers == [(409, "request_in_progress", None), (200, None, True)]
     assert me.errors == ["409 /public/v2/scene/action"]
-    assert me.run("return host.state.selected === value && !!host.state.sceneByCharacter.get(value)", LIFU)
-    assert not site.spent
 
 
 def test_a_lost_answer_is_fetched_again_and_paid_once(visitor, site):
@@ -141,7 +149,7 @@ def test_closing_the_page_while_she_thinks_loses_nothing(visitor, site):
 
 
 def test_a_message_that_never_left_can_be_sent_again(visitor, site):
-    me = visitor(expected=("410 /public/v2/chat/stream",))  # The server is asked first whether it knows the message.
+    me = visitor()  # Offline preflight means that no request ever left the browser.
     me.run("await host.openCharacter(value)", LIFU)
     me.connect()
     me.context.set_offline(True)
@@ -149,6 +157,8 @@ def test_a_message_that_never_left_can_be_sent_again(visitor, site):
     again = me.page.locator("[data-retry-message]")
     again.wait_for()
     assert site.count("chat") == 0 and me.messages(LIFU)[0]["status"] == "failed"
+    again.click()
+    assert len(me.messages(LIFU)) == 1 and me.messages(LIFU)[0]["status"] == "failed"
     me.context.set_offline(False)
     again.click()
     me.page.locator("#timeline").get_by_text("我听见了：信号不好").wait_for()

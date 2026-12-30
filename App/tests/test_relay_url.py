@@ -20,6 +20,8 @@ from backend.snow_app.relay_url import (
         ("https://relay.example.com/v1/", "https://relay.example.com/v1", "relay.example.com"),
         # trailing /chat/completions is stripped
         ("https://relay.example.com/v1/chat/completions", "https://relay.example.com/v1", "relay.example.com"),
+        ("https://relay.example.com/tenant/openai/v1/chat/completions/",
+         "https://relay.example.com/tenant/openai/v1", "relay.example.com"),
         ("https://relay.example.com/chat/completions", "https://relay.example.com", "relay.example.com"),
         # path traversal collapses without escaping root
         ("https://relay.example.com/a/../v1", "https://relay.example.com/v1", "relay.example.com"),
@@ -46,6 +48,12 @@ def test_accepts_and_normalises(raw, expected_base, expected_host):
         "relay.example.com",                   # no scheme
         "https://relay.example.com?x=1",       # query
         "https://relay.example.com#frag",      # fragment
+        "https://relay.example.com/v1?",
+        "https://relay.example.com/v1#",
+        "https://relay.example.com:/v1",
+        "https://[relay.example.com/v1",
+        "https://relay.example.com／v1",
+        "https://relay.example.com/v1/chat/completions/chat/completions",
         "https://user:pass@relay.example.com", # userinfo
         "https://user@relay.example.com",
         "https://relay.example.com:8443/v1",   # non-443 port

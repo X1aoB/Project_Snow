@@ -460,12 +460,13 @@ def test_readable_stage_at_each_size_with_paging(visitor, phone):
                   key,lead,animate:false});
                 await next();
                 const font=parseFloat(getComputedStyle($('stage-speech')).fontSize);
-                const pages=[], clips=[], button=$('stage-activities').getBoundingClientRect(), menu=$('stage-quick-menu').getBoundingClientRect();
+                const pages=[], clips=[], button=$('stage-activities').getBoundingClientRect(), box=$('stage-dialogue').getBoundingClientRect();
                 for(let i=0;i<46;i++){
                   const page=$('stage-speech').querySelector('.snow-page');if(!page)break;
-                  const r=page.getBoundingClientRect();
+                  const r=page.getBoundingClientRect(), meter=document.querySelector('.snow-page-meter')?.getBoundingClientRect();
+                  const floor=meter?.height ? meter.top : box.bottom;
                   if(page.scrollWidth>page.clientWidth+1 || page.scrollHeight>page.clientHeight+1 ||
-                    r.bottom>menu.top+1 || r.left<0 || r.right>innerWidth || button.right>innerWidth) clips.push([i,page.clientHeight,page.scrollHeight,r.bottom,menu.top]);
+                    r.bottom>floor+1 || r.left<0 || r.right>innerWidth || button.right>innerWidth) clips.push([i,page.clientHeight,page.scrollHeight,r.bottom,floor]);
                   pages.push(page.textContent);
                   if(!logic.reading.active())break;
                   $('stage-dialogue').click();
@@ -726,9 +727,10 @@ def test_gathering_auto_pages_on_short_screen_over_a_private_text_chat(visitor, 
     shot(me, "landscape-gathering")
     assert site.count("group") == 3
     p.set_viewport_size({"width": 320, "height": 640})
-    above = """return document.querySelector('#stage-dialogue').getBoundingClientRect().bottom+4 <
-        document.querySelector('.group-composer').getBoundingClientRect().top;"""
-    me.until(above)
+    # Her words rest on the composer: no gap between the two, and neither covers the other.
+    joined = """return Math.abs(document.querySelector('#stage-dialogue').getBoundingClientRect().bottom -
+        document.querySelector('.group-composer').getBoundingClientRect().top) <= 1.5;"""
+    me.until(joined)
     p.locator(".group-composer textarea[aria-label]").fill("大家，慢点走。我在找一架掉到树梢上的纸飞机。")
-    me.until(above)
+    me.until(joined)
     click(p, "结束小聚")

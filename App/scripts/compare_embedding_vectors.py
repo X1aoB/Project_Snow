@@ -1,7 +1,7 @@
 """Prove a rebuilt embedding image returns the same vectors as the released one.
 
 Stdlib only, so it runs in the first CI job before the application environment
-is installed. Two modes:
+is installed. Three modes:
 
   payload
       Print the fixed ``/embed`` request body as JSON. The sample set is a
@@ -16,11 +16,17 @@ is installed. Two modes:
       Require the same vector count, 512 dimensions, finite values and a
       per-pair cosine similarity at or above ``--min-cosine``. Print one JSON
       summary and exit non-zero with a clear message on any mismatch.
+
+  probe
+      Run inside the candidate container. Check its local service and verify
+      two Chinese queries rank the corresponding documents first.
 """
 
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
+from http.client import HTTPConnection
 import json
 import math
 import sys
@@ -28,6 +34,9 @@ from pathlib import Path
 
 EXPECTED_DIMENSION = 512
 DEFAULT_MIN_COSINE = 0.99999
+RETRIEVAL_TEXTS = (
+    "在哪里借书？", "我想去滑雪。", "旧城的图书馆内有很多书籍，可以借阅。", "我们一起去滑雪，欣赏山间雪景。",
+)
 
 # A fixed, representative sample of Project Snow embedding traffic. Keep it here
 # so the old and new containers are always queried with exactly the same inputs.
@@ -91,6 +100,34 @@ def _cosine(left: list[float], right: list[float]) -> float:
     return dot / (left_norm * right_norm)
 
 
+def check_retrieval(vectors: list[list[float]]) -> None:
+    if len(vectors) != len(RETRIEVAL_TEXTS):
+        raise ValueError("unexpected retrieval vector count")
+    for row in vectors:
+        if len(row) != EXPECTED_DIMENSION or not all(math.isfinite(value) for value in row):
+            raise ValueError("expected finite 512-dimensional retrieval vectors")
+        if not math.isclose(math.hypot(*row), 1.0, abs_tol=1e-5):
+            raise ValueError("expected normalized retrieval vectors")
+    books, snow, library, skiing = vectors
+    if (_cosine(books, library) <= _cosine(books, skiing)
+            or _cosine(snow, skiing) <= _cosine(snow, library)):
+        raise ValueError("unexpected retrieval ranking")
+
+
+def probe(port: int = 8000) -> None:
+    with closing(HTTPConnection("127.0.0.1", port, timeout=30)) as service:
+        service.request("GET", "/health")
+        response = service.getresponse()
+        if response.status != 200 or json.load(response) != {"status": "ok", "dimension": EXPECTED_DIMENSION}:
+            raise ValueError("embedding service not ready")
+        service.request("POST", "/embed", body=json.dumps({"inputs": RETRIEVAL_TEXTS}),
+                        headers={"Content-Type": "application/json"})
+        response = service.getresponse()
+        if response.status != 200:
+            raise ValueError("embedding request failed")
+        check_retrieval(json.load(response)["vectors"])
+
+
 def compare(old_path: Path, new_path: Path, min_cosine: float) -> dict[str, object]:
     old = _load_vectors(old_path)
     new = _load_vectors(new_path)
@@ -130,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("payload", help="Print the fixed /embed request JSON.")
+    sub.add_parser("probe", help="Check local 512-dimensional retrieval in the running container.")
     compare_parser = sub.add_parser("compare", help="Compare two /embed responses.")
     compare_parser.add_argument("old", type=Path, help="/embed response from the released image")
     compare_parser.add_argument("new", type=Path, help="/embed response from the rebuilt image")
@@ -138,6 +176,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "payload":
         print(payload())
+        return 0
+    if args.command == "probe":
+        probe()
+        print("Embedding retrieval passed for both Chinese queries.")
         return 0
 
     try:

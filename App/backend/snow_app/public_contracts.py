@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
+
+from .wardrobe_release import LOOK_ID
+
+LookId = Annotated[str, StringConstraints(strict=True, strip_whitespace=False, pattern=LOOK_ID)]
+
+
+def _supplied_look(value):
+    if value is None:
+        raise ValueError("Omit look_id when no outfit is selected")
+    return value
+
+
+# Optional by absence only. Omission keeps the legacy request digest exact.
+SelectedLook = Annotated[LookId | None, BeforeValidator(_supplied_look), Field(exclude_if=lambda v: v is None)]
 
 ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
 
@@ -276,6 +290,7 @@ class PresenceArrivalV2Request(PresenceArrivalRequest):
     """A paid reaction to one signed, already completed model-free join."""
 
     protocol: Literal["public-presence-arrival-v2"] = "public-presence-arrival-v2"
+    look_id: SelectedLook = None
     # Recovery does not need a live BYOK envelope. New generation still opens
     # and validates it before admission; credentials are never business hashes.
     credential: str = Field(default="", max_length=8192)
@@ -450,6 +465,7 @@ class DialogueV2ChatRequest(StrictModel):
 
     protocol: Literal["public-dialogue-v2"] = "public-dialogue-v2"
     chat: ChatRequest
+    look_id: SelectedLook = None
     session_context_package: str = Field(default="", max_length=8192)
     segment_id: UUID
     memory_candidates: list[SessionMemoryCandidate] = Field(default_factory=list, max_length=12)
@@ -524,12 +540,23 @@ class ProactiveConsentRequest(StrictModel):
     credential: str = Field(min_length=20, max_length=8192)
     model_session_id: UUID
     # Version 2 describes reminders only, version 3 letters as well.
-    notice_version: Literal["proactive-cost-2", "proactive-cost-3"]
+    notice_version: Literal["proactive-cost-2", "proactive-cost-3", "phone-local-cost-1"]
     accepted_cost_notice: bool = Field(strict=True)
-    duration: Literal["tab", "2h", "24h", "3d", "7d"] = "tab"
+    duration: Literal["tab", "2h", "24h", "3d", "7d", "30d"] = "tab"
+    local_nonce: str | None = Field(default=None, min_length=1, max_length=1024, repr=False)
+
+    @model_validator(mode="after")
+    def check_cost_duration(self):
+        if self.notice_version == "phone-local-cost-1":
+            if self.duration == "tab" or not self.local_nonce:
+                raise ValueError("A local phone letter requires a retained line")
+        elif self.duration == "30d" or self.local_nonce is not None:
+            raise ValueError("Ordinary proactive consent lasts at most seven days")
+        return self
 
 
 class ProactiveMessageRequest(StrictModel):
+    look_id: SelectedLook = None
     request_id: UUID
     character_id: str = Field(min_length=12, max_length=32)
     rendezvous_id: str = Field(min_length=8, max_length=160)
@@ -548,6 +575,7 @@ class ProactiveMessageRequest(StrictModel):
 
 
 class LetterRequest(StrictModel):
+    look_id: SelectedLook = None
     request_id: UUID
     character_id: str = Field(min_length=12, max_length=32)
     state_package: str = Field(min_length=1, max_length=32768)
@@ -559,6 +587,6 @@ class LetterRequest(StrictModel):
     model: str = Field(min_length=1, max_length=200)
     reasoning_effort: ReasoningEffort | None = None
     model_session_id: UUID
-    notice_version: Literal["proactive-cost-3"]
+    notice_version: Literal["proactive-cost-3", "phone-local-cost-1"]
     credential: str = Field(default="", max_length=8192)
     consent_token: str = Field(default="", max_length=2048)

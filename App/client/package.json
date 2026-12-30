@@ -1,15 +1,21 @@
 {
   "name": "project-snow-desktop",
-  "version": "0.5.0",
+  "version": "2.1.0",
   "private": true,
   "author": "小吉终端",
-  "description": "小吉终端本地 Windows 预览客户端",
+  "description": "小吉终端桌面客户端",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "smoke": "electron smoke.js",
-    "package:win": "electron-builder --win portable",
-    "smoke:brand": "electron brand-smoke.js"
+    "smoke": "electron brand-smoke.js",
+    "package:win": "node tools/package-win.cjs",
+    "smoke:brand": "electron brand-smoke.js",
+    "test": "node --test test/*.test.cjs",
+    "smoke:preview": "electron smoke.js",
+    "pack:resources": "node tools/pack.cjs",
+    "check:resources": "node tools/pack.cjs --verify",
+    "package:mac": "node mac/package.cjs",
+    "verify:win": "node tools/verify-win.cjs"
   },
   "devDependencies": {
     "electron": "44.9.3",
@@ -24,7 +30,10 @@
     "files": [
       "main.js",
       "preload.js",
-      "assets/**"
+      "shell/*.cjs",
+      "assets/xiaoji-icon.ico",
+      "assets/xiaoji-icon.png",
+      "generated/index.json"
     ],
     "directories": {
       "output": "dist"
@@ -32,22 +41,58 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         }
       ],
-      "artifactName": "Xiaoji-Terminal-Preview-${version}.exe",
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker",
+      "artifactName": "Xiaoji-${version}-win32-${arch}-unsigned.exe",
       "icon": "assets/xiaoji-icon.ico"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "generated/resident",
+        "to": "resident",
+        "filter": [
+          "resources.bin"
+        ]
+      }
+    ],
+    "publish": null,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true,
+      "grantFileProtocolExtraPrivileges": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "packElevateHelper": false
+    },
+    "afterPack": "./tools/windows-payload.cjs"
   },
   "overrides": {
     "app-builder-lib": {
-      "tar": "8.0.5"
+      "tar": "8.2.3"
     },
     "node-gyp": {
       "tar": "$tar"
-    }
+    },
+    "semver@5": "5.7.3",
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6",
+    "minimatch@9 || 10": "11.0.27"
   }
 }

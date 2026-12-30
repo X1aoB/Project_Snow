@@ -43,4 +43,7 @@ def response_usage(result, payload, kind):
         calls = 0
     if kind in {"chat", "in_person"} and count(calls) is not None:
         raw = {**raw, "provider_calls": calls}
-    return usage(raw, provider=payload.provider, model=payload.model, kind=kind, calls=calls)
+    result_usage = usage(raw, provider=payload.provider, model=payload.model, kind=kind, calls=calls)
+    if result.get("image_input"):
+        result_usage.update(image_input=True, accounting_status=result.get("accounting_status", "unknown"))
+    return result_usage

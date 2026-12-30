@@ -1,5 +1,5 @@
 .snow-statistics-notice {
-  position: fixed; z-index: 64; right: 22px; bottom: 22px; width: min(440px, calc(100vw - 24px)); max-height: min(70dvh, 560px);
+  position: fixed; z-index: 64; right: 22px; bottom: 22px; width: min(440px, calc(100vw - 24px)); max-height: min(70vh, 560px); max-height: min(70dvh, 560px);
   display: flex; flex-direction: column; padding: 16px 18px; border-radius: 22px;
   border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-2); font-size: 13.5px; line-height: 1.65;
 }

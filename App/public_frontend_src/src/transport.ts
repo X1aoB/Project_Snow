@@ -3,6 +3,7 @@ export type PublicRequestOptions = RequestInit & { timeoutMs?: number };
 type TransportError = Error & {
   requestId?: string;
   errorStage?: string;
+  forumHint?: string;
   retryable?: boolean | null;
   retryAfterSeconds?: number;
   resetAt?: number;
@@ -42,6 +43,8 @@ export function createHttpClient(root: string, fetcher: typeof fetch = fetch) {
             code?: string;
             request_id?: string;
             stage?: string;
+            category?: string;
+            message?: string;
             retryable?: boolean;
             retry_after_seconds?: number;
             reset_at?: string;
@@ -51,6 +54,11 @@ export function createHttpClient(root: string, fetcher: typeof fetch = fetch) {
           failure.requestId = typeof detail?.request_id === "string" ? detail.request_id : "";
           failure.errorStage = typeof detail?.stage === "string" ? detail.stage : "";
           if (detail?.usage && typeof detail.usage === "object") failure.usage = detail.usage;
+          if (path.startsWith("/world/")) {
+            const hint = detail?.code === "world_support" ? detail.message :
+              detail?.code === "world_content_rejected" ? detail.category : null;
+            if (typeof hint === "string") failure.forumHint = hint.slice(0, 400);
+          }
           failure.retryable = typeof detail?.retryable === "boolean" ? detail.retryable : null;
           const retryAfter = Number(detail?.retry_after_seconds);
           failure.retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0

@@ -1,0 +1,8 @@
+*.kt text eol=lf
+*.gradle text eol=lf
+*.jar binary
+*.png binary
+android/gradlew text eol=lf
+android/gradlew.bat text eol=crlf
+android/app/src/release/assets/* text eol=lf
+personal/bind.cmd text eol=crlf

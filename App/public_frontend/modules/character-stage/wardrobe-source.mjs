@@ -100,11 +100,24 @@ export async function readWardrobe(config, storage, signal) {
     const item = outfits.find(v => v.id === preferred);
     if (item) selected.set(cid, item);
   }
+  // Retain the verified owner and id, never a preview or a label modified
+  // by the UI. Old gateways and local catalogues have no dialogue contract.
+  const released = hasLocalWardrobe(config) ? null : config.wardrobe;
+  const ids = new Map([...all].flatMap(([cid, looks]) => looks.map(look => [look, { cid, id: look.id }])));
   let revision = 0;
   return {
     list: cid => all.get(cid) || [],
     neutralImage: (cid, size) => previews.get(cid)?.get(size) || "",
     current: cid => selected.get(cid) || null,
+    forChat(cid) {
+      if (released?.worn_looks !== true || config.wardrobe !== released) return {};
+      const selectedLook = selected.get(cid), item = ids.get(selectedLook);
+      if (!item || item.cid !== cid || selectedLook.id !== item.id) return {};
+      try {
+        if (storage.getItem(KEY + cid) === item.id) return { look_id: item.id };
+      } catch { /* A storage outage must not stall a text request. */ }
+      return {};
+    },
     get revision() { return revision; },
     image: (item, thumb = false) => root + (thumb ? item.thumbnail : item.still).path,
     preview(cid, item) {

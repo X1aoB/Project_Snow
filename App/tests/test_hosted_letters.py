@@ -25,11 +25,14 @@ from tests.test_accounts_store import Clock, OLD_KEY, sign_up
 LETTERS = "/public/v2/letters"
 
 
-class HostedLettersTests(IsolatedAsyncioTestCase):
+class HostedFixture(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         scene = fixtures.DialogueV2ServiceTests(methodName="runTest")
         scene.setUp()
-        self.settings = replace(scene.settings, accounts_v1=True, account_keys=OLD_KEY, proactive_messages_enabled=True)
+        self.settings = replace(scene.settings, accounts_v1=True, account_keys=OLD_KEY, proactive_messages_enabled=True,
+                                background_letters_enabled=getattr(self, "background", False))
+        if root := getattr(self, "cloud_root", None):
+            self.settings = replace(self.settings, cloud_records_v1=True, cloud_object_root=root)
         scene.legacy.public_settings = self.settings
         scene.legacy.gate = GenerationGate()
         scene.legacy.repository = Mock()
@@ -116,6 +119,8 @@ class HostedLettersTests(IsolatedAsyncioTestCase):
     async def send(self, body, **headers):
         return await self.client.post(LETTERS, headers={**self.headers, **headers}, json=body)
 
+
+class HostedLettersTests(HostedFixture):
     async def test_one_attempt_and_original_recovery_even_after_revocation(self):
         grant = await self.approve()
         self.assertEqual(grant, await self.status())

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小吉终端</string>
+    <string name="connecting">正在连接本机内测服务…</string>
+    <string name="disconnected">没有连上内测服务。请确认电脑已启动服务，USB 已连接并转发 8916 端口。</string>
+    <style name="SnowTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#1566b3</item>
+        <item name="android:windowBackground">#eaf3fb</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

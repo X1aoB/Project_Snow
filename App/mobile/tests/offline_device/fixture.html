@@ -1,0 +1,195 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'">
+<title>离线通知验证</title>
+<style>body{font:18px sans-serif;margin:72px 20px}button{font:inherit;display:block;padding:12px;margin:12px 0}p{overflow-wrap:anywhere}</style>
+<body><main id="chat-app" data-view="home">
+<h2>离线通知验证</h2>
+<p id="state">等待手机桥</p><p id="read">未读 0</p>
+<button id="arm">创建 60 秒合成计划</button>
+<button id="options">手机通知与应用更新</button>
+<button id="twice">两轮各 60 秒</button>
+<button id="wait">首轮跳过再收信</button>
+<button id="unsure">首轮未知后停止</button>
+<button id="six">单轮六分钟后到期</button>
+<button id="slow">到期后模拟 85 秒等待</button>
+<button id="cancel">撤销当前计划</button>
+<button id="repeat">重送最近投递事件</button>
+<button id="direct">前台合成消息</button>
+<button id="logout">退出合成账号</button>
+<button id="reclaim">退到后台后模拟进程回收</button>
+</main>
+<script>
+"use strict";
+const owner = "a".repeat(64), who = "fixture", worker = window.SnowPhone?.letterWorker === true;
+const el = id => document.getElementById(id);
+const emit = (type, detail) => window.dispatchEvent(new CustomEvent(type, {detail}));
+let seq = 100;
+const step = label => window.SnowNative.postMessage("STEP:" + label);
+const writer = "offline-test-writer";
+let releaseWriter, held, departure;
+async function acquire() {
+  let ready;
+  const taken = new Promise(resolve => { ready = resolve; });
+  held = navigator.locks.request(writer, async () => {
+    step("writer_acquired");
+    await new Promise(resolve => { releaseWriter = resolve; ready(); });
+  });
+  await taken;
+}
+window.addEventListener("snow:phone-letter-handoff", e => {
+  const {planId,at} = e.detail;
+  if (worker || !releaseWriter || !window.SnowPhone.letterHandoff(planId, at)) return;
+  e.preventDefault();
+  const cycle = departure = {};
+  releaseWriter();
+  releaseWriter = null;
+  held.then(() => {
+    if (cycle !== departure) return;
+    step("writer_released");
+    emit("snow:phone-letter-released",{v:1,planId,at});
+  });
+});
+window.addEventListener("snow:phone-letter-return", async () => {
+  departure = null;
+  step("return");
+  if (!releaseWriter) await acquire();
+  await summary();
+});
+document.addEventListener("freeze", () => step("freeze"));
+document.addEventListener("resume", () => step("resume"));
+const post = (op,args={}) => window.SnowNative.postMessage(JSON.stringify({v:1,id:++seq,op,args}));
+const db = new Promise((resolve,reject) => {
+  const req = indexedDB.open("synthetic-letter-lab",1);
+  req.onupgradeneeded = () => req.result.createObjectStore("events");
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = reject;
+});
+async function store(build) {
+  const tx = (await db).transaction(["events"],"readwrite");
+  const req = build(tx.objectStore("events"));
+  return new Promise((resolve,reject) => {
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = reject;
+  });
+}
+async function summary() {
+  const rows = await store(s => s.getAll());
+  rows.sort((a,b) => a.at - b.at); // IndexedDB returns UUID key order.
+  el("read").textContent = "已落库 " + rows.length + "，气泡 " + rows.length*3 +
+    (rows.length ? "，最近路径 " + rows.at(-1).mode : "");
+}
+async function send(id,mode) {
+  const at = Date.now();
+  step("write");
+  await store(s => s.add({at,mode,id},id));
+  step("committed");
+  notify(id,at,mode);
+  await summary();
+}
+function notify(id,at,mode) {
+  emit("snow:device-event",{type:"message",kind:"thread",room:who,sender:who,id,at,bubbles:3,reading:false,
+    ...(mode !== "前台" ? {letterPlanId:id} : {})});
+}
+window.addEventListener("snow:phone-letter-request", e => {
+  step("request");
+  const {planId,at} = e.detail;
+  if (!window.SnowPhone.letterAllowed(planId,at)) return;
+  e.preventDefault();
+  async function run() {
+    const plan = JSON.parse(localStorage.getItem("plan") || "null");
+    let status = "skipped";
+    if (plan?.planId === planId && plan.at === at && Date.now() >= at) {
+      try {
+        if (plan.first === "unknown") status = "unknown";
+        else if (plan.first !== "wait") {
+          if (plan.first === "slow") {
+            step("slow_wait");
+            await new Promise(resolve => setTimeout(resolve,85000));
+            if (!SnowPhone.letterAllowed(planId,at)) return;
+          }
+          await send(planId, worker ? "冷启动" : "已存活");
+          status = "delivered";
+        }
+        if (plan.first && plan.first !== "slow") {
+          // Also challenge native handling of an invalid handoff on unknown.
+          arm();
+        } else {
+          localStorage.removeItem("plan");
+          emit("snow:phone-letter-plan",{v:1,planId:"",at:0});
+        }
+      } catch { status = "unknown"; }
+    }
+    emit("snow:phone-letter-result",{v:1,planId,at,status});
+    if (!worker) step("receipt");
+  }
+  if (worker) {
+    void navigator.locks.request(writer,{ifAvailable:true},async lock => {
+      if (!lock) { emit("snow:phone-letter-result",{v:1,planId,at,status:"busy"}); return; }
+      step("cold_lock");
+      await run();
+    });
+  } else void run();
+});
+window.addEventListener("snow:open-room",e => {
+  if (!window.SnowPhone.acceptsRoom(e.detail,owner)) return;
+  el("state").textContent = e.detail.kind === "thread" && e.detail.room === who ? "已进入合成角色会话" : "已进入列表";
+  void summary();
+});
+const show = plan => {
+  emit("snow:phone-letter-plan",plan);
+  el("state").textContent = "计划到期 " + new Date(plan.at).toLocaleTimeString();
+};
+function arm(first = "",delay = 60000) {
+  const plan = {v:1,at:Date.now()+delay,planId:crypto.randomUUID(),first,recoverable:true};
+  localStorage.setItem("plan",JSON.stringify(plan)); show(plan);
+}
+el("arm").onclick = () => arm();
+el("twice").onclick = () => arm("again");
+el("wait").onclick = () => arm("wait");
+el("unsure").onclick = () => arm("unknown");
+el("six").onclick = () => arm("",360000);
+el("slow").onclick = () => arm("slow");
+el("cancel").onclick = () => {
+  localStorage.removeItem("plan");
+  emit("snow:phone-letter-plan",{v:1,planId:"",at:0});
+  step("withdrawn");
+  el("state").textContent = "已撤销当前计划";
+};
+el("repeat").onclick = async () => {
+  const rows = await store(s => s.getAll());
+  const recent = rows.sort((a,b) => a.at - b.at).at(-1);
+  if (!recent?.id) { el("state").textContent = "请先产生一条本版消息"; return; }
+  step("repeat_receipt");
+  notify(recent.id,recent.at,recent.mode);
+  el("state").textContent = "已重送最近事件，未增加消息";
+  await summary();
+};
+el("options").onclick = () => post("phoneOptions");
+el("direct").onclick = () => send(crypto.randomUUID(),"前台");
+el("reclaim").onclick = event => {
+  if (worker || !event.isTrusted) return;
+  step("reclaim_arm");
+  el("state").textContent = "已请求模拟回收，切到后台并等候让锁";
+};
+el("logout").onclick = () => {
+  localStorage.removeItem("plan");
+  post("phoneReset"); el("state").textContent = "已退出";
+};
+async function start(){
+  if (!window.SnowPhone?.letterAllowed) { el("state").textContent = "桥未安装"; return; }
+  if (!worker) await acquire();
+  el("state").textContent = "合成会话已就绪";
+  post("phoneScope",{owner,enabled:false,actors:[[who,"合成角色"]],quiet:{enabled:false}});
+  emit("snow:phone-letter-ready",{v:1});
+  const plan = JSON.parse(localStorage.getItem("plan") || "null");
+  if (plan) show(plan);
+  if (!worker) {
+    post("ready");
+    emit("snow:device-ready");
+    await summary();
+  }
+}
+document.addEventListener("DOMContentLoaded", start);
+window.addEventListener("snow:resume", summary);
+</script></body></html>

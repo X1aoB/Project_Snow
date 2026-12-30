@@ -1,7 +1,8 @@
 import { apiRoot, publicHttp, takeBootRequest } from "/modules/first-screen.mjs";
+import { imageAttr, ios, setImage } from "/modules/native-ios.mjs";
 import { quietHours, speechHeaders } from "/modules/proactive-clock.mjs";
 import { typingDelay } from "/modules/reply-pace.mjs";
-import { loadStageRelease, writeDraftsDatabase, MAX_VISIBLE_MESSAGES, historyWindow, reconcileMarkup, createHttpClient, pruneHistoryDatabase, mergeHistoryDatabase, createSafeStorage, compareMessageCursor, beforeMessageCursor, buildIdentity, portableCopy, PRESENTATION_TIMING, remainingNaturalWait, segmentWait, COMMUNICATOR_TIMING, communicatorDelayPlan, CommittedReply, MotionScope, anonymousServerTimings } from "/modules/runtime.js";
+import { loadStageRelease, writeDraftsDatabase, MAX_VISIBLE_MESSAGES, historyWindow, reconcileMarkup, createHttpClient, pruneHistoryDatabase, mergeHistoryDatabase, createSafeStorage, compareMessageCursor, beforeMessageCursor, portableCopy, PRESENTATION_TIMING, remainingNaturalWait, segmentWait, COMMUNICATOR_TIMING, communicatorDelayPlan, CommittedReply, MotionScope, anonymousServerTimings } from "/modules/runtime.js";
 import { DIALOGUE_PROTOCOL, SCENE_PROTOCOL, dialogueRecordKey, decodeSidecar, mergeDialogueReceipts, relevantDialogueReceipts, fitDialogueContext, isPureRendezvousJoin, sceneVisualKey } from "/dialogue-context.js";
 import { h, icon, iconMarkup, toast, loadOptionalModule, menu, ask, clock, dateLabel, dayLabel, daysBetween, ownDay, shortTime, loadHandwriting, loadStyles } from "/ui/dom.js";
 import { installDock, installPressLight, installChatViewport } from "/ui/interaction.js";
@@ -24,7 +25,7 @@ function scopedPreferences(resolve) {
 const localPreferences = scopedPreferences(() => window.localStorage);
 const tabPreferences = scopedPreferences(() => window.sessionStorage);
 const dialogueHttp = createHttpClient("/public/v2");
-let groupsRuntime = null;
+let groupsRuntime = null, singlePhoto = null;
 let groupNetworkBusy = false;
 const dbName = "project-snow-public";
 const dbVersion = 4;
@@ -96,7 +97,6 @@ const state = {
   requestStatusByCharacter: new Map(),
   requestRecoveryByCharacter: new Map(),
   requestStatusOwnerByCharacter: new Map(),
-  feedbackMessageId: "",
   arrivalPending: false,
   autoSummaryEnabled: true,
   dayContinuityPreference: "start_today",
@@ -165,7 +165,7 @@ let featureModulePromise, featurePreferenceWrite = Promise.resolve(), featurePre
 const featureModule = () => featureModulePromise ||= import("/modules/snow-feature-logic.js");
 // Android subscribes to these events in the top-level page. Never send a chat
 // payload, notification text, account identifier, credential or snapshot.
-const newDeviceReplies = new WeakSet();
+const newDeviceReplies = new WeakMap();
 const hasDeviceBridge = () => window.top === window && typeof window.SnowNative?.postMessage === "function";
 // Only the native transport gets the account digest and records cursor.
 // Neither belongs in DOM events. A notification check never starts a sync.
@@ -199,11 +199,15 @@ function phoneScope(force = false) {
     quiet: quietHours(state.featurePreferences)
   };
   const key = JSON.stringify(args);
-  if ((force || lastPhoneScope !== key) && phonePost("phoneScope", args)) lastPhoneScope = key;
+  if ((force || lastPhoneScope !== key) && phonePost("phoneScope", args)) {
+    lastPhoneScope = key;
+    host.background?.publish();
+  }
 }
 // Only an acknowledged records run may supply the initial notification watermark.
 let confirmedCursor = null;
 function phoneCursor(cursor, session) {
+  ios.records?.checkpoint(cursor, session);
   if (!phoneBridge() || !phoneEnabled() || state.account?.session_id !== session ||
       typeof cursor !== "string" || !/^[a-zA-Z0-9_.-]{1,64}$/.test(cursor)) return;
   confirmedCursor = { owner: phoneOwner(), cursor, session };
@@ -242,10 +246,10 @@ function inboxBubbles(message) {
   const count = blocks.filter(b => b?.type === "sticker" || b?.type === "message" && plain(b.text).trim()).length;
   return count && message.replyAs === "voice" ? 1 : count;
 }
-function freshReply(message) {
+function freshReply(message, local = true) {
   const n = inboxBubbles(message);
   if (n && n <= 8) message.bubbles = n;
-  newDeviceReplies.add(message);
+  newDeviceReplies.set(message, local);
 }
 function deviceEvent(type, detail, live) {
   if (type === "account-changed" && live) {
@@ -253,12 +257,15 @@ function deviceEvent(type, detail, live) {
     return;
   }
   const group = type === "group-spoke";
+  const local = !group && newDeviceReplies.get(detail);
   if (!group && (!live || !newDeviceReplies.delete(detail))) return;
-  notifyMessage(detail, group, Date.now(), !group && detail.source === "letter" && !detail.imported);
+  notifyMessage(detail, group, group || local ? Date.now() : detail.createdAt, local && detail.source === "letter" && !detail.imported);
 }
 function notifyMessage(detail, group, at = Date.now(), letter = false) {
   if (leavingSpace || state.changingAccount || !state.storageAvailable || group && !host.groupHistoryAvailable()
       || state.config?.offline_preview || state.credential === LOCAL_DEMO_SESSION || state.config?.simulated_review) return;
+  // Account mail belongs to its authenticated inbox, including cloud copies.
+  if (!group && !letter && phoneBridge()?.accountLetters && detail.source === "letter") return;
   const bubbles = group ? detail.bubbles : inboxBubbles(detail);
   if (!Number.isSafeInteger(bubbles) || bubbles < 1) return;
   const sender = detail.characterId, name = characterById(sender)?.display_name;
@@ -337,6 +344,23 @@ function installPhoneLifecycle() {
   deferUntilFirstScreenSettled(firstView);
   return wake;
 }
+function installIOSLifecycle() {
+  if (!ios.available) return;
+  ios.connectUI(host, {
+    openDB, historyVersion: () => state.historyEpoch - cloudReloads,
+    async syncRecords(current) {
+      const cloud = await loadOptionalModule("/ui/cloud.js");
+      return current() && cloud.syncNow(host);
+    },
+    blocked: () => leavingSpace || document.body.inert || document.querySelector("dialog[open], .menu")
+      || $("chat-app").classList.contains("ui-hidden") || (gatheringOpen() && !gatheringOpen().replay),
+    suspend(paused) {
+      phoneSuspended = inboxPaused = paused;
+      if (paused) flushPhoneDrafts();
+      else syncInterfaceTone();
+    }
+  });
+}
 function installDeviceNavigation() {
   if (!hasDeviceBridge()) return;
   const wake = installPhoneLifecycle();
@@ -372,6 +396,7 @@ function installDeviceNavigation() {
     if (!phoneBridge()) return;
     trackingRecords = event.detail?.tracking === true;
     phoneScope(true);
+    host.background?.wake(true);
     if (trackingRecords && confirmedCursor?.owner === phoneOwner())
       phoneCursor(confirmedCursor.cursor, confirmedCursor.session);
     syncStatus();
@@ -391,7 +416,8 @@ function installDeviceNavigation() {
     try {
       if (tap && window.SnowPhone.acceptsRoom(event.detail, owner) !== true) return;
     } catch { return; }
-    const { kind, room, remote } = event.detail || {}, request = ++latest;
+    const { kind, room, remote, eventId } = event.detail || {}, request = ++latest, viewAtTap = navigation;
+    const letter = Object.prototype.hasOwnProperty.call(event.detail || {}, "eventId");
     // A pull may itself replace the view. Every other history change (including
     // clear/import or account handover) invalidates the pending destination.
     const epoch = state.historyEpoch - cloudReloads, session = state.account?.session_id;
@@ -410,6 +436,18 @@ function installDeviceNavigation() {
         if (await host.phoneLetters?.back?.() === false || !await waitForView() || view !== navigation) return;
         inboxPaused = false;
         wake();
+      }
+      if (letter) {
+        const ready = () => current() && viewAtTap === navigation && !blocked();
+        if (!tap) return;
+        const module = await loadOptionalModule("/modules/notification-target.mjs").catch(() => null);
+        if (module) await module.openPhoneLetter(host, { kind, room, remote, eventId }, ready);
+        else if (ready()) go("list", "", { replace: true });
+        return;
+      }
+      if (remote === true && kind === "thread") {
+        await host.background?.pull(true);
+        if (!await waitForView()) return;
       }
       if (remote === true && phoneEnabled()) {
         try {
@@ -490,7 +528,7 @@ function featureSnapshot() {
     proactiveDuration: { options: retentionPolicy()?.options || [], current: state.credentialRetention || "tab", credentialExpiresAt: state.credentialExpiresAt || 0 },
     rendezvous: { authoritative: Object.hasOwn(decoded, "pending_rendezvous") || Object.hasOwn(decoded.world || {}, "pending_rendezvous"),
       dayKey: localDayKey(), items: Object.entries(pending || {}).map(([character_id, value]) => ({ ...value, character_id })) } }),
-    busy: globalRequestBusy(), busyFor: featureBusyFor };
+    busy: historyOrBackgroundBusy(), busyFor: featureBusyFor };
 }
 let memoryLogicReady;
 function ensureMemoryLogic() {
@@ -532,7 +570,7 @@ function ensureFeatures() {
 async function installFeatures() {
   const logic = await ensureMemoryLogic();
   const { installFeatureRuntime } = await import("/modules/snow-feature-runtime.js");
-  await installFeatureRuntime(logic, { conversationHeaders, snapshot: featureSnapshot, on: featureOn, emit: featureEmit,
+  await installFeatureRuntime(logic, { conversationHeaders, wornLook, snapshot: featureSnapshot, on: featureOn, emit: featureEmit,
     visible: foreground, suspended: () => phoneSuspended,
     request: (path, options) => dialogueHttp.request(path, options), savePreferences: patch => saveUiPreferences(patch, true),
     preferences: () => structuredClone(state.featurePreferences), loadState: key => storeGet("app_state", key), saveState: saveFeatureState,
@@ -644,21 +682,29 @@ function useMemoryStorage() {
 
 const $ = (id) => document.getElementById(id);
 const errorMessages = {
+  image_pick_required: "没有保存原图。请重新选图并确认费用后再发。",
   invalid_request: "内容不完整，请刷新页面再试。",
   provider_not_enabled: "这家厂商现在用不了，请换一家。",
   relay_url_invalid: "中转站地址不对。只支持 https 域名，例如 https://api.example.com/v1。",
   model_not_chat: "这个型号不适合对话，请选择语言模型。",
   provider_credential_rejected: "厂商不认这个 API Key。看看有没有填错，账户有没有余额和权限。",
   provider_model_discovery_failed: "没有读到型号列表，可以自己填型号。",
+  provider_endpoint_unavailable: "服务商没有提供这条接口。请核对基础地址、路径前缀和 /v1。",
+  provider_redirect_rejected: "服务商要求跳转到另一个地址。请直接填写服务商提供的最终基础地址。",
+  provider_invalid_response: "服务商没有返回可用的对话内容，原请求可能已经计费。",
+  provider_stream_incomplete: "服务商的回复中途断开了，可以查询原结果，不会重新生成。",
+  provider_response_too_large: "服务商返回的内容超出了接收上限，可以先查询原结果。",
+  hosted_model_too_long: "这个型号超过账号托管的 160 个字符上限。请换短一些的型号，或取消托管后在本机使用完整型号。",
+  chat_offline: "网络已断开。消息还没发出，联网后可以重新发送。",
   provider_network_error: "连不上厂商，请稍后再试。",
   provider_timeout: "厂商太久没有回应，请再试一次。",
   provider_rate_limited: "厂商说请求太快了，歇一会儿再发。",
-  provider_request_failed: "厂商拒绝了这次请求，看看型号和账户权限对不对。",
+  provider_request_failed: "服务商未能确认结果。请先查询原请求，避免重复计费。",
   provider_quota_exhausted: "这个 Key 的额度用完了，或者所选型号不在赠送额度里。请到厂商后台看看用量和账单。",
   provider_model_unavailable: "这个 Key 用不了所选的型号，请换一个。",
   provider_parameter_rejected: "厂商不接受我们为这个型号发送的参数。请先换一个型号，也欢迎在反馈里写上型号名字。",
   provider_unavailable: "厂商的服务暂时不可用，请稍后再试。",
-  provider_region_unavailable: "OpenAI 不支持网站服务器所在的地区，请换一家厂商。",
+  provider_region_unavailable: "服务商不支持当前服务器所在地区，请换一条可用的线路。",
   subscription_disabled: "网站还没有开放 Codex 订阅，请用 API Key。",
   subscription_not_connected: "你的连接器没有连上，请到「设置 · 通讯线路」重新配对。",
   subscription_disconnected: "连接器断开了，请到「设置 · 通讯线路」重新配对。",
@@ -685,11 +731,12 @@ const errorMessages = {
   line_expired: "线路到期了，或者在别的设备上断开了。",
   generation_interrupted: "她说到一半断了，请再试一次。",
   request_in_progress: "上一条还在处理，请稍等。",
+  subject_generation_busy: "这个账号还有一条在处理，请稍等再试。",
+  invalid_look: "这套装甲暂时不可用。请换回原装或刷新衣橱后再发。",
   request_id_conflict: "出了点问题，请再发一次。",
   invalid_presence_transition: "现在去不了，请刷新页面再试。",
   invalid_presence_request: "现在去不了，请刷新页面再试。",
-  request_result_unavailable: "时间太久，这条的结果已经取不到了。",
-  request_never_arrived: "页面关得太快，没有产生费用。",
+  request_result_unavailable: "原结果暂时查不到，未自动重发。",
   session_context_invalid: "这次见面隔得太久了，请重新去见她。聊天记录都在。",
   session_context_subject_mismatch: "登录的账号变了，请重新去见她。聊天记录都在。",
   session_context_conflict: "她那边的情况变了，请再试一次。",
@@ -703,7 +750,6 @@ const errorMessages = {
   turnstile_browser_unsupported: "这个浏览器用不了人机验证，请换最新版的 Chrome 或 Edge。",
   turnstile_configuration_invalid: "网站的人机验证暂时有问题，请稍后再试。",
   turnstile_clock_invalid: "人机验证说时间不对，请校准设备时间再刷新。",
-  turnstile_verification_changed: "人机验证更新了，请再点一次。填好的内容都在。",
   chat_failed: "没有成功，请再试一次。",
   request_failed: "没有成功，请稍后再试。",
   invalid_response: "返回的内容不完整，请再试一次。",
@@ -764,6 +810,11 @@ const errorStageByCode = {
   provider_credential_rejected: "provider",
   provider_model_discovery_failed: "provider",
   provider_network_error: "provider",
+  provider_endpoint_unavailable: "provider",
+  provider_redirect_rejected: "provider",
+  provider_invalid_response: "provider",
+  provider_stream_incomplete: "provider",
+  provider_response_too_large: "provider",
   provider_timeout: "provider",
   provider_rate_limited: "provider",
   provider_request_failed: "provider",
@@ -931,6 +982,9 @@ if (["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname)) {
     writable: false,
   });
 }
+// 要一直看到的提示自己占一行，不盖住按钮。
+new MutationObserver(() => $("chat-app").toggleAttribute("data-notice", Boolean(document.querySelector(".banners > :not([hidden])"))))
+  .observe(document.querySelector(".banners"), { subtree: true, childList: true, attributeFilter: ["hidden"] });
 function showBanner(message) {
   const root = $("system-banner");
   root.textContent = message;
@@ -1034,10 +1088,11 @@ function syncReadingSize() {
   style.setProperty("--gap", String(SPACINGS[view.spacing] || 1));
   scheduleMessageInputResize();
 }
-// 四个去处：首页、消息列表（手机）、对话、设置类页面。写在地址的 # 后面，返回键和刷新都能用。
+// 两个圈复用全屏容器。地址、返回栈和首页入口独立。
 const PHONE = window.matchMedia("(max-width: 820px)");
 function route() {
   const [view, detail = ""] = window.location.hash.slice(1).split("/");
+  if (view === "circles") return { view: "page", detail: detail === "world" ? "world" : "heim" };
   return ["home", "list", "chat", "page"].includes(view) ? { view, detail } : { view: "home", detail: "" };
 }
 function go(view, detail = "", { replace = false } = {}) {
@@ -1079,7 +1134,9 @@ function showRoute() {
   if (view !== "chat") showCommunicator(false, { focus: false });
   $("contact-panel").inert = PHONE.matches && view !== "list" && !communicatorOpen();
   if (covered()) closeDrawers({ restoreFocus: false });
-  const tab = view === "page" ? "me" : view;
+  const tab = view === "page" ? ["heim", "world"].includes(detail) ? "home" : "me" : view;
+  const tabs = document.querySelector(".tabs");
+  if (tabs) tabs.dataset.activeTab = tab;
   for (const button of document.querySelectorAll(".tabs [data-tab]")) {
     if (button.dataset.tab === tab) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   }
@@ -1095,7 +1152,9 @@ function showRoute() {
     });
   }
   if (view === "page") void openPage(detail);
+  if (!covered()) void attachPhotoPicker();
   syncSurface();
+  markOpenRow();
   syncContactPhotos();
   if (view === "chat" && !groupsRuntime?.visible && !wantedCharacter) markRead(state.selected);
 }
@@ -1126,7 +1185,7 @@ function syncSurface() {
   $("in-person-surface").style.removeProperty("--composer-height");
   if (channel === "in_person") {
     const form = group ? talk.querySelector(".group-composer") : $("composer");
-    if (form) stageComposerObserver.observe(form);
+    if (form) stageComposerObserver.observe(form, { box: "border-box" });
   }
   featureEmit("surface-changed", { channel, group });
   syncScenery();
@@ -1278,6 +1337,7 @@ function unreadCount(characterId, prefs = state.featurePreferences) {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 function saveUnread(characterId, seen = unreadCount(characterId), acknowledge = readReceipt("thread", characterId)) {
+  const letters = acknowledge && host.background?.readSnapshot(characterId);
   // A concurrent arrival for a different character may be ahead of this
   // action in the write queue. Apply only this character's change.
   void saveUiPreferences(prefs => {
@@ -1286,10 +1346,9 @@ function saveUnread(characterId, seen = unreadCount(characterId), acknowledge = 
     if (count > 0) unread[characterId] = count; else delete unread[characterId];
     return { unread };
   }, !!acknowledge).then(() => {
-    if (!unreadCount(characterId)) acknowledge?.();
-  }).catch(() => { renderCharacters(); renderHomeSoon(); });
+    if (!unreadCount(characterId)) { acknowledge?.(); letters?.(); }
+  }).catch(renderCharacters);
   renderCharacters();
-  renderHomeSoon();
 }
 function markRead(characterId) {
   if (characterId && unreadCount(characterId) && readingRoom(characterId)) saveUnread(characterId);
@@ -1327,7 +1386,7 @@ function homeView() {
   // Whoever spoke last, for the home's 「此刻」 when nobody is waiting for a reply.
   const recent = [...state.threads.values()].map(thread => ({ thread, last: (thread.messages || []).findLast(message => message.role === "assistant" && message.status === "sent") }))
     .filter(item => item.last && characterById(item.thread.characterId)).sort((a, b) => b.last.createdAt - a.last.createdAt)[0];
-  return { period: currentPeriod(), now: Date.now(), letters, groupUnread: groupsRuntime?.rows().filter(row => row.unread && !row.muted),
+  return { circles: host.circleHome, period: currentPeriod(), now: Date.now(), letters, groupUnread: groupsRuntime?.rows().filter(row => row.unread && !row.muted),
     ready: configured(), writing: proactiveWriting, loaded: Boolean(state.characters.length), offline: state.config?.offline_preview,
     username: state.account?.signed_in ? state.account.account?.username : "",
     connected: state.config?.local_connected, demo: state.credential === LOCAL_DEMO_SESSION ||
@@ -1424,7 +1483,7 @@ function measureStageActorAnchor(src) {
       } catch { resolve(0.5); } // 画布被污染（跨源）或任何错误都退回居中
     };
     image.onerror = () => resolve(0.5);
-    image.src = src;
+    void setImage(image, src);
   });
 }
 
@@ -1441,10 +1500,12 @@ function loadScenery() {
   const surface = $("in-person-surface");
   const cover = $("scene-opening") || h("div.scene-opening", { id: "scene-opening", role: "status" });
   cover.replaceChildren(h("span.loader", { "aria-hidden": "true" }), "正在准备场景…");
+  surface.classList.add("preparing-scene");
   if (!cover.isConnected) surface.append(cover);
   sceneryLoading = Promise.all([import("/ui/scene.js"), loadStyles("/ui/scene.css")]).then(async ([module]) => {
     scenery = await module.mountScene(host, { speaking: stageSpeaking, busy: stageBusy });
     cover.remove();
+    surface.classList.remove("preparing-scene");
     syncScenery();
   }).catch(() => {
     sceneryLoading = null;
@@ -1470,8 +1531,7 @@ function stageBusy() {
 }
 function syncStageQuickMenu() {
   const queue = presentationFor(), streaming = state.streamingPresentationByCharacter.get(state.selected);
-  scenery?.controls({ ready: Boolean(latestInPersonMessage("assistant") && !stageBusy()),
-    skippable: Boolean($("stage-speech").matches(".is-typing, .is-revealing") || snowFeatureLogic?.reading.active() || queue || streaming?.receivedCount > streaming?.visibleCount) });
+  scenery?.controls({ skippable: Boolean($("stage-speech").matches(".is-typing, .is-revealing") || snowFeatureLogic?.reading.active() || queue || streaming?.receivedCount > streaming?.visibleCount) });
 }
 
 function bodyIsVisible(node) {
@@ -2050,6 +2110,7 @@ function normalizeMessage(message) {
     characterId: plain(message.characterId || message.character_id),
     role,
     content: renderBlocksText(blocks),
+    ...(role === "user" && message.imageAttached === true && {imageAttached:true}),
     contentBlocks: blocks,
     displayBlocks,
     communicationChannel: channel,
@@ -2154,7 +2215,7 @@ function dbPutThread(thread, options = {}) {
   if (!thread.messages.some(fresh)) return persistThread(thread, options);
   const appState = [...(options.appState || [])];
   return persistUnread(thread.characterId, () => thread.messages.filter(fresh), appState,
-    () => persistThread(thread, { appState }), thread.historyEpoch);
+    () => persistThread(thread, { ...options, appState }), thread.historyEpoch);
 }
 // A confirmed local reply and a cloud delta both commit their count with the row.
 function persistUnread(id, messages, appState, save, epoch = state.historyEpoch) {
@@ -2176,15 +2237,15 @@ function persistUnread(id, messages, appState, save, epoch = state.historyEpoch)
     const count = unreadCount(id, prefs || {}) + added;
     if (added) appState.push({ ...prefs, key: "ui_preferences", unread: { ...prefs?.unread, [id]: count } });
     await save(incoming);
-    if (!added || !current()) return;
+    if (!current()) return;
+    if (!added) { host.background?.readSnapshot(id, incoming)?.(); return; }
     const latest = state.featurePreferences;
     state.featurePreferences = { ...latest, unread: { ...latest?.unread, [id]: unreadCount(id, latest) + added } };
     if (readingRoom(id)) saveUnread(id);
     renderCharacters();
-    renderHomeSoon();
   });
 }
-async function persistThread(thread, { appState = [] } = {}) {
+async function persistThread(thread, { appState = [], replacesId = "" } = {}) {
   if (state.writerReady && !state.writerOwned) return;
   if (thread.historyEpoch !== state.historyEpoch) return;
   const epoch = state.historyEpoch;
@@ -2213,11 +2274,16 @@ async function persistThread(thread, { appState = [] } = {}) {
   state.memoryStores.threads.set(thread.characterId, structuredClone(metadata));
   const changes = thread.messages.map((message) => ({ message, signature: JSON.stringify(message), live: newDeviceReplies.has(message) }))
     .filter(({ message, signature }) => state.persistedMessages.get(message.id) !== signature);
+  if (replacesId) {
+    state.persistedMessages.delete(replacesId);
+    state.memoryStores.messages.delete(replacesId);
+  }
   for (const { message } of changes) state.memoryStores.messages.set(message.id, structuredClone(message));
   for (const entry of appState) state.memoryStores.app_state.set(entry.key, structuredClone(entry));
   const db = await openDB();
   if (epoch !== state.historyEpoch || thread.historyEpoch !== epoch) return;
   if (!db) {
+    if (replacesId) await storeDelete("messages", replacesId);
     await storePut("threads", metadata);
     await Promise.all(changes.map(({ message }) => storePut("messages", message)));
     await Promise.all(appState.map(entry => storePut("app_state", entry)));
@@ -2225,6 +2291,7 @@ async function persistThread(thread, { appState = [] } = {}) {
     try {
       await new Promise((resolve, reject) => {
         const tx = db.transaction(["threads", "messages", ...(appState.length ? ["app_state"] : [])], "readwrite");
+        if (replacesId) tx.objectStore("messages").delete(replacesId);
         tx.objectStore("threads").put(metadata);
         for (const { message } of changes) tx.objectStore("messages").put(message);
         for (const entry of appState) tx.objectStore("app_state").put(entry);
@@ -2681,22 +2748,43 @@ function retentionPolicy() {
   const policy = state.config?.credential_policy?.retention;
   return policy?.enabled === true && policy.notice_version === "credential-retention-1" && Array.isArray(policy.options) ? policy : null;
 }
+let savingLine = 0;
 function saveCredential() {
+  const write = ++savingLine;
   snowFeatureLogic?.proactive?.invalidate();
   if (!state.credential || !state.credentialExpiresAt) return;
   const kept = state.credentialRetention !== "tab" && state.provider !== SUBSCRIPTION_PROVIDER;
-  (kept ? localPreferences : tabPreferences).setItem(sessionKey(), JSON.stringify({ credential: state.credential, provider: state.provider, model: state.model,
+  const line = { credential: state.credential, provider: state.provider, model: state.model,
     ...(state.provider === SUBSCRIPTION_PROVIDER ? { reasoningEffort: state.reasoningEffort } : {}), ...(state.provider === RELAY_PROVIDER ? { relayBase: state.relayBase, relayHost: state.relayHost } : {}),
-    expiresAt: state.credentialExpiresAt, ...(kept ? { retention: state.credentialRetention } : {}) }));
+    expiresAt: state.credentialExpiresAt, ...(kept ? { retention: state.credentialRetention } : {}) };
+  if (ios.available) {
+    localPreferences.removeItem(sessionKey());
+    if (kept) {
+      tabPreferences.removeItem(sessionKey());
+      void ios.saveLine(line).then(ok => {
+        if (!ok && write === savingLine && !leavingSpace && state.credential === line.credential) {
+          void ios.clearLine();
+          toast("这条线路本次可以用，但没有保存到设备。");
+        }
+      });
+      return;
+    }
+    void ios.clearLine();
+  }
+  (kept ? localPreferences : tabPreferences).setItem(sessionKey(), JSON.stringify(line));
   (kept ? tabPreferences : localPreferences).removeItem(sessionKey());
 }
 // 通讯线路只有这两个入口能改：接上一条，或者断开。
 function setLine({ credential, provider, model = "", expiresAt, retention = "tab", relayBase = "", relayHost = "", reasoningEffort = "" }) {
   cancelBackgroundSummaries();
+  if (credential !== state.credential || provider !== state.provider) {
+    state.listedModels = []; state.imageInputModels = [];
+  }
+  if (credential !== state.credential || provider !== state.provider || model !== state.model) state.lineAnswered = false;
   Object.assign(state, { credential, provider, model, credentialExpiresAt: expiresAt, credentialRetention: retention, relayBase, relayHost, reasoningEffort });
   // Never persist account credentials here.
   if (!credential.startsWith(ACCOUNT_LINE)) saveCredential();
-  else { snowFeatureLogic?.proactive?.invalidate(); tabPreferences.removeItem(sessionKey()); localPreferences.removeItem(sessionKey()); }
+  else { snowFeatureLogic?.proactive?.invalidate(); tabPreferences.removeItem(sessionKey()); localPreferences.removeItem(sessionKey()); if (ios.available) void ios.clearLine(); }
   lineChanged();
 }
 const ACCOUNT_LINE = "acct1.";
@@ -2715,9 +2803,10 @@ function lineChanged() {
 }
 function clearCredential() {
   snowFeatureLogic?.proactive?.invalidate();
+  if (ios.available) void ios.clearLine();
   tabPreferences.removeItem(sessionKey());
   localPreferences.removeItem(sessionKey());
-  Object.assign(state, { credential: "", credentialExpiresAt: 0, credentialRetention: "tab", model: "", reasoningEffort: "", relayHost: "" });
+  Object.assign(state, { credential: "", credentialExpiresAt: 0, credentialRetention: "tab", model: "", reasoningEffort: "", relayHost: "", listedModels: [], imageInputModels: [], lineAnswered: false });
   lineChanged();
 }
 function isPreview(config) {
@@ -2748,10 +2837,6 @@ function subscriptionCombinationSupported(model, effort) {
 }
 function subscriptionReasoningPayload() {
   return state.provider === SUBSCRIPTION_PROVIDER ? { reasoning_effort: state.reasoningEffort } : {};
-}
-function snapshotSubscriptionEffort(payload) {
-  if (payload?.provider !== SUBSCRIPTION_PROVIDER) return "";
-  return Object.hasOwn(payload, "reasoning_effort") ? plain(payload.reasoning_effort) : payload.model === SUBSCRIPTION_MODEL ? SUBSCRIPTION_EFFORT : "";
 }
 function subscriptionCatalogue(payload) {
   const version = Number(payload.protocol_version || 1);
@@ -2839,6 +2924,7 @@ async function refreshSubscriptionStatus(signal) {
 }
 
 let wardrobe = null;
+const wornLook = id => state.config?.wardrobe?.worn_looks === true && wardrobe?.forChat?.(id) || {};
 async function loadClothing(config) {
   if (config.wardrobe || config.local_wardrobe) {
     try {
@@ -2904,7 +2990,9 @@ async function loadConfig(config, clothing = loadClothing(config)) {
   syncMotionState();
   syncReadingSize();
   if (localPreferences.getItem("project-snow-public:byok-revoke")) void import("/modules/credential-retention.js").then(module => module.revokeCredential(api, localPreferences));
-  const tabStored = tabPreferences.getItem(sessionKey()), stored = tabStored || localPreferences.getItem(sessionKey());
+  const tabStored = tabPreferences.getItem(sessionKey());
+  const native = !tabStored && ios.available ? await ios.loadLine() : null;
+  const stored = tabStored || (ios.available ? (native && JSON.stringify(native)) : localPreferences.getItem(sessionKey()));
   if (stored) {
     try {
       const saved = JSON.parse(stored);
@@ -2933,6 +3021,7 @@ const readAccount = () => dialogueHttp.request("/account", { timeoutMs: 10000, c
 function leaveAccountSpace(announce = false) {
   if (leavingSpace) return;
   leavingSpace = true;
+  if (ios.available) void ios.leave();
   featureEmit("account-changed", { signedIn: false }, true);
   state.changingAccount++;
   document.documentElement.style.visibility = "hidden";
@@ -2959,7 +3048,8 @@ async function loadAccount({ signedIn = false, autoSync = false, verifyOnly = fa
     if (state.account !== before || leavingSpace) return state.account;
     // On focus only verify ownership. Re-issuing the same route/voice credentials
     // looks like an account switch to the composer, playback and activity views.
-    if (verifyOnly && before && before.session_id === account?.session_id && before.signed_in === account?.signed_in) {
+    if (verifyOnly && before && before.session_id === account?.session_id && before.signed_in === account?.signed_in &&
+        before.account?.purge_after_ms === account?.account?.purge_after_ms) {
       if (account.voice_auto?.revision > (before.voice_auto?.revision ?? -1)) {
         before.voice_auto = account.voice_auto;
         featureEmit("voice-choice-changed", {});
@@ -3020,6 +3110,7 @@ function setAccount(account) {
   }
   if (!account?.records?.enabled || state.account?.session_id !== account.session_id) state.cloud = {};
   state.account = account;
+  if (ios.available) void ios.session(account, accountSpace?.name);
   if (changed) {
     worldOwnerCheck = null;
     if (state.staleProactiveWorld) {
@@ -3205,14 +3296,14 @@ function avatarMarkup(character, { thumbnail = true, priority = false, className
   const avatar = characterAvatar(character);
   const src = avatar ? (thumbnail ? avatar.thumbnail_src : avatar.src) : "";
   const focus = portraitStyle(avatar);
-  const image = src ? `<img ${contact ? "data-contact-src" : "src"}="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
+  const image = src ? `<img ${contact ? "data-contact-src" : imageAttr}="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
   return `<span class="portrait portrait-text ${className}${src && !contact ? " has-image" : ""}"${focus}><span class="portrait-fallback">${escapeHtml(character?.display_name?.slice(0, 1) || "?")}</span>${image}</span>`;
 }
 function analystAvatarMarkup({ thumbnail = true, priority = false, className = "" } = {}) {
   const avatar = state.config?.analyst_avatar || null;
   const src = avatar ? (thumbnail ? avatar.thumbnail_src : avatar.src) : "";
   const focus = portraitStyle(avatar);
-  const image = src ? `<img src="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
+  const image = src ? `<img ${imageAttr}="${escapeHtml(src)}" alt="" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? " fetchpriority=\"high\"" : ""} />` : "";
   return `<span class="portrait analyst-portrait ${className}${src ? " has-image" : ""}" role="img" aria-label="我的头像"${focus}><span class="portrait-fallback">${iconMarkup("user")}</span>${image}</span>`;
 }
 function characterById(characterId) {
@@ -3232,7 +3323,12 @@ function externalRequestBusy() {
   );
 }
 function globalRequestBusy() {
-  return externalRequestBusy() || groupNetworkBusy || Boolean(groupsRuntime?.unresolved) || Boolean(historyClearPending);
+  // A stored receipt waiting for reconciliation has no network operation.
+  // It fences its own round, not unrelated manual conversations.
+  return externalRequestBusy() || groupNetworkBusy || Boolean(historyClearPending);
+}
+function historyOrBackgroundBusy() {
+  return globalRequestBusy() || Boolean(groupsRuntime?.unresolved);
 }
 
 // Keep this gate inline: a fresh, disabled installation must not import group code.
@@ -3357,6 +3453,44 @@ const groupContext = group => ({ provider: state.provider, model: state.model, .
   ...(currentGroupConfig()?.day_continuity ? { site_day: groupDay(), local_day_key: groupDay(), continuity_decision: groupDayDecision(group) } : { local_day_key: localDayKey() }),
   natural: hasActivities(),
   v2: currentGroupConfig()?.versions?.includes(2) === true });
+// Group rounds use the signed world, including its site day. Refresh only
+// before a new gathering turn. A receipt lookup must keep its old snapshot.
+async function ensureGatheringWorld(group) {
+  if (!currentGroupConfig()?.local_preview) await ensureSiteWorld(group.members[0], groupDay);
+}
+// A warm or cold Android worker can cross midnight without ever opening the
+// stage. Resolving presence only normalises the signed world, never a chat.
+async function refreshLetterDay() {
+  if (!state.writerOwned || !state.account?.signed_in || state.changingAccount || leavingSpace ||
+      !state.storageAvailable || state.staleProactiveWorld || historyOrBackgroundBusy()) return false;
+  const session = state.account.session_id;
+  try {
+    await ensureSiteWorld(state.characters[0]?.character_id, localDayKey);
+    return state.writerOwned && !state.changingAccount && !leavingSpace && state.account?.session_id === session
+      && !state.staleProactiveWorld && statePackageOrder(state.worldPackage).scheduleDate === localDayKey();
+  } catch { return false; }
+}
+async function ensureSiteWorld(characterId, dayFor) {
+  const day = dayFor(), previous = state.worldPackage;
+  if (statePackageOrder(previous).scheduleDate === day) return;
+  const epoch = state.historyEpoch, session = state.account?.session_id;
+  const current = () => state.writerOwned && !state.changingAccount && !leavingSpace && state.historyEpoch === epoch
+    && state.account?.session_id === session && dayFor() === day;
+  if (!current() || !characterById(characterId)) throw Error("record_session_changed");
+  const resolve = token => api("/presence/resolve", { method: "POST", timeoutMs: 5000,
+    body: JSON.stringify({ request_id: id(), character_id: characterId, state_package: token || "" }) });
+  let response;
+  try { response = await resolve(previous); }
+  catch (error) {
+    if (!previous || !current() || state.worldPackage !== previous || !statePackageRecoveryError(error)) throw error;
+    response = await resolve("");
+  }
+  if (!current()) throw Error("record_session_changed");
+  if (state.worldPackage === previous && statePackageOrder(response.state_package).scheduleDate === day) {
+    await saveWorldPackage(response.state_package);
+  }
+  if (!current() || statePackageOrder(state.worldPackage).scheduleDate !== day) throw Error("group_day_changed");
+}
 async function installGroupSupport(config, requirePersistent = false) {
   const { installGroups } = await import("/ui/groups.js");
   groupConfig = config;
@@ -3378,7 +3512,7 @@ async function installGroupSupport(config, requirePersistent = false) {
         "X-Snow-Record-Session": state.account?.session_id || "guest"
       } : {})
     }),
-    context: groupContext, feature, day: groupDay, dayDecision: groupDayDecision, ui: () => host,
+    context: groupContext, wornLook, ensureGatheringWorld, feature, day: groupDay, dayDecision: groupDayDecision, ui: () => host,
     viewChanged: ({ sameRoom }) => {
       if (groupsRuntime?.visible) {
         roomIntent++;
@@ -3402,7 +3536,7 @@ async function installGroupSupport(config, requirePersistent = false) {
     },
     enterScene: async location => { await loadScenery(); scenery?.move({ key: sceneVisualKey(location), location, activity: "小聚" }, () => {}); },
     sceneControls: value => scenery?.controls(value),
-    listChanged: () => { renderCharacters(); renderHomeSoon(); },
+    listChanged: renderCharacters,
     errorText: code => errorMessages[code] ? displayError(new Error(code)) : "",
     stageOptions: () => ({ dynamicEnabled: dynamic(), reducedMotion: reducedMotion(), wardrobe }),
     async historyForMember(id) {
@@ -3639,7 +3773,7 @@ async function preloadStickerBlock(block, timeoutMs = 900, signal = undefined) {
       resolve();
     };
     image.onerror = resolve;
-    image.src = src;
+    void setImage(image, src);
   });
   await Promise.race([loading, abortableDelay(timeoutMs, signal)]);
 }
@@ -3887,7 +4021,7 @@ function ownsTypingState(characterId, requestId) {
   return Boolean(pending && pending.requestId === requestId);
 }
 function typingIndicatorMarkup(character, { includeAvatar = true, voice = false } = {}) {
-  return `<span class="typing-indicator" role="status" aria-busy="true">${includeAvatar ? avatarMarkup(character, { priority: true }) : ""}<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="${voice ? "speaking-status" : "sr-only"}">${escapeHtml(character?.display_name || "她")}${voice ? "正在说话中…" : "正在输入"}</span></span>`;
+  return `<span class="typing-indicator${voice ? " with-speech" : ""}" role="status" aria-busy="true">${includeAvatar ? avatarMarkup(character, { priority: true }) : ""}<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="${voice ? "speaking-status" : "sr-only"}">${escapeHtml(character?.display_name || "她")}${voice ? "正在说话中…" : "正在输入"}</span></span>`;
 }
 function renderRequestStatus() {
   const target = $("request-status"), thread = currentThread(), channel = thread?.channel || "text";
@@ -3913,7 +4047,7 @@ function renderRequestStatus() {
     const failed = [...(thread?.messages || [])].reverse().find((message) => message.role === "user" && message.communicationChannel === channel
       && (!thread.conversationSegmentId || message.conversationSegmentId === thread.conversationSegmentId));
     if (failed?.status === "failed") {
-      add(failed.errorCode === "request_result_unavailable" ? "再发一次" : "重试", "request-retry", () => retryMessage(failed.id));
+      add(retryLabel(failed), "request-retry", () => retryMessage(failed.id));
       target.lastElementChild.dataset.retryMessage = failed.id;
       if (LINE_PROBLEMS.has(failed.errorCode)) add("重新接通", "request-connect", () => void openConnect());
     }
@@ -4008,7 +4142,7 @@ function refreshAnimatedStickers() {
   for (const image of document.querySelectorAll('.content-sticker img[data-animated="true"]')) {
     const animate = image.dataset.visible === "true" && activeStickerGifs.size < limit;
     const source = animate ? image.dataset.animatedSrc : image.dataset.staticSrc;
-    if (source && image.getAttribute("src") !== source) image.src = source;
+    if (source && image.getAttribute("src") !== source) void setImage(image, source);
     if (animate) activeStickerGifs.add(image);
   }
 }
@@ -4063,7 +4197,7 @@ function conversationRows() {
       last = releasedMessage(message);
       if (last) break;
     }
-    return { kind: "character", id: characterId, name: character.display_name, character, order, at: last?.createdAt || 0, text: lastLine(last) || presenceText(characterId),
+    return { kind: "character", id: characterId, name: character.display_name, character, order, at: last?.createdAt || 0, place: presenceOf(characterId).location, text: lastLine(last) || presenceOf(characterId).activity,
       unread: unreadCount(characterId), pinned: state.pinnedCharacters.has(characterId), tokens: [character.display_name, ...(character.aliases || []),
         ...(character.search_tokens || []), ...(LOCAL_PINYIN_TOKENS[characterId] || [])] };
   });
@@ -4085,7 +4219,15 @@ function syncContactPhotos() {
   if (!list || !contactListVisible()) return;
   const reveal = image => {
     if (!list.contains(image) || image.hasAttribute("src")) return;
-    image.src = image.dataset.contactSrc;
+    const src = image.dataset.contactSrc;
+    if (!ios.available) { image.src = src; return; }
+    if (image.dataset.fetching === src) return;
+    image.dataset.fetching = src;
+    void ios.image(src).then(local => {
+      if (image.dataset.fetching !== src || !list.contains(image) || image.dataset.contactSrc !== src) return;
+      delete image.dataset.fetching;
+      image.src = local || src;
+    });
   };
   if ("IntersectionObserver" in window) contactObserver ??= new IntersectionObserver(entries => {
     for (const entry of entries) if (entry.isIntersecting && contactListVisible()) {
@@ -4097,18 +4239,25 @@ function syncContactPhotos() {
     else reveal(image);
   }
 }
+// 对话露在外面时才标出正在聊的人或群；回到首页、设置或手机的列表页就不标。
+const rowOpen = ({ group, character }) => !covered() && (group ? groupsRuntime?.selectedId === group : character === state.selected && !groupsRuntime?.visible);
+// A row with unchanged words is kept as it is, so its mark is set here and not in the markup.
+function markOpenRow() {
+  for (const row of document.querySelectorAll("#character-list .row-main")) row.setAttribute("aria-current", rowOpen(row.dataset));
+}
 function rowMarkup(row) {
-  const current = row.kind === "group" ? groupsRuntime?.selectedId === row.id : row.id === state.selected && !groupsRuntime?.visible && route().view === "chat";
+  const current = rowOpen({ [row.kind]: row.id });
   const picture = row.kind === "group"
     ? `<span class="trio">${row.members.slice(0, 3).map(member => avatarMarkup(characterById(member), { contact: true })).join("")}</span>`
     : row.unread ? `<span class="ring">${avatarMarkup(row.character, { priority: current, contact: true })}</span>` : avatarMarkup(row.character, { priority: current, contact: true });
   const mark = row.kind === "character" ? ` data-snow-character="${escapeHtml(row.id)}"` : "";
   const key = row.kind === "group" ? `data-group="${escapeHtml(row.id)}"` : `data-character="${escapeHtml(row.id)}"`;
-  return `<div class="row${row.at ? "" : " quiet"}" role="listitem" data-ui-key="${row.kind}-${escapeHtml(row.id)}"${mark}><button class="row-main" type="button" ${key} aria-current="${current}">${picture}<span class="row-copy"><span class="row-top"><b>${escapeHtml(row.name)}</b>${row.at ? `<time>${escapeHtml(shortTime(row.at))}</time>` : ""}</span><span class="row-last">${row.pinned ? iconMarkup("pinned") : ""}${row.muted ? iconMarkup("mute") : ""}<span>${escapeHtml(row.text)}</span></span></span>${row.unread ? `<span class="badge" aria-label="${row.unread} 条未读">${row.unread > 99 ? "99+" : row.unread}</span>` : ""}</button></div>`;
+  return `<div class="row${row.at ? "" : " quiet"}" role="listitem" data-ui-key="${row.kind}-${escapeHtml(row.id)}"${mark}><button class="row-main" type="button" ${key}>${picture}<span class="row-copy"><span class="row-top"><b>${escapeHtml(row.name)}</b>${row.at ? `<time>${escapeHtml(shortTime(row.at))}</time>` : row.place ? `<small>${escapeHtml(row.place)}</small>` : ""}</span><span class="row-last">${row.pinned ? iconMarkup("pinned") : ""}${row.muted ? iconMarkup("mute") : ""}<span>${escapeHtml(row.text)}</span></span></span>${row.unread ? `<span class="badge" aria-label="${row.unread} 条未读">${row.unread > 99 ? "99+" : row.unread}</span>` : ""}</button></div>`;
 }
 let searchRun = 0;
 function renderCharacters() {
   if (letterWorker) return;
+  renderHomeSoon(); // It shows the same names, places and unread counts.
   const list = $("character-list"), query = normalizedSearch($("character-search").value), rows = conversationRows();
   let shown = rows;
   if (query) {
@@ -4116,6 +4265,7 @@ function renderCharacters() {
     shown = exact.length ? exact : rows.filter(row => row.tokens.some(token => normalizedSearch(token).includes(query)));
   }
   reconcileMarkup(list, shown.map(rowMarkup).join("") || (state.characters.length && !query ? "" : query ? '<p class="rows-note">没有叫这个名字的角色或群。</p>' : ""));
+  markOpenRow();
   bindAvatarImages(list);
   syncContactPhotos();
   const dot = document.querySelector(".tab-dot");
@@ -4190,7 +4340,6 @@ async function loadCharacters({ select = true } = {}) {
   await Promise.all([verifyLegacy, ...state.characters.map((character) => dbGetThread(character.character_id, 1))]);
   await restoreInterruptedChatRequests();
   renderCharacters();
-  renderHomeSoon();
   if (select) {
     void loadOptionalModule("/ui/news.js").then(module => module.startHomeServices(host)).catch(() => {});
     if (!configured() && localPreferences.getItem(WELCOME_KEY) !== "seen")
@@ -4201,7 +4350,6 @@ async function loadCharacters({ select = true } = {}) {
   // Somebody may already have been clicked while the page was starting.
   if (select && !state.selected && !wantedCharacter && initial) await selectCharacter(initial.character_id);
   renderCharacters();
-  renderHomeSoon();
 }
 function sceneKeyForLocation(location) {
   return sceneVisualKey(location);
@@ -4297,10 +4445,7 @@ async function verifiedExpressionBytes(url, expectedHashes, maximum, signal) {
   signal?.addEventListener("abort", abort, { once: true });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; abort(); }, EXPRESSION_FETCH_TIMEOUT_MS);
-  try {
-    const response = await fetch(target.href, {
-      signal: controller.signal, credentials: "same-origin", redirect: "error", cache: "force-cache",
-    });
+  const verify = async response => {
     if (!response.ok || Number(response.headers.get("content-length")) > maximum || !response.body) throw new Error("expression_asset_unavailable");
     const reader = response.body.getReader();
     const chunks = [];
@@ -4323,6 +4468,14 @@ async function verifiedExpressionBytes(url, expectedHashes, maximum, signal) {
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
     if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (!hashes.includes(digest)) throw new Error("expression_asset_hash_mismatch");
+    return bytes;
+  };
+  try {
+    const local = ios.available && await ios.expression(url, verify, controller.signal);
+    if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+    const bytes = local || await verify(await fetch(target.href, {
+      signal: controller.signal, credentials: "same-origin", redirect: "error", cache: "force-cache",
+    }));
     state.expressionBytesCache.set(cacheKey, bytes);
     let retained = [...state.expressionBytesCache.values()].reduce((size, value) => size + value.byteLength, 0);
     while (state.expressionBytesCache.size > 32 || retained > EXPRESSION_IMAGE_MAX_BYTES) {
@@ -4846,7 +4999,7 @@ function playStageEnter(node) {
     ? [{ opacity: 0 }, { opacity: 1 }]
     : [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }];
   const animation = node.animate(frames, {
-    duration: 420,
+    duration: 420, composite: "add",
     easing: "cubic-bezier(0.34, 1.32, 0.5, 1)", // --ease-settle
     fill: "both",
   });
@@ -5110,7 +5263,7 @@ function playStageMotion(node, message, presentation, requestSequence = state.st
   state.stageMotionAnimation?.cancel();
   const animation = node.animate(definition.frames, {
     duration: definition.duration,
-    easing: definition.easing || "cubic-bezier(.22,.78,.24,1)",
+    easing: definition.easing, composite: "add",
     iterations: 1,
   });
   state.stageMotionAnimation = animation;
@@ -5400,7 +5553,7 @@ function blockHtml(block) {
     const animateOnScreen = Boolean(displayAnimated && animatedSrc && animatedSrc !== staticSrc);
     const initialSrc = animateOnScreen ? staticSrc : (displaySrc || fullSrc || staticSrc);
     const media = initialSrc
-      ? `<img src="${escapeHtml(initialSrc)}" alt="${escapeHtml(block.caption || "表情")}" loading="lazy" decoding="async"${animateOnScreen ? ` data-animated="true" data-animated-src="${escapeHtml(animatedSrc)}" data-static-src="${escapeHtml(staticSrc)}"` : ""} />`
+      ? `<img ${imageAttr}="${escapeHtml(initialSrc)}" alt="${escapeHtml(block.caption || "表情")}" loading="lazy" decoding="async"${animateOnScreen ? ` data-animated="true" data-animated-src="${escapeHtml(animatedSrc)}" data-static-src="${escapeHtml(staticSrc)}"` : ""} />`
       : "";
     return `<div class="content-sticker"><span>${media}</span><small>${escapeHtml(block.caption || "表情")}</small></div>`;
   }
@@ -5551,7 +5704,7 @@ function dayCardMarkup(thread) {
 function polaroidMarkup(character, caption = "") {
   const picture = characterAvatar(character);
   const preview = wardrobe?.neutralImage(character?.character_id, "face");
-  return `<span class="pola" data-snow-character="${escapeHtml(character?.character_id || "")}" aria-hidden="true"><span class="pic"${portraitStyle(picture)}>${picture ? `<img src="${escapeHtml(preview || picture.src || picture.thumbnail_src)}" alt="" loading="lazy" decoding="async" />` : ""}</span>${caption ? `<span class="cap">${escapeHtml(caption)}</span>` : ""}</span>`;
+  return `<span class="pola" data-snow-character="${escapeHtml(character?.character_id || "")}" aria-hidden="true"><span class="pic"${portraitStyle(picture)}>${picture ? `<img ${imageAttr}="${escapeHtml(preview || picture.src || picture.thumbnail_src)}" alt="" loading="lazy" decoding="async" />` : ""}</span>${caption ? `<span class="cap">${escapeHtml(caption)}</span>` : ""}</span>`;
 }
 // 她记进手账的那几轮，回复下面有一行小字。
 function notebookRequests(characterId) {
@@ -5561,14 +5714,21 @@ function notebookRequests(characterId) {
 // 出错时给能点的办法，不只是一句话。
 const LINE_PROBLEMS = new Set(["credential_invalid", "line_expired", "provider_credential_rejected", "subscription_not_connected", "subscription_disconnected", "subscription_login_required"]);
 const MODEL_PROBLEMS = new Set(["provider_model_unavailable", "provider_parameter_rejected", "provider_request_failed", "subscription_model_unavailable", "subscription_effort_unavailable"]);
-const UNANSWERED = new Set(["stream_disconnected", "provider_timeout", "provider_network_error", "upstream_invalid_response", "role_guard_rejected", "generation_interrupted"]);
+const UNANSWERED = new Set(["stream_disconnected", "provider_timeout", "provider_network_error", "upstream_invalid_response", "role_guard_rejected", "generation_interrupted",
+  "provider_stream_incomplete", "provider_invalid_response", "provider_response_too_large", "provider_unavailable", "provider_request_failed"]);
+function retryLabel(message) {
+  if (message.imageAttached && (!message.requestSnapshot || ["chat_offline", "request_result_unavailable"].includes(message.errorCode))) return "重新选图";
+  if (message.errorCode === "request_result_unavailable") return "再发一次";
+  if (message.errorCode !== "chat_offline" && message.requestSnapshot) return "查询原结果";
+  return "重试";
+}
 function troubleMarkup(message) {
-  const code = message.errorCode, retry = `<button type="button" class="btn sm" data-retry-message="${escapeHtml(message.id)}"${globalRequestBusy() ? " disabled" : ""}>重试</button>`;
-  if (code === "request_result_unavailable") return `<div class="trouble"><span><b>没有收到回复。</b> 时间太久，这条的结果已经取不到了。</span><span class="fix">${retry.replace("重试", "再发一次")}</span></div>`;
+  const code = message.errorCode, retry = `<button type="button" class="btn sm" data-retry-message="${escapeHtml(message.id)}"${globalRequestBusy() ? " disabled" : ""}>${retryLabel(message)}</button>`;
+  if (code === "request_result_unavailable") return `<div class="trouble"><span><b>没有收到回复。</b> 原结果暂时查不到，未自动重发。</span><span class="fix">${retry}</span></div>`;
   if (code === "subscription_result_unknown") return '<div class="trouble"><span>还不确定有没有生成，先看看你的个人连接器，别重复发送。</span></div>';
   const provider = state.config?.providers?.find(item => item.provider_id === state.provider), console_ = safeExternalUrl(provider?.console_url);
   const fixes = LINE_PROBLEMS.has(code) ? ['<button type="button" class="btn sm primary" data-fix="connect">重新接通</button>', retry]
-    : code === "provider_quota_exhausted" ? [console_ ? `<a class="btn sm primary" href="${escapeHtml(console_)}" target="_blank" rel="noreferrer">去厂商充值</a>` : "", '<button type="button" class="btn sm" data-fix="connect">换一条线路</button>', retry]
+    : code === "provider_quota_exhausted" ? [ios.available ? '<button type="button" class="btn sm primary" data-fix="quota">查看额度说明</button>' : console_ ? `<a class="btn sm primary" href="${escapeHtml(console_)}" target="_blank" rel="noreferrer">去厂商充值</a>` : "", '<button type="button" class="btn sm" data-fix="connect">换一条线路</button>', retry]
     : MODEL_PROBLEMS.has(code) ? ['<button type="button" class="btn sm primary" data-fix="model">换一个型号</button>', retry]
     : [retry];
   return `<div class="trouble"><span><b>${code === "request_cancelled" ? "已经停止。" : UNANSWERED.has(code) ? "没有收到回复。" : "没有发出去。"}</b> ${escapeHtml(displayError(new Error(code || "chat_failed")))}</span><span class="fix">${fixes.join("")}</span></div>`;
@@ -5593,7 +5753,7 @@ function timelineMarkup(thread, messages, hasEarlier, hasNewer) {
     const user = message.role === "user", presenting = !user && presentationFor()?.messageId === message.id, latest = index === messages.length - 1;
     const blocks = user ? message.contentBlocks : visibleBlocksFor(message);
     if (presenting && !blocks.length) continue; // Nothing of it is out yet: the typing dots speak for her.
-    const foot = [message.partial ? "没说完，先留着收到的部分" : "", state.featurePreferences?.usagePreferences?.showUsage === true && !user ? usageText(message) : ""].filter(Boolean).map(escapeHtml).join(" · ");
+    const foot = [user && message.imageAttached ? "本轮附图 · 未保留原图" : "", message.partial ? "没说完，先留着收到的部分" : "", state.featurePreferences?.usagePreferences?.showUsage === true && !user ? usageText(message) : ""].filter(Boolean).map(escapeHtml).join(" · ");
     const note = !user && message.communicationChannel === "text" && (message.replyAs === "voice" || voiced.has(message.requestId)) && window.projectSnowVoice?.note?.(message, { presenting }) || "";
     const body = note || blocks.map(blockHtml).join("");
     parts.push(`<article class="message ${message.role} ${message.status}${key < today && (thread.dayChoice || state.dayContinuityPreference) === "start_today" ? " earlier-day" : ""}" data-message-id="${escapeHtml(message.id)}"><div class="message-avatar">${user ? analystAvatarMarkup({ priority: latest }) : avatarMarkup(character, { priority: latest })}</div><div class="message-body"><div class="message-content-stack${note ? " voice" : ""}">${body}</div>${user || presenting ? "" : window.projectSnowVoice?.bar(message) || ""}${foot ? `<div class="message-foot">${foot}</div>` : ""}${user && message.status === "failed" ? troubleMarkup(message) : ""}</div>${user || presenting ? "" : window.projectSnowVoice?.button(message) || ""}${presenting || !blocks.length ? "" : `<button type="button" class="ib message-do" data-message-menu="${escapeHtml(message.id)}" aria-label="${user ? "我的" : escapeHtml(character?.display_name || "她") + "的"}这条消息：更多操作" aria-haspopup="menu">${iconMarkup("more")}</button>`}</article>`);
@@ -5625,6 +5785,7 @@ async function onTimelineClick(event) {
   else if (data.hear) window.projectSnowVoice?.toggle(currentThread()?.messages.find(message => message.id === target.closest("[data-message-id]").dataset.messageId));
   else if (data.transcript) void window.projectSnowVoice?.transcript(currentThread()?.messages.find(item => item.id === data.transcript));
   else if (data.fix === "connect") void openConnect();
+  else if (data.fix === "quota" && ios.available) void openLazily("/ui/line.js", module => module.lineHelp(host, state.provider, "quota"));
   else if (data.fix === "model") go("page", "line");
   else if (data.day) void chooseDay(data.day);
   else if ("dayDefault" in data) {
@@ -6139,7 +6300,8 @@ function renderStageSpeech(assistantMessage) {
   const completeSpeech = waitsForVoice ? "" : inPersonSurfaceText(visibleAssistantBlocks, "speech");
   const conversationStarted = (currentThread()?.messages || []).some(message => message.communicationChannel === "in_person"
     && message.source !== "presence_arrival" && message.conversationSegmentId === currentThread()?.conversationSegmentId);
-  $("stage-narration").textContent = action || (!assistantMessage && !conversationStarted ? plain(state.scene?.character_activity) : "");
+  const direction = action || (!assistantMessage && !conversationStarted ? plain(state.scene?.character_activity) : "");
+  if ($("stage-narration").textContent !== direction) $("stage-narration").textContent = direction;
   const speech = completeSpeech || (!assistantMessage && !conversationStarted ? "……" : "");
   const speechKey = assistantMessage
     ? completeSpeech
@@ -6230,13 +6392,40 @@ function movementInvitationFor(item, name) {
 }
 function renderAll() { renderTimeline(); renderStage(); renderTranscript(); renderRequestStatus(); }
 
+function photoTools() {
+  // The narrow composer needs its compact layout before the photo button appears.
+  return Promise.all([loadOptionalModule("/ui/chat-image.js"), loadStyles("/ui/chat-image.css")]).then(([module]) => {
+    Object.assign(errorMessages, module.imageProblems);
+    return module;
+  });
+}
+let openingPhoto = false;
+async function attachPhotoPicker() {
+  if (openingPhoto || singlePhoto || !state.config?.image_input?.enabled || covered() || groupsRuntime?.visible) return;
+  openingPhoto = true;
+  try {
+    const { photoComposer } = await photoTools();
+    singlePhoto = photoComposer(host, { form: $("composer"), input: $("message-input"),
+      changed: updateComposerAvailability, scope: () => {
+        const thread = currentThread();
+        return thread && !groupsRuntime?.visible && !covered() ? {
+          stamp: [chatVisit, thread.characterId, thread.channel],
+          label: (thread.channel === "in_person" ? "面对面 · " : "单聊 · ") + currentCharacter().display_name
+        } : null;
+      } });
+    updateComposerAvailability();
+  } catch { if (!covered()) toast("图片工具未加载。可以继续发文字，重进对话后再试。"); }
+  finally { openingPhoto = false; }
+}
+
 function updateComposerAvailability() {
   const writable = state.writerOwned && !writerTakeover;
   const selected = Boolean(state.selected), inPerson = currentThread()?.channel === "in_person", busy = globalRequestBusy() || !writable;
   const name = currentCharacter()?.display_name || "她";
-  $("apply-build-update").disabled = globalRequestBusy();
   $("message-input").disabled = !selected || !writable;
   for (const id of ["send-message", "go-in-person", "open-communicator", "open-movement-shortcuts", "stage-go-together"]) $(id).disabled = !selected || busy;
+  singlePhoto?.update(!selected || busy);
+  if (singlePhoto?.busy()) $("send-message").disabled = true;
   $("toggle-sticker").hidden = inPerson;
   $("toggle-action").hidden = !inPerson;
   $("toggle-sticker").disabled = !selected || busy || inPerson;
@@ -6247,7 +6436,6 @@ function updateComposerAvailability() {
   $("toggle-action").setAttribute("aria-expanded", String(inPerson && state.actionComposerOpen));
   updateActionDraftIndicator();
   $("message-input").placeholder = !selected ? "" : PHONE.matches ? "发点什么" : !configured() ? missingLine() : inPerson ? "说些什么，也可以只写动作……" : `给${name}发消息……`;
-  // 12-09: no 「记录只在这台设备」 under your own picture. Signed in, it shows your name and where records are.
   const me = state.account?.signed_in ? state.account : null;
   $("me-name").textContent = me?.account?.username || "分析员";
   $("me-note").textContent = recordStatus();
@@ -6338,7 +6526,7 @@ function resizeMessageInput() {
   const height = input.value ? input.scrollHeight + borders : input.offsetHeight;
   input.style.height = `${Math.max(minimum, Math.min(maximum, height))}px`;
   input.style.overflowY = height > maximum ? "auto" : "hidden";
-  input.scrollTop = scrollTop;
+  input.scrollTop = input.selectionStart === input.value.length ? input.scrollHeight : scrollTop;
 }
 let messageInputResizeFrame = 0;
 function scheduleMessageInputResize() {
@@ -6365,7 +6553,7 @@ function renderSelectedSticker() {
   const root = $("selected-sticker"), sticker = state.selectedSticker;
   root.hidden = !sticker || currentThread()?.channel === "in_person";
   if (root.hidden) return;
-  $("selected-sticker-image").src = sticker.thumbnail_src || sticker.display_src || sticker.src || "";
+  void setImage($("selected-sticker-image"), sticker.thumbnail_src || sticker.display_src || sticker.src || "");
   $("selected-sticker-image").alt = sticker.caption || "表情";
   $("selected-sticker-caption").textContent = `点「发送」，把「${sticker.caption || "表情"}」发给她`;
 }
@@ -6538,8 +6726,8 @@ function recoverableChatError(error) {
 
 function shouldReuseChatRequest(error) {
   const code = error instanceof Error ? error.message : plain(error);
-  // retryable=false prevents another generation; uncertain results still need their…
-  if (["public_database_unavailable", "subscription_result_unknown", "stream_commit_invalid", "stream_commit_conflict", "stream_commit_sequence", "upstream_invalid_response"].includes(code) || error instanceof SyntaxError) return true;
+  // Uncertain results still need a receipt even if generation must not be retried.
+  if (UNANSWERED.has(code) || ["public_database_unavailable", "subscription_result_unknown", "stream_commit_invalid", "stream_commit_conflict", "stream_commit_sequence", "upstream_invalid_response"].includes(code) || error instanceof SyntaxError) return true;
   if (error instanceof Error && error.retryable === false) return false;
   return error instanceof TypeError || [
     "stream_disconnected",
@@ -6572,19 +6760,19 @@ function compatibleRetrySnapshot(userMessage) {
   if (plain(chat.message) !== plain(userMessage.content)) return null;
   if (plain(chat.communication_channel) !== plain(userMessage.communicationChannel)) return null;
   if (plain(chat.movement_location_id) !== plain(userMessage.movementLocationId)) return null;
-  if (plain(chat.provider) !== state.provider || plain(chat.model) !== state.model) return null;
-  if (state.provider === SUBSCRIPTION_PROVIDER && snapshotSubscriptionEffort(chat) !== state.reasoningEffort) return null;
+  if (!plain(chat.provider) || !plain(chat.model)) return null;
   return { requestId: candidateRequestId, payload: structuredClone(chat), endpoint: v2 ? candidate.payload.endpoint : `${apiRoot}/chat/stream`,
     envelope: v2 ? structuredClone(candidate.payload.envelope) : null };
 }
 
-// An accepted request stays recoverable for at least ten minutes.
-const STILL_KNOWN_MS = 9 * 60000;
+// Only the initial dispatch may carry a credential. A receipt uses the
+// original UUID, content and context even if the active line has changed.
 /** askOnly: fetch an answer that may be waiting, but send nothing that could cost a call. */
-async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly = false, preparedId = "", visit = chatVisit } = {}) {
+async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly = false, preparedId = "", visit = chatVisit, replacesId = "", picture = null } = {}) {
   const sendStartedAt = performance.now();
-  let retrySnapshot = stateRecoveryAttempt ? null : compatibleRetrySnapshot(userMessage);
-  let requestId = plain(retrySnapshot?.requestId) || preparedId || id();
+  const retrySnapshot = stateRecoveryAttempt ? null : compatibleRetrySnapshot(userMessage);
+  if (askOnly && !retrySnapshot) return;
+  const requestId = plain(retrySnapshot?.requestId) || preparedId || id();
   const characterId = thread.characterId;
   const requestEpoch = state.historyEpoch;
   const requestSegment = retrySnapshot?.envelope?.segment_id || thread.conversationSegmentId;
@@ -6610,21 +6798,17 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     ...(userMessage.replyAs === "voice" ? { reply_as: "voice" } : {}),
   });
   let requestSnapshot = retrySnapshot?.payload || await buildRequestSnapshot();
-  if (!dialogueV2 && retrySnapshot && jsonBodyBytes({ ...requestSnapshot, credential: state.credential }) > PUBLIC_REQUEST_LIMIT_BYTES) {
-    state.retrySnapshots.delete(userMessage.id);
-    retrySnapshot = null;
-    requestId = id();
-    requestSnapshot = await buildRequestSnapshot();
-  }
   let boundedRequest;
-  let envelope = dialogueV2 ? retrySnapshot?.envelope || { protocol: DIALOGUE_PROTOCOL, chat: requestSnapshot,
+  let envelope = dialogueV2 ? retrySnapshot?.envelope || { protocol: DIALOGUE_PROTOCOL, chat: requestSnapshot, ...wornLook(characterId),
     session_context_package: dialoguePackage(thread), segment_id: requestSegment,
     memory_candidates: dialogueCandidates(characterId, userMessage.content) } : null;
   try {
     if (dialogueV2 && !retrySnapshot) envelope = { ...envelope, ...fitDialogueContext(envelope) };
-    if (dialogueV2 && retrySnapshot) {
-      boundedRequest = { ...requestSnapshot, credential: state.credential };
-      if (jsonBodyBytes({ ...envelope, chat: boundedRequest }) > PUBLIC_REQUEST_LIMIT_BYTES) throw new Error("request_too_large");
+    if (retrySnapshot) {
+      boundedRequest = { ...requestSnapshot };
+      delete boundedRequest.credential;
+      if (jsonBodyBytes(envelope ? { ...envelope, chat: boundedRequest } : boundedRequest) > PUBLIC_REQUEST_LIMIT_BYTES)
+        throw new Error("request_too_large");
     } else boundedRequest = fitPublicRequestPayload(
       { ...requestSnapshot, credential: state.credential },
       {
@@ -6634,14 +6818,14 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
       },
     );
   } catch (error) {
-    if (!dialogueV2 || !retrySnapshot) state.retrySnapshots.delete(userMessage.id);
+    if (!retrySnapshot) state.retrySnapshots.delete(userMessage.id);
     userMessage.requestId = requestId;
-    if (!dialogueV2 || !retrySnapshot) userMessage.requestSnapshot = null;
+    if (!retrySnapshot) userMessage.requestSnapshot = null;
     userMessage.status = "failed";
     userMessage.errorCode = error instanceof Error ? error.message : "request_too_large";
     userMessage.errorStage = "content_validation";
     state.latest.set(characterId, { requestId, errorCode: userMessage.errorCode, errorStage: userMessage.errorStage });
-    await dbPutThread(thread);
+    await dbPutThread(thread, { replacesId });
     if (state.selected === characterId) {
       renderAll();
       setRequestStatus(characterId, displayError(error));
@@ -6651,9 +6835,10 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
   }
   requestSnapshot = { ...boundedRequest };
   delete requestSnapshot.credential;
-  if (envelope && !retrySnapshot) envelope = { ...envelope, chat: structuredClone(requestSnapshot) };
+  if (envelope) envelope = { ...envelope, chat: structuredClone(requestSnapshot) };
   const storedSnapshot = envelope ? { endpoint: "/public/v2/chat/stream", envelope: structuredClone(envelope) } : requestSnapshot;
   const requestBody = JSON.stringify(envelope ? { ...envelope, chat: boundedRequest } : boundedRequest);
+  const receiptBody = () => JSON.stringify(envelope || requestSnapshot);
   const requestEndpoint = retrySnapshot?.endpoint || (dialogueV2 ? "/public/v2/chat/stream" : `${apiRoot}/chat/stream`);
   // Optional, isolated analytics signal: identifiers only; never inspect…
   try {
@@ -6776,14 +6961,15 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
   })();
   userMessage.requestSnapshot = structuredClone(storedSnapshot);
   state.retrySnapshots.set(userMessage.id, { requestId, payload: structuredClone(storedSnapshot) });
-  const userPersistence = dbPutThread(thread);
+  const userPersistence = dbPutThread(thread, { replacesId });
   let terminalResult = null;
   let confirmedAssistant = null;
   try {
     let result = null;
     let lastError = null;
     const backoffs = requestSnapshot.provider === SUBSCRIPTION_PROVIDER ? [0] : [0, 1000, 2000, 4000];
-    let mayExist = dialogueV2 && Boolean(retrySnapshot), sentAgain = false;
+    if (!retrySnapshot && navigator.onLine === false) throw new Error("chat_offline");
+    let mayExist = Boolean(retrySnapshot);
     for (let attempt = 0; attempt < backoffs.length; attempt += 1) {
       if (attempt > 0) {
         if (!recoverableChatError(lastError) || requestController.signal.aborted) throw lastError;
@@ -6798,10 +6984,18 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
         await abortableDelay(Math.max(backoffs[attempt], retryAfterMs), requestController.signal);
       }
       try {
-        const response = await fetch(requestEndpoint, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", ...(!mayExist ? conversationHeaders(characterId) : {}), ...(streamV2 ? { "X-Snow-Stream-Version": "2" } : {}), ...(mayExist ? { "X-Snow-Recovery-Only": "1" } : {}) }, signal: requestController.signal, body: requestBody });
+        // A receipt read always uses the original JSON endpoint, without a file.
+        const photo = !mayExist && picture ? picture.packet(dialogueV2 ? "v2" : "v1", requestBody) : null;
+        if (!mayExist && userMessage.imageAttached && !photo) throw Error("image_pick_required");
+        const response = await fetch(photo?.endpoint || requestEndpoint, { method: "POST", credentials: "same-origin",
+          ...(photo && {redirect:"error"}), headers: { "Content-Type": "application/json",
+            ...(!mayExist ? conversationHeaders(characterId) : {}), ...(streamV2 ? { "X-Snow-Stream-Version": "2" } : {}),
+            ...(mayExist ? { "X-Snow-Recovery-Only": "1" } : {}), ...photo?.headers },
+          signal: requestController.signal, body: mayExist ? receiptBody() : photo?.body || requestBody });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
           const detail = payload?.detail && typeof payload.detail === "object" ? payload.detail : {};
+          if (photo) picture.rejected(detail);
           const serverCode = plain(detail.code);
           const fallbackCode = [502, 503, 504].includes(response.status) ? "provider_network_error" : "chat_failed";
           const error = chatError(serverCode || fallbackCode, detail, response.status);
@@ -6817,19 +7011,15 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
         break;
       } catch (error) {
         lastError = error;
-        if (mayExist && !received && error.message === "request_result_unavailable" && Date.now() - userMessage.createdAt < STILL_KNOWN_MS && !sentAgain) {
-          if (askOnly) throw new Error("request_never_arrived");
-          mayExist = false;
-          sentAgain = true;
-          attempt = -1;
-          continue;
-        }
-        mayExist = dialogueV2;
+        // A missing receipt is not proof that the provider never ran.
+        mayExist = true;
         if (attempt === backoffs.length - 1 || !recoverableChatError(error)) throw error;
       }
     }
     if (!result) throw lastError || new Error("stream_disconnected");
     terminalResult = result;
+    if (!retrySnapshot && !result.idempotentReplay && state.credential === boundedRequest.credential &&
+        state.provider === requestSnapshot.provider && state.model === requestSnapshot.model) state.lineAnswered = true;
     // A confirmed terminal reply is a completed business action.
     window.clearTimeout(requestTimeout);
     const activeRequest = state.chatRequestByCharacter.get(characterId);
@@ -6944,14 +7134,16 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     }
     const error = caught?.name === "AbortError" ? new Error(requestTimedOut ? "provider_timeout" : "request_cancelled") : caught;
     const contextRetired = dialogueV2 && await retireRejectedDialogueContext(error, thread, envelope, ownsRequest);
-    if (!dialogueV2 && !latencyV2 && !committedReply?.blocks.length && requestSnapshot.provider !== SUBSCRIPTION_PROVIDER && stateRecoveryAttempt < 1 && statePackageRecoveryError(error) && !requestController.signal.aborted) {
+    if (!userMessage.imageAttached && !retrySnapshot && !askOnly && !dialogueV2 && !latencyV2 && !committedReply?.blocks.length && requestSnapshot.provider !== SUBSCRIPTION_PROVIDER && stateRecoveryAttempt < 1 && statePackageRecoveryError(error) && !requestController.signal.aborted) {
       cancelPresentationQueue(characterId, requestId);
       state.retrySnapshots.delete(userMessage.id);
       await clearPersistedWorldPackage();
       if (characterId === state.selected) renderScene();
       return await runChat(thread, userMessage, { stateRecoveryAttempt: stateRecoveryAttempt + 1, visit });
     }
-    if (!committedReply?.blocks.length && !dialogueV2 && !shouldReuseChatRequest(error)) {
+    if (!committedReply?.blocks.length && !askOnly && !shouldReuseChatRequest(error) &&
+        (error.message === "chat_offline" || contextRetired || (!error.usage && error.httpStatus >= 400 &&
+          error.httpStatus < 500 && ![408, 409, 410].includes(error.httpStatus)))) {
       state.retrySnapshots.delete(userMessage.id);
       userMessage.requestSnapshot = null;
     }
@@ -6999,7 +7191,7 @@ async function runChat(thread, userMessage, { stateRecoveryAttempt = 0, askOnly 
     void flushDeferredPresenceRefresh();
   }
 }
-async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = null, movementLocationId = "", replyAs = "", preparedId = "" } = {}) {
+async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = null, movementLocationId = "", replyAs = "", preparedId = "", replaceFailed = null, attachment = null } = {}) {
   if (!state.selected || !state.writerOwned || globalRequestBusy()) return false;
   cancelBackgroundSummaries();
   const total = renderBlocksText(blocks).length;
@@ -7008,7 +7200,7 @@ async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = nu
     showBanner("一次最多 2000 字，动作也算在内。");
     return false;
   }
-  if (sceneActionsV2Enabled() && !movementLocationId && blocks.length === 1 && blocks[0].type === "message"
+  if (!attachment && !replaceFailed && sceneActionsV2Enabled() && !movementLocationId && blocks.length === 1 && blocks[0].type === "message"
     && isPureRendezvousJoin(renderBlocksText(blocks)) && signedPendingRendezvous().value) {
     const original = { message: $("message-input").value, action: $("action-input").value };
     const success = await arriveSceneAction(renderBlocksText(blocks));
@@ -7026,13 +7218,24 @@ async function submitUserBlocks(blocks, { clearComposer = false, onAccepted = nu
   const visit = chatVisit, owner = state.composerDraftKey, original = [$("message-input").value, $("action-input").value];
   const thread = await dbGetThread(state.selected);
   if (!(await ensureContinuityDecision(thread)) || owner !== state.composerDraftKey || thread.characterId !== state.selected || globalRequestBusy()) return false;
-  const userMessage = normalizeMessage({ id: id(), characterId: thread.characterId, role: "user", contentBlocks: blocks, communicationChannel: thread.channel, createdAt: Date.now(), status: "pending", conversationSegmentId: thread.conversationSegmentId, movementLocationId });
+  const picture = attachment ? await attachment.approve() : null;
+  if (attachment && (!picture || !picture.valid() || !attachment.present() || globalRequestBusy() ||
+      !state.writerOwned || thread !== currentThread() || owner !== state.composerDraftKey ||
+      original[0] !== $("message-input").value || original[1] !== $("action-input").value)) return false;
+  const userMessage = normalizeMessage({ id: id(), characterId: thread.characterId, role: "user", imageAttached:!!picture, contentBlocks: blocks, communicationChannel: thread.channel, createdAt: Date.now(), status: "pending", conversationSegmentId: thread.conversationSegmentId, movementLocationId });
   if (replyAs === "voice" && thread.channel === "text") userMessage.replyAs = "voice";
+  // Wait for the continuity choice. Remove the failed row only in the
+  // transaction that stores its replacement, never before the user agrees.
+  if (replaceFailed) {
+    if (!state.writerOwned || !configured() || state.changingAccount || navigator.onLine === false ||
+        replaceFailed.status !== "failed" || !thread.messages.includes(replaceFailed) || thread !== currentThread()) return false;
+    thread.messages.splice(thread.messages.indexOf(replaceFailed), 1);
+    state.retrySnapshots.delete(replaceFailed.id);
+  } else thread.messageCount = Number(thread.messageCount || 0) + 1;
   thread.messages.push(userMessage);
-  thread.messageCount = Number(thread.messageCount || 0) + 1;
   onAccepted?.();
   if (clearComposer && !composingFields.size && $("message-input").value === original[0] && $("action-input").value === original[1]) emptyComposer(thread);
-  await runChat(thread, userMessage, { preparedId, visit });
+  await runChat(thread, userMessage, { preparedId, visit, picture, replacesId: replaceFailed?.id || "" });
   return userMessage.status === "sent";
 }
 // 只改变下一条回复的形式。录音和权限不属于这个开关。
@@ -7065,8 +7268,10 @@ function emptyComposer(thread) {
 }
 async function sendMessage(event) {
   event.preventDefault();
-  if (composingFields.size) return;
+  if (composingFields.size || singlePhoto?.busy()) return;
+  const attachment = singlePhoto?.present() ? singlePhoto : null;
   const blocks = inputBlocks(), replyAs = wantsVoice(blocks) ? "voice" : "";
+  if (attachment && !blocks.length) blocks.push({type:currentThread()?.channel === "in_person" ? "speech" : "message", text:"[图片]"});
   const owner = draftKey(), quoted = replyDraft();
   if (quoted && blocks.length) {
     if (blocks[0].type === "message") blocks[0].text = replyPrefix() + blocks[0].text;
@@ -7074,7 +7279,8 @@ async function sendMessage(event) {
   }
   // Unlock audio in the gesture. A delivered voice message still waits for a tap.
   if (replyAs || currentThread()?.channel === "in_person") window.projectSnowVoice?.prime();
-  const sent = submitUserBlocks(blocks, { clearComposer: true, replyAs, onAccepted: () => {
+  const sent = submitUserBlocks(blocks, { clearComposer: true, replyAs, attachment, onAccepted: () => {
+    attachment?.reset();
     if (quoted && quoted === state.replyDrafts.get(owner)) { state.replyDrafts.delete(owner); renderReplyDraft(); }
     state.voiceAsk = "";
     syncVoiceAsk();
@@ -7082,29 +7288,33 @@ async function sendMessage(event) {
   await sent;
 }
 async function retryMessage(messageId, { thread = currentThread(), askOnly = false } = {}) {
-  if (globalRequestBusy() || askOnly && !configured()) return;
-  if (!configured()) return openConnect();
-  const message = thread?.messages.find((item) => item.id === messageId && item.role === "user");
+  if (globalRequestBusy() || !state.writerOwned || state.changingAccount) return;
+  const message = thread?.messages.find(item => item.id === messageId && item.role === "user");
   if (!message || message.status !== "failed") return;
-  if (message.errorCode === "request_result_unavailable") return askOnly ? undefined : sayAgain(thread, message);
-  const snapshot = state.retrySnapshots.get(message.id)
-    || (message.requestId && message.requestSnapshot ? { requestId: message.requestId, payload: message.requestSnapshot } : null);
-  const v2 = snapshot?.payload?.endpoint === "/public/v2/chat/stream";
-  const chat = v2 ? snapshot.payload.envelope?.chat : snapshot?.payload;
-  if (snapshot && (
-    plain(chat?.provider) !== state.provider
-    || plain(chat?.model) !== state.model
-    || (state.provider === SUBSCRIPTION_PROVIDER && snapshotSubscriptionEffort(chat) !== state.reasoningEffort)
-  )) {
-    if (askOnly) return;
-    if (v2) return sayAgain(thread, message);
-    state.retrySnapshots.delete(message.id);
-    message.requestId = "";
-    message.requestSnapshot = null;
-    await dbPutThread(thread);
+  if (message.errorCode !== "request_result_unavailable" && message.errorCode !== "chat_offline" &&
+      compatibleRetrySnapshot(message)) return runChat(thread, message, { askOnly: true });
+  if (askOnly) return;
+  if (message.imageAttached) {
+    if (thread !== currentThread() || message.communicationChannel !== thread.channel || !singlePhoto) return showBanner(errorMessages.image_pick_required);
+    if (inputBlocks().length || singlePhoto.present()) return showBanner("已保留当前草稿，请手动选图后发送。");
+    for (const block of message.contentBlocks) {
+      if (block.type === "action") { state.actionComposerOpen = true; $("action-input").value = block.text; }
+      else if (["message","speech"].includes(block.type) && block.text !== "[图片]") $("message-input").value = block.text;
+    }
+    updateInputCount(); updateComposerAvailability();
+    return singlePhoto.open();
   }
-  if (v2 && !compatibleRetrySnapshot(message)) return askOnly ? undefined : sayAgain(thread, message);
-  await runChat(thread, message, { askOnly });
+  if (navigator.onLine === false) return toast("还没有联网。连上网络后再试。");
+  if (!configured()) return openConnect();
+  if (message.errorCode === "request_result_unavailable" || message.errorCode === "chat_offline" || message.requestSnapshot) {
+    if (message.errorCode !== "chat_offline" && !await ask({
+      title: "作为新消息再发一次？", note: "没有查到原来的结果。上一次可能已计费，重新发送会再次调用当前模型。", action: "确认再发"
+    })) return;
+    if (globalRequestBusy() || !state.writerOwned || state.changingAccount || thread !== currentThread() ||
+        !thread.messages.includes(message) || message.status !== "failed" || !configured()) return;
+  }
+  return submitUserBlocks(message.contentBlocks, { movementLocationId: message.movementLocationId,
+    replyAs: message.replyAs, replaceFailed: message });
 }
 /** She may have answered while the page was closed. Asking for that answer costs nothing. */
 async function fetchWaitingAnswer() {
@@ -7112,17 +7322,6 @@ async function fetchWaitingAnswer() {
   if (!message) return;
   for (let turn = 0; globalRequestBusy() && turn < 100; turn += 1) await delay(150);
   await retryMessage(message.id, { thread: state.threads.get(message.characterId), askOnly: true });
-}
-/** The old request cannot be picked up any more, so the same words go out as a new one. */
-async function sayAgain(thread, message) {
-  if (thread !== currentThread()) return;
-  thread.messages.splice(thread.messages.indexOf(message), 1);
-  thread.messageCount = Math.max(0, Number(thread.messageCount || 0) - 1);
-  state.retrySnapshots.delete(message.id);
-  state.persistedMessages.delete(message.id);
-  await storeDelete("messages", message.id);
-  await dbPutThread(thread);
-  await submitUserBlocks(message.contentBlocks, { movementLocationId: message.movementLocationId });
 }
 function successfulChatMessages(thread) {
   return (thread.messages || []).filter((message) => message.conversationSegmentId === thread.conversationSegmentId && message.role === "assistant" && message.status === "sent" && !["presence_arrival", "scene_action"].includes(message.source));
@@ -7164,7 +7363,7 @@ function cancelBackgroundSummaries() {
   state.summaryInFlight.clear();
 }
 async function runAutoSummary(thread) {
-  if (state.provider === SUBSCRIPTION_PROVIDER || !thread.summaryRequestId || !state.autoSummaryEnabled || !configured() || state.summaryInFlight.has(thread.characterId) || globalRequestBusy()) return;
+  if (state.provider === SUBSCRIPTION_PROVIDER || !thread.summaryRequestId || !state.autoSummaryEnabled || !configured() || state.summaryInFlight.has(thread.characterId) || historyOrBackgroundBusy()) return;
   state.summaryInFlight.add(thread.characterId);
   const controller = new AbortController();
   state.summaryControllers.set(thread.characterId, controller);
@@ -7260,10 +7459,15 @@ async function performSceneAction(action, characterId = state.selected, signal =
           headers: previous || attempt ? { "X-Snow-Recovery-Only": "1" } : {}, body: JSON.stringify(envelope) });
         break;
       } catch (error) {
-        // This rejection precedes the request claim. There is no result to
-        // reconcile. Never apply it to a visit, uncertain send or recovery.
+        // Another device or a letter has the turn, and nothing was claimed: ask
+        // again later. Never apply it to a visit, uncertain send or recovery.
         if (!previous && attempt === 0 && action === "resolve" && error.httpStatus === 429 && error.message === "subject_generation_busy") {
           error.sceneReadDeclined = true;
+          setTimeout(() => {
+            if (characterId !== state.selected) return;
+            state.deferredPresenceCharacter = characterId;
+            void flushDeferredPresenceRefresh();
+          }, 3000);
           throw error;
         }
         if (attempt === 2 || error?.name === "AbortError" || !recoverableChatError(error)) throw error;
@@ -7339,7 +7543,7 @@ async function createPresenceArrivalSnapshot(result, join, thread, encounter = f
   const envelope = fitPublicRequestPayload({
     protocol: "public-presence-arrival-v2", arrival_id: join.request_id,
     ...(encounter ? { arrival_mode: "encounter" } : {}),
-    arrival_ticket: result.arrival_ticket, character_id: thread.characterId,
+    arrival_ticket: result.arrival_ticket, character_id: thread.characterId, ...wornLook(thread.characterId),
     segment_id: join.segment_id, state_package: result.state_package,
     session_context_package: result.session_context_package,
     provider: state.provider, model: state.model, ...subscriptionReasoningPayload(),
@@ -7425,7 +7629,6 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false, visit = 
       setRequestStatus(characterId, result.terminal_error ? arrivalReactionUnavailableMessage(result.terminal_error) : "", requestId);
       renderAll();
       if (message && !recoveryOnly) {
-        // Her picture and her voice are made ready behind the curtain, then both come at once.
         curtainNote(characterId, "她在想第一句说什么……");
         await Promise.race([Promise.all([
           warmCharacterStage(characterById(characterId), message.expressionState, message.performanceId).catch(() => false),
@@ -7436,7 +7639,8 @@ async function sendPresenceArrival(characterId, { recoveryOnly = false, visit = 
     }
   } catch (error) {
     if (!owns()) return;
-    const unavailable = ["request_result_unavailable", "arrival_ticket_expired", "invalid_arrival_ticket",
+    const unavailable = error.message === "invalid_look" && error.httpStatus === 422 ||
+      ["request_result_unavailable", "arrival_ticket_expired", "invalid_arrival_ticket",
       "state_subject_mismatch", "session_context_subject_mismatch"].includes(error.message);
     const current = state.dialogueByCharacter.get(characterId);
     if (current?.arrivalSnapshot?.envelope?.arrival_id === requestId) {
@@ -7467,7 +7671,7 @@ function raiseCurtain(characterId, note = "正在过去……") {
   // The click that brought us here is what lets her voice play when the curtain lifts.
   window.projectSnowVoice?.prime();
   curtainOwner = characterId;
-  // 12-09: 小吉 takes you there, so the curtain shows 小吉终端's own face, not hers (it is in the page already).
+  // 小吉 takes you there, so the curtain shows its face.
   if (curtain.hidden || curtain.classList.contains("lifting")) {
     curtain.classList.remove("lifting");
     curtainShownAt = performance.now();
@@ -7657,7 +7861,7 @@ function openDrawer(name) {
   if (!state.selected) return;
   state.drawerReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   for (const panel of [$("info-panel"), $("transcript-panel")]) panel.hidden = panel.id !== name;
-  $("drawer-scrim").hidden = !drawerCovers();
+  $("drawer-scrim").hidden = false;
   $("open-info").setAttribute("aria-expanded", String(name === "info-panel"));
   if (name === "info-panel") void renderInfo();
   else {
@@ -7721,14 +7925,24 @@ function openWardrobe(character = currentCharacter(), item, { fromGuide = false 
 }
 function historyScope() {
   const owner = state.account?.records?.enabled && !state.cloud?.paused ? state.account.records.owner_tag : "";
-  return { session: state.account?.session_id || "", owner: owner || "" };
+  const timeline = owner && state.account.records.timeline;
+  return { session: state.account?.session_id || "", owner: owner || "", ...(timeline ? { timeline } : {}) };
+}
+function historyClearFence(token, scope) {
+  const epoch = state.historyEpoch;
+  return () => {
+    assertHistoryWriter(token);
+    const current = historyScope();
+    if (epoch !== state.historyEpoch || current.session !== scope?.session || current.owner !== scope?.owner || current.timeline !== scope?.timeline)
+      throw Error("history_busy");
+  };
 }
 async function confirmHistoryClear(title, what, action = "清空") {
   const scope = historyScope();
   const where = scope.owner ? "同步后，云端和其他已同步的设备也会删除这些记录。" : "只清空这台设备上的记录。";
   if (!await ask({ title, note: `${what}。${where}操作无法撤销，想留一份请先导出。`, action, danger: true })) return null;
   const current = historyScope();
-  if (scope.session !== current.session || scope.owner !== current.owner) {
+  if (scope.session !== current.session || scope.owner !== current.owner || scope.timeline !== current.timeline) {
     toast("账号或同步状态已改变，未清空记录。请重新确认。");
     return null;
   }
@@ -7919,7 +8133,7 @@ function hideStageInterface(hidden, { focus = true } = {}) {
   (hidden ? $("restore-stage-ui") : back)?.focus({ preventScroll: true });
 }
 $("chat-more").onclick = () => menu($("chat-more"), [
-  { label: "搜索和回看", icon: "hist", run: () => openDrawer("transcript-panel") },
+  { label: "回看", icon: "hist", run: () => openDrawer("transcript-panel") },
   { label: state.pinnedCharacters.has(state.selected) ? "取消置顶" : "置顶", icon: "pinned", run: () => void togglePinned(state.selected) },
   groupsRuntime?.canGather?.() ? { label: "发起小聚", icon: "pin", run: () => void groupsRuntime.composeGroup([state.selected], { gathering: true }) } : null,
   groupsRuntime?.canCreate?.() ? { label: "拉人建群", icon: "users", run: () => groupsRuntime.composeGroup([state.selected]) } : null,
@@ -7955,7 +8169,13 @@ window.addEventListener("keydown", (event) => {
     else if ($("chat-app").classList.contains("ui-hidden")) { event.preventDefault(); hideStageInterface(false); }
     return;
   }
-  if (event.key.toLocaleLowerCase() === "h" && !event.ctrlKey && !event.metaKey && !event.altKey && $("chat-app").dataset.channel === "in_person"
+  const key = event.key.toLocaleLowerCase(), command = event.ctrlKey || event.metaKey;
+  if (key === "k" && command && !PHONE.matches) {
+    event.preventDefault();
+    showCommunicator(true);
+    $("character-search").focus();
+  }
+  if (key === "h" && !command && !event.altKey && $("chat-app").dataset.channel === "in_person"
     && !document.activeElement?.matches("input, textarea, select")) hideStageInterface(!$("chat-app").classList.contains("ui-hidden"));
 });
 let messageInputWidth = 0;
@@ -8152,7 +8372,11 @@ async function replaceHistory(fromCloud) {
     updateComposerAvailability();
   }
   renderAll();
-  featureEmit("history-changed", { fromCloud });
+  // renderAll has already installed the current message or removed its DOM.
+  // Cancelling that new session leaves visible controls with no page to turn.
+  const keepStage = fromCloud && $("chat-app").dataset.channel === "in_person" &&
+    $("stage-speech").firstElementChild?.classList.contains("snow-page") === true;
+  featureEmit("history-changed", { fromCloud, keepStage });
   try { await groupsRuntime?.refresh({ fromCloud }); }
   catch { failGroupSupport(); }
 }
@@ -8211,7 +8435,21 @@ async function takeOverSession() {
 }
 
 async function deleteCharacterHistory(characterId, scope) {
-  if (!state.writerOwned || globalRequestBusy()) throw new Error("history_busy");
+  if (!state.writerOwned || globalRequestBusy() || writerReleasePending) throw new Error("history_busy");
+  clearingThread = true;
+  historyClearPending = performThreadClear(characterId, scope).finally(() => {
+    clearingThread = false; historyClearPending = null; updateComposerAvailability();
+  });
+  updateComposerAvailability();
+  return historyClearPending;
+}
+let clearingThread = false;
+async function performThreadClear(characterId, scope) {
+  const check = historyClearFence(historyWriterToken(), scope);
+  check();
+  const through = await host.background?.clear(scope, characterId, check);
+  check();
+  if (externalRequestBusy() || groupNetworkBusy) throw Error("history_busy");
   const acknowledge = readReceipt("thread", characterId), seen = unreadCount(characterId);
   cancelBackgroundSummaries();
   state.historyEpoch += 1;
@@ -8233,7 +8471,7 @@ async function deleteCharacterHistory(characterId, scope) {
   else acknowledge?.();
   if (characterId === state.selected) { restoreDraft(); renderAll(); }
   renderCharacters();
-  featureEmit("history-cleared", { streams: [`thread:${characterId}`], scope });
+  featureEmit("history-cleared", { streams: [`thread:${characterId}`], scope, through });
   featureEmit("history-changed");
   broadcastHistoryChange();
 }
@@ -8298,12 +8536,21 @@ async function writeHistoryRows({ threads = [], messages = [], appState = [], re
 }
 function clearSingleHistorySafely(assertGroupCurrent, { token = historyWriterToken(), requirePersistent = false } = {}) {
   return mutateHistoryWithWriter(token, (tx, lease) => {
+    // The per-space watermark carries no message data. Clearing local history
+    // must not re-import the same mail on the next foreground event.
+    const cursor = tx.objectStore("app_state").get("account_letter_cursor_v1");
+    cursor.onsuccess = () => {
+      const after = cursor.result?.after;
+      if (Number.isSafeInteger(after) && after > 0)
+        tx.objectStore("app_state").put({ key: "account_letter_cursor_v1", after });
+    };
     for (const name of ["threads", "messages", "app_state"]) tx.objectStore(name).clear();
     if (lease) tx.objectStore("app_state").put(lease);
   }, { assertGroupCurrent, requirePersistent });
 }
 /** `local` leaves the cloud copy alone: the visitor is only leaving this device. */
 function clearAllHistory({ local = false, scope = historyScope() } = {}) {
+  if (clearingThread) return Promise.reject(new Error("history_busy"));
   if (historyClearPending) return historyClearPending;
   if (!state.writerOwned || writerReleasePending || externalRequestBusy()) return Promise.reject(new Error("history_busy"));
   const token = historyWriterToken();
@@ -8313,13 +8560,19 @@ function clearAllHistory({ local = false, scope = historyScope() } = {}) {
 }
 async function performClearAllHistory(token, local, scope) {
   const acknowledge = local ? null : readReceipt("all");
+  const check = historyClearFence(token, scope);
   // Retry a failed/lazy group runtime before promising a cross-database clear.
   if (!await ensureGroupSupport()) throw new Error("group_storage_failed");
-  assertHistoryWriter(token);
-  if (groupsRuntime) await mutateHistoryWithWriter(token, tx => tx.objectStore("app_state").put({ key: "groups_clear_pending", pending: true }));
-  assertHistoryWriter(token);
+  check();
+  const through = local ? 0 : await host.background?.clear(scope, "", check);
+  check();
+  if (groupsRuntime) await mutateHistoryWithWriter(token, tx => {
+    check();
+    tx.objectStore("app_state").put({ key: "groups_clear_pending", pending: true });
+  });
+  check();
   await groupsRuntime?.beginClearAll();
-  assertHistoryWriter(token);
+  check();
   cancelBackgroundSummaries();
   state.historyEpoch += 1;
   featurePreferenceEpoch += 1;
@@ -8337,20 +8590,19 @@ async function performClearAllHistory(token, local, scope) {
     await dbGetThread(state.selected); assertHistoryWriter(token);
     restoreDraft(); await resolvePresence(); assertHistoryWriter(token);
   }
-  featureEmit("history-cleared", { all: true, local, scope });
+  featureEmit("history-cleared", { all: true, local, scope, through });
   acknowledge?.();
   featureEmit("history-changed");
   broadcastHistoryChange();
   renderAll();
   renderCharacters();
-  renderHomeSoon();
 }
 // A backup check needs only message keys. Never read chat bodies, save drafts,
 // switch to memory storage or advance either database when a read fails.
 async function backupMessageIds() {
   const token = historyWriterToken(), epoch = state.historyEpoch, groups = groupsRuntime;
   const ready = () => state.storageAvailable && host.groupHistoryAvailable() && groups === groupsRuntime
-    && epoch === state.historyEpoch && !globalRequestBusy() && !state.cloud?.working;
+    && epoch === state.historyEpoch && !historyOrBackgroundBusy() && !state.cloud?.working;
   if (!ready()) throw Error("history_busy");
   const db = await openDB();
   if (!db) throw Error("history_storage_required");
@@ -8381,7 +8633,7 @@ async function exportHistory() {
   });
 }
 async function importHistory(backup) {
-  if (!state.writerOwned || globalRequestBusy()) throw new Error("history_busy");
+  if (!state.writerOwned || historyOrBackgroundBusy()) throw new Error("history_busy");
   const write = featurePreferenceWrite.catch(() => {}).then(async () => {
     cancelBackgroundSummaries();
     await saveDraftNow();
@@ -8404,33 +8656,6 @@ async function importHistory(backup) {
   featurePreferenceWrite = write;
   await write;
 }
-let initialBuild = null;
-let pendingBuild = null;
-async function checkBuildUpdate() {
-  if (document.hidden) return;
-  try {
-    const info = await api("/build-info", { timeoutMs: 8000, cache: "no-store" });
-    if (!info.app_version) return;
-    if (!initialBuild) { initialBuild = info; return; }
-    const changed = info.app_version !== initialBuild.app_version || (info.revision && initialBuild.revision && info.revision !== initialBuild.revision);
-    if (!changed || buildIdentity(info) === tabPreferences.getItem("project-snow-public:dismissed-build")) return;
-    pendingBuild = info;
-    $("build-update-banner").hidden = false;
-    $("apply-build-update").disabled = globalRequestBusy();
-  } catch { /* Optional deployment metadata never blocks the conversation. */ }
-}
-$("dismiss-build-update").onclick = () => {
-  if (pendingBuild) tabPreferences.setItem("project-snow-public:dismissed-build", buildIdentity(pendingBuild));
-  $("build-update-banner").hidden = true;
-};
-$("apply-build-update").onclick = async () => {
-  if (globalRequestBusy()) { toast("等她说完就能更新。"); return; }
-  cancelBackgroundSummaries();
-  await saveDraftNow();
-  await Promise.all([...state.threads.values()].map(dbPutThread));
-  window.location.reload();
-};
-if (!letterWorker) window.addEventListener("focus", () => { void checkBuildUpdate(); });
 window.addEventListener("pagehide", event => {
   // A frozen document resumes its original channels, UI and Web Lock.
   if (event.persisted) return;
@@ -8446,10 +8671,12 @@ const WELCOME_KEY = "project-snow-public:welcome:2";
 // 按需加载的页面只通过这个对象使用引擎。
 const host = {
   foreground, inboxBubbles, readingRoom, persistUnread, notifyMessage, readReceipt,
+  nativeNotifications: ios.available ? enabled => ios.notifications(enabled) : null,
+  notificationState: () => ios.notificationState?.(), noticeControls: ios.available ? ios.noticeControls : null,
   phoneLetters: phonePage() && !location.search && typeof window.SnowPhone.letterAllowed === "function" ? {
-    scope: phoneScope, commit: saveProactiveMessage, account: readAccount,
+    scope: phoneScope, commit: saveProactiveMessage, account: readAccount, refreshDay: refreshLetterDay, accountActive: false,
     acquireWriter, openDB,
-    idle: () => !writerReleasePending && !reloadingHistory && !composingFields.size,
+    idle: () => !writerReleasePending && !reloadingHistory && !composingFields.size && !groupsRuntime?.unresolved,
     writes: () => [draftWriteQueue, featurePreferenceWrite],
     current: () => !leavingSpace && !writerTakeover && !state.changingAccount && !state.staleProactiveWorld &&
       statePackageOrder(state.worldPackage).scheduleDate === localDayKey(),
@@ -8460,14 +8687,14 @@ const host = {
   clearActivities: streams => activityJournal?.clearActivities(host, streams),
   state, api, storageName, leaveAccountSpace, phoneCursor, conversationHeaders, legacyGuest: () => !!accountSpace?.legacy, v2: (path, options) => dialogueHttp.request(path, options), localPreferences, tabPreferences,
   on: featureOn, emit: featureEmit, go, missingLine, openCharacter, visitCharacter, visitEncounter, openGroup, openDrawer, closeDrawers, openConnect, openFeedback, openTogether, showMessage,
-  configured, canRecordNotebook, setLine, clearCredential, saveCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, errorMessages, safeExternalUrl,
-  characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, presenceText, worldPresence, sceneVisualKey,
-  currentThread, currentCharacter, latestInPersonMessage, renderBlocksText, wireBlocks, normalizeBlocks, normalizeMessage, favoriteRef,
+  configured, photoTools, canRecordNotebook, setLine, clearCredential, retentionPolicy, setAccount, loadAccount, recordStatus, confirmHistoryClear, displayError, safeExternalUrl,
+  characterById, characterAvatar, avatarMarkup, analystAvatarMarkup, polaroidMarkup, bindAvatarImages, escapeHtml, presenceOf, worldPresence, sceneVisualKey,
+  currentThread, currentCharacter, renderBlocksText, wireBlocks, normalizeBlocks, normalizeMessage,
   busy: globalRequestBusy, editingComposer, banner: showBanner, newId: id, configuredProviders: () => (state.config?.providers || []).filter((provider) => providerMode(provider.provider_id) === "api"),
   logic: ensureMemoryLogic, features: ensureFeatures, snapshot: featureSnapshot, groups: () => groupsRuntime, storeAll, storeGet, storePut, saveFeatureState, dbGetThread, dbPutThread,
   saveUiPreferences, saveConversationPreferences, syncReadingSize, syncInterfaceTone, applyMotionPreference, tonePreference, TONE_KEY, currentPeriod, periodNames: PERIOD_NAMES,
   currentMotionLevel, stageMotionTier, setMouth, gameSpeaker, receiveGameReply, finishReceivedPresentation, renderStage, renderTimeline, renderCharacters, movementCatalog, movementInvitationFor, submitUserBlocks, signedPendingRendezvous,
-  stickers: { load: loadStickers, catalogue: localStickerSectionValues, matches: stickerMatchesLoadedFilter }, updateComposerAvailability, updateInputCount,
+  stickers: { load: loadStickers, catalogue: localStickerSectionValues, matches: stickerMatchesLoadedFilter }, updateComposerAvailability,
   groupHistoryAvailable: () => Boolean(state.config && !groupSupportNotice && !groupsRuntime?.client.store.memory),
   takeOverSession, backupMessageIds,
   exportHistory, importHistory, clearAllHistory, writeHistoryRows, reloadHistory, broadcastHistoryChange, saveWorldPackage, featureModule, messagesOf: characterId => loadMessagePage(characterId, { limit: Number.MAX_SAFE_INTEGER }), deleteCharacterHistory: confirmDeleteCharacter, pruneExpiredMessages, storageBytes, saveDraftNow, cancelBackgroundSummaries,
@@ -8487,6 +8714,8 @@ async function boot() {
   showRoute();
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
   const config = await takeBootRequest("/config");
+  const inbox = () => loadOptionalModule("/modules/background-letters.mjs").catch(() => false);
+  const letterCode = config.accounts?.enabled && config.proactive_messages?.letters?.background ? inbox() : null;
   if (config.group_chat?.enabled || config.group_chat?.gathering_enabled) {
     void Promise.allSettled([import("/ui/groups.js"), import("/modules/group-client.mjs"),
       import("/modules/group-history.mjs"), import("/modules/group-proactive.mjs"), import("/ui/group-composer.js")]);
@@ -8498,6 +8727,7 @@ async function boot() {
       config.accounts?.enabled ? readAccount() : null]);
     initialAccount = account;
     accountSpace = await module.openSpace(account);
+    if (ios.available) await ios.session(account, accountSpace.name);
     if (accountSpace.temporary) useMemoryStorage();
     notifyAccount = module.watchSession(async restoring => {
       if (leavingSpace || state.changingAccount) return false;
@@ -8534,6 +8764,8 @@ async function boot() {
   await migrateBrowserState();
   await pruneExpiredMessages();
   await loadConfig(config, clothing);
+  // The account inbox must be ready before an erase or a proactive call.
+  const letters = letterCode && await Promise.race([letterCode, delay(2000).then(() => false)]);
   $("me-avatar").innerHTML = analystAvatarMarkup({ className: "s" });
   bindAvatarImages($("me-avatar"));
   if (isPreview(config) && config.group_chat?.local_preview && !configured()) {
@@ -8557,7 +8789,36 @@ async function boot() {
   restoreDraft();
   updateComposerAvailability();
   showRoute();
+  function startMailbox(module) {
+    if (!module || !module.backgroundProtocol(host)) return;
+    host.background = module.accountLetters(host, {
+      owner: phoneOwner,
+      commit: module.inboxWriter(host, { withFeatureWrite, compareMessageCursor, freshReply, renderAll }),
+      idle: () => !leavingSpace && !writerTakeover && !writerReleasePending && !reloadingHistory && !historyClearPending,
+      bridge: args => { if (window.SnowPhone?.accountLetters === true) phonePost("phoneAccountLetters", args); }
+    });
+    host.background.install();
+  }
+  if (letters === false) {
+    // Keep manual conversation usable without assuming a missing mailbox means no paid grant.
+    if (host.phoneLetters) host.phoneLetters.accountActive = true;
+    const stop = () => { throw Error("worker_unavailable"); };
+    const paused = host.background = {
+      view: () => ({}), publish() {}, wake() {}, pull: () => false, reserve: () => true, set: stop,
+      clear(scope) { if (scope.owner) stop(); },
+      async refresh() {
+        const module = await inbox();
+        if (host.background === paused) startMailbox(module);
+        return host.background === paused ? {} : host.background.refresh();
+      }
+    };
+    const reconnect = module => { if (host.background === paused) startMailbox(module); };
+    void letterCode.then(reconnect);
+    window.addEventListener("online", () => { if (host.background === paused) void inbox().then(reconnect); });
+    if (initialAccount?.signed_in) showBanner("收件箱未能加载。已有后台许可仍可能计费，请到「通讯线路」重新检查。聊天仍可用。");
+  } else startMailbox(letters);
   installDeviceNavigation();
+  installIOSLifecycle();
   if (!state.storageAvailable) showBanner("浏览器没有开放本地存储，这次聊天不会保存。");
   if (groupSupportNotice) showBanner(groupSupportNotice);
   if (initialAccount?.signed_in) {
@@ -8579,13 +8840,14 @@ async function boot() {
   void fetchWaitingAnswer();
   settleFirstScreen();
   deferUntilFirstScreenSettled(() => {
+    void loadOptionalModule("/ui/web-app.js").then(m => m.startWebApp(host)).catch(() => {});
+    if (config.heim_circle?.enabled || config.world_circle?.enabled)
+      void loadOptionalModule("/ui/circle-home.js").then(m => m.startCircles(host)).catch(() => {});
     setTimeout(() => { railReady = true; syncContactPhotos(); }, 600);
     if ((config.offline_preview || config.local_connected) && location.hash.startsWith("#home/preview/")) {
       void openLazily("/ui/preview.js", module => module.openPreview(host, null, { gallery: true }));
     }
     void ensureFeatures().then(() => loadOptionalModule("/ui/news.js")).then(module => module.startNews(host)).catch(() => {});
   });
-  void checkBuildUpdate();
-  window.setInterval(() => { void checkBuildUpdate(); }, 300000);
 }
 boot().catch(error => { if (!letterWorker) showBanner(displayError(error)); });

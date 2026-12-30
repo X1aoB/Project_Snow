@@ -137,8 +137,21 @@ export async function accountPage(host, redraw) {
     row("把聊天记录存到云端", syncNote, toggle("把聊天记录存到云端", records.enabled, attempt(async next => {
       const { offerRecords, turnOff } = await loadOptionalModule("/ui/cloud.js");
       if (next) { await offerRecords(host); return Boolean(host.state.account?.records?.enabled); }
-      if (!await ask({ title: "关掉云端记录？", note: "服务器上的副本会删除，每台设备上的还在。", action: "关掉并删除", danger: true })) return false;
-      const done = await confirmed(host, async () => { await turnOff(host); return true; }, "删除云端副本前，确认一次是你。");
+      const chatOnly = records.chat_only_disable === true;
+      const expected = { session: me.session_id, chatOnly, timeline: records.timeline };
+      const scope = chatOnly ? "删除服务器上的聊天记录副本，保留账号收件箱和各设备本地记录。"
+        : "当前服务会同时删除云端聊天记录和账号收件箱里的来信。各设备本地记录会保留。";
+      const note = scope + "再次开启同步时，本机记录可重新上传。后台来信许可不会取消，仍可能产生费用。如需停用，请到「通讯线路」关闭。";
+      if (!await ask({ title: "关掉云端记录？", note, action: "关掉并删除", danger: true })) return false;
+      const done = await confirmed(host, async () => {
+        try { await turnOff(host, expected); return true; }
+        catch (error) {
+          if (error.message !== "record_space_changed") throw error;
+          await refresh();
+          toast("云端副本已更换，本次未删除。请重新核对后再操作。");
+          return false;
+        }
+      }, "删除云端副本前，确认一次是你。");
       if (done) redraw();
       return Boolean(done);
     }), { disabled: !readable && !records.enabled })),
@@ -170,6 +183,12 @@ export async function accountPage(host, redraw) {
     closing ? h("div.trouble", {}, h("span", {}, h("b", {}, "账号正在注销。"), ` ${dayLabel(closing)} ${clock(closing)} 之后全部删除。`), h("span.fix", {}, h("button.btn.sm.primary", { onclick: attempt(async () => { await post(host, "/reopen"); toast("账号留下来了"); await refresh(); }) }, "不注销了"))) : null,
     h("section.grp.card", {}, face(host), h("div", {}, h("b", {}, who.username || "分析员"), h("small", {}, [who.email && masked(who.email), `已登录 ${sessions.length} 台设备`, who.role === "admin" && "管理员"].filter(Boolean).join(" · "))),
       h("button.btn.sm", { "aria-haspopup": "menu", onclick: ways }, "管理登录方式"), h("button.btn.sm", { onclick: leave }, "退出")),
+    me.world_review?.available && who.role === "admin" ? group(me.world_review.online ? "世界圈管理" : "审核中心",
+      row("世界圈", me.world_review.online ? [
+        h("span.world-notice", { role: "status" }, "仅站长"), "　验证身份后可处理帖子、评论、举报和申诉。"
+      ] : "验证身份后，在私有审核台处理举报和申诉。",
+        h("button.btn.sm", { onclick: attempt(async () => (await loadOptionalModule("/ui/review.js")).openReview(host)) },
+          me.world_review.online ? "打开世界圈管理" : "打开审核中心"))) : null,
     cloudGroup, files, devices, safety];
 }
 function face(host) {

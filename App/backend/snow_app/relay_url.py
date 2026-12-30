@@ -150,12 +150,17 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
     if "\\" in value:
         raise _reject("relay base url contains a backslash")
 
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        # Malformed brackets and invalid Unicode authority delimiters fail
+        # inside urlsplit, before its individual properties can be checked.
+        raise _reject("relay base url has an invalid authority") from None
     if parts.scheme != "https":
         raise _reject("relay base url must be https")
-    if parts.query:
+    if "?" in value:
         raise _reject("relay base url must not carry a query string")
-    if parts.fragment:
+    if "#" in value:
         raise _reject("relay base url must not carry a fragment")
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise _reject("relay base url must not carry userinfo")
@@ -195,7 +200,7 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
         port = parts.port
     except ValueError as exc:
         raise _reject("relay base url has an invalid port") from exc
-    if port not in (None, 443):
+    if parts.netloc.endswith(":") or port not in (None, 443):
         raise _reject("relay base url port must be 443")
 
     # Percent-decode once so traversal and encoded control bytes are visible,
@@ -214,6 +219,8 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
     # user may paste either ``https://relay.example.com`` or the full endpoint.
     if normalised_path.endswith("/chat/completions"):
         normalised_path = normalised_path[: -len("/chat/completions")]
+        if normalised_path.endswith("/chat/completions"):
+            raise _reject("relay base url has a duplicate completion suffix")
 
     base = f"https://{host_ascii}"
     if port == 443:

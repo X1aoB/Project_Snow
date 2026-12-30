@@ -1,7 +1,25 @@
 // Merging one visitor's devices. The server below keeps the rules of backend/snow_app/chat_sync/store.py.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CloudSync, canonical, mark } from "../public_frontend/ui/cloud-sync.js";
+import { CloudSync, canonical, clearBody, mark } from "../public_frontend/ui/cloud-sync.js";
+
+test("only confirmed thread clears carry the original inbox cutoff, even across a server rollback", () => {
+  const timeline = "ab1234567890", r = { letter_clear_through: true, timeline };
+  const cursor = timeline + ".6", stream = "thread:a", fixed = { through: 4, timeline };
+  const meta = { letterClears: { [stream]: fixed } };
+  const body = { stream_id: stream, expected_epoch: 1, cursor };
+  assert.deepEqual(clearBody(stream,1,cursor,{},{}), body);
+  assert.deepEqual(clearBody(stream,1,cursor,{},r), {...body,letter_through:0});
+  assert.deepEqual(clearBody(stream,1,cursor,meta,r), {...body,letter_through:4});
+  assert.deepEqual(clearBody(stream,1,cursor,meta,{}), {...body,letter_through:4});
+  assert.deepEqual(clearBody(stream,1,"",meta,r), {...body,cursor:timeline+".0",letter_through:4});
+  assert.throws(()=>clearBody(stream,1,"098765432100.9",meta,r), /record_space_changed/);
+  assert.ok(!("letter_through" in clearBody("shared",1,cursor,meta,r)));
+  assert.ok(!("letter_through" in clearBody("group:a",1,cursor,meta,r)));
+  for (const through of [undefined, "5", -1, NaN, Number.MAX_SAFE_INTEGER+1]) {
+    assert.equal(clearBody(stream,1,cursor,{letterClears:{[stream]:{through}}},r).letter_through,0);
+  }
+});
 
 class Server {
   constructor() { this.timeline = 1; this.head = 0; this.blocks = []; this.streams = new Map(); this.time = 1000; this.lose = 0; }
@@ -136,12 +154,15 @@ for (const cause of ["lost reply", "local write failure"]) test(`retrying a clea
   await settle([one, two]);
   server.time += 50;
   await one.clear("thread:a");
+  const boundary = { through: 5, timeline: "ab1234567890" };
+  one.book.meta.letterClears = { "thread:a":boundary };
   const clear = one.sync.remote.clear, save = one.book.save;
   if (cause === "lost reply") one.sync.remote.clear = async (...args) => { await clear(...args); throw Error("network_unavailable"); };
   else one.book.save = async () => { throw Error("storage_unavailable"); };
   await assert.rejects(one.sync.run(), /unavailable/);
   assert.deepEqual(one.book.meta.clears, ["thread:a"]);
   assert.equal(one.book.meta.epochs["thread:a"], undefined);
+  assert.deepEqual(one.book.meta.letterClears["thread:a"],boundary);
   one.sync.remote.clear = clear;
   one.book.save = save;
   server.time += 50;
@@ -155,6 +176,7 @@ for (const cause of ["lost reply", "local write failure"]) test(`retrying a clea
   assert.equal(server.head, head);
   assert.equal(server.streams.get("thread:a").epoch, 1);
   assert.deepEqual(one.book.meta.clears, []);
+  assert.deepEqual(one.book.meta.letterClears, {});
 });
 
 test("a queued clear cannot delete a replacement server copy", async () => {

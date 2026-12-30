@@ -432,7 +432,11 @@ def test_proactive_letter_and_group_round_stay_text_without_any_user_turn(room, 
     me.run("await host.openCharacter(value)", FENNI)
     assert me.run(BACK)
     start_group(me, FENNI, LIFU)
-    me.run("""const {client, selectedId} = host.groups();
+    # Let the regular wake queue serialize the letter and group checks.
+    # A direct groupInvitation() can legitimately be skipped while the line
+    # change check is inside an IndexedDB transaction.
+    selected = me.run("""const {client, selectedId} = host.groups();
+        await host.saveFeatureState("letters_visit_v1", {nextAt: Date.now() + 30 * 60000});
         await client.store.updateLocal(selectedId, group => {
           group.createdAt = group.lastMessageAt = new Date(Date.now() - 36000000).toISOString();
           group.speechMinutes = 120;
@@ -440,9 +444,11 @@ def test_proactive_letter_and_group_round_stay_text_without_any_user_turn(room, 
         await client.refresh();
         host.go('home');
         document.activeElement.blur();
-        await (await import('/ui/news.js')).groupInvitation(host);
-        await host.openGroup(selectedId);""")
+        return selectedId;""")
+    me.until("return !host.busy() && !host.editingComposer() && !host.groups().busy && !host.groups().typing")
+    me.run("window.dispatchEvent(new Event('focus'))")
     settled(me, 2)
+    me.run("await host.openGroup(value)", selected)
     assert me.run("""const chat=host.groups().client.lastState.records[0].snapshot.envelope.chat;
         return chat.trigger === 'proactive' && !chat.content_blocks.length && !probe.starts.length""")
     assert site.count("group") == 2 and site.count("chat") == site.count("voice") == 0

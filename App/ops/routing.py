@@ -17,8 +17,11 @@ from release_state import atomic_write, digest
 IMPORT = "import /etc/project-snow-routing/upstream.caddy"
 SERVICES = {"caddy", "cloudflared", "egress-proxy"}
 PRIVATE_IMPORT = "import /etc/project-snow-routing/owner/access.caddy"
-# Only the verified 1.4.1 rollback may share the newer gateway.
+# Preserve the verified 1.4.1 rollback and allow 2.0.0 on the sealed 2.1.0 gateway.
 PREVIOUS_GATEWAY = "ef31e4b78a224dac7e5c87e47c5803f51236a27d2e7e8b797ad4efef97a4c822"
+# This standalone controller can run without the application package on sys.path.
+GATEWAY_2_0 = "bb55f10a5f7d7b5940452f577f1e34e8ec153f93cf83872b2fe23c0621a47caf"
+GATEWAY_2_1 = "e07ccedb39afb7b8a5b997247cc03dc618449abe92ca7a1574dcec2c37870663"
 
 
 def owner_overlay(root: Path, configuration: Path) -> Path | None:
@@ -40,8 +43,10 @@ def owner_overlay(root: Path, configuration: Path) -> Path | None:
         if checksums.get(relative) != digest(path.read_bytes()):
             raise MaintenanceError("Private gateway does not match its seal")
     gateway = read_text(directory / "Caddyfile")
+    compatible_rollback = (digest(target.encode()) == GATEWAY_2_0
+                           and checksums["Caddyfile"] == GATEWAY_2_1)
     if (PRIVATE_IMPORT not in gateway or IMPORT not in gateway
-            or (target != gateway and digest(target.encode()) != PREVIOUS_GATEWAY)):
+            or (target != gateway and not compatible_rollback and digest(target.encode()) != PREVIOUS_GATEWAY)):
         raise MaintenanceError("Unrecognized gateway while owner access is enabled")
     overlay = directory / "overlay.json"
     if json.loads(read_text(overlay)) != {"services": {"caddy": {"volumes": [

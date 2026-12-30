@@ -8,10 +8,14 @@ portable public-data exports.  User conversations cannot mutate this data.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from .character_appearance import MEDIA_VERSION, height_statement, valid_portrait
+from .occasion_calendar import beijing_day, calendar_facts, story_opportunity
+from .occasion_stories import scene_for
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PUBLIC_KNOWLEDGE_PATH = (
@@ -59,13 +63,23 @@ class CharacterIdentityCatalog:
                 date(2024, int(birthday["month"]), int(birthday["day"]))
             except (KeyError, TypeError, ValueError) as exc:
                 raise PublicKnowledgeError("角色事实卡的生日无效。") from exc
+            if "self_description" in item and (
+                not item.get("height") or not (item.get("evidence") or {}).get("height")
+                or item["self_description"] != height_statement(item["height"])
+            ):
+                raise PublicKnowledgeError("身高自述和已核资料不一致。")
+            if "portrait" in item:
+                portrait = item["portrait"]
+                if (not valid_portrait(item, portrait)
+                        or (item.get("evidence") or {}).get("portrait") != [f"{MEDIA_VERSION}/{portrait['stage_asset_path']}"]):
+                    raise PublicKnowledgeError("立绘自述缺少同一角色的审核凭据或来源。")
             self._cards[character_id] = dict(item)
 
     def card(self, character_id: str) -> dict[str, Any] | None:
         item = self._cards.get(str(character_id or "").strip())
-        return dict(item) if item else None
+        return deepcopy(item) if item else None
 
-    def facts_text(self, character_id: str) -> str:
+    def facts_text(self, character_id: str, *, default_portrait: bool = True) -> str:
         """One line of plain facts, or "" for an unknown character."""
         card = self._cards.get(str(character_id or "").strip())
         if not card:
@@ -74,27 +88,43 @@ class CharacterIdentityCatalog:
         facts = [f"生日：{birthday['month']}月{birthday['day']}日"]
         if card.get("full_name") and card["full_name"] != card["display_name"]:
             facts.insert(0, f"全名：{card['full_name']}")
-        if card.get("height"):
+        if card.get("self_description"):
+            facts.append(card["self_description"].rstrip("。"))
+        elif card.get("height"):
             facts.append(f"身高：{card['height']}")
         if card.get("armors"):
             facts.append(f"装甲：{'、'.join(card['armors'])}")
+        portrait = card.get("portrait")
+        if default_portrait and portrait:
+            facts.append("仅限终端默认立绘中的形象，不代表眼下穿着或动作："
+                         + "".join(portrait[field] for field in ("hair", "pose", "outfit")))
         return "；".join(facts)
 
-    def today(self, character_id: str, now: datetime) -> dict[str, Any]:
-        """The calendar of the current turn, or the legacy site date."""
+    def today(self, character_id: str, now: datetime, *, message: str = "", turns=(),
+              first_letter_day=None) -> dict[str, Any]:
+        """Use local civil time for speech and Beijing dates for occasions."""
         own_id = str(character_id or "").strip()
+        day = beijing_day(now)
         celebrating = [
             (key, card["display_name"]) for key, card in self._cards.items()
-            if (int(card["birthday"]["month"]), int(card["birthday"]["day"])) == (now.month, now.day)
+            if (int(card["birthday"]["month"]), int(card["birthday"]["day"])) == (day.month, day.day)
         ]
-        return {
+        result = {
             "date": f"{now.year}年{now.month}月{now.day}日",
             "weekday": f"星期{_WEEKDAYS[now.weekday()]}",
             "timezone": ("北京时间" if getattr(now.tzinfo, "key", None) in {"Asia/Shanghai", "Asia/Hong_Kong"}
                          or not now.strftime("%z") else f"UTC{now:%z}"),
             "own_birthday_today": any(key == own_id for key, _name in celebrating),
             "birthdays_today": [name for key, name in celebrating if key != own_id],
+            **calendar_facts(day, message),
         }
+        if day != now.date():
+            result["beijing_date"] = day.isoformat()
+        if own_id in self._cards and (message or first_letter_day):
+            theme = story_opportunity(day, result, message, turns, first_letter_day=first_letter_day)
+            if theme:
+                result["occasion"] = {"theme": theme, **scene_for(own_id, self._cards[own_id]["display_name"], theme)}
+        return result
 
 
 class PublicKnowledge:

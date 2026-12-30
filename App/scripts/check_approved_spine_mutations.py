@@ -32,6 +32,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
         root=Path(temp).resolve();stage=root/'public_frontend/modules/character-stage'
         shutil.copytree(APP/'public_frontend/modules/character-stage',stage)
+        shutil.copyfile(APP/'public_frontend/modules/ios-bridge.mjs',stage.parent/'ios-bridge.mjs')
         shutil.copytree(APP/'public_frontend_src/spine-stage',root/'public_frontend_src/spine-stage',ignore=shutil.ignore_patterns('preview','motion-review'))
         tests=root/'public_frontend_src/tests';tests.mkdir()
         for name in ['spine-approved-stage.test.mjs','spine-stage-renderer.test.mjs','spine-stage-fairness.test.mjs']:

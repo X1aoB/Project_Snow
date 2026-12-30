@@ -1,7 +1,9 @@
 """An imported administrator collection stays private even with public speech features switched off."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import Request
@@ -11,9 +13,11 @@ import pytest
 from sqlalchemy import text
 
 from backend.snow_app.accounts.store import AccountError
+from backend.snow_app.public_main import create_app
 from backend.snow_app.voice_draw.private import PREFIX, SAMPLE
 from backend.snow_app.voice_marks import mark
 from tests.test_account_routes import Site, settings_for
+from tests.test_public_api import _settings
 from tests.test_voice_draw import FakeBailian, KEY, MODEL
 
 FIRST, SECOND = "a" * 12, "b" * 12
@@ -146,3 +150,18 @@ def test_proof_cost_opt_in_and_cipher_expiry(private, caplog):
     assert "private_voice" not in owner.get()
     assert owner.post(PREFIX + "/preview", 401, **choice(view), accepted_cost=True) == "line_expired"
     assert len(vendor.calls) == 2
+
+
+def test_public_entry_point_and_container_exclude_private_audio():
+    origin = "https://product.example.test"
+    app = create_app(replace(_settings(), public_origin=origin, development_origins=(), allow_insecure_dev=False))
+    with TestClient(app, base_url=origin) as client:
+        home = client.get("/")
+        assert home.status_code == 200 and "/local/voice/ui.mjs" not in home.text
+        for path in ("status", "ui.mjs"):
+            assert client.get("/local/voice/" + path).status_code == 404
+        render = client.post("/local/voice/render", headers={"Origin": origin}, json={})
+        assert 400 <= render.status_code < 500 and render.headers.get("content-type") != "audio/wav"
+    app_root = Path(__file__).resolve().parents[1]
+    assert "/scripts/local_communicator_voice/" in (app_root / ".dockerignore").read_text(encoding="utf8").splitlines()
+    assert "local_communicator_voice" not in (app_root / "ops/candidate-flags/2.0.0.env").read_text(encoding="utf8")

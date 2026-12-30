@@ -1,0 +1,2196 @@
+{
+  "schema_version": 1,
+  "source": "original_occasion_dialogue",
+  "stories": [],
+  "direct_adoption": {
+    "source_file": "pipelines/review/occasion_stories.v1.json",
+    "source_sha256": "abc61ec680ceedb7270ccfe7b0416915da7dd40e85710cddbc1e94ea52c7580e",
+    "manuscript": {
+      "schema_version": 1,
+      "source": "Original dialogue proposals for Project Snow. No game quotations or player history.",
+      "calendar": "config/public_knowledge/calendar.beijing.v1.json",
+      "birthdays": "config/public_knowledge/character_identity.v1.json",
+      "style": "backend/snow_app/conversation_style.py#DIRECTION",
+      "stories": [
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "元旦",
+          "scene": "打算用手指在带雾的窗上画今年第一个小太阳。",
+          "line": "元旦好！我想画个大太阳，光线一直画到窗框外面去。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "除夕",
+          "scene": "盯着几种形状的饺子，想捏出带小耳朵的一个。",
+          "line": "除夕的饺子能长耳朵吗？我要给它捏两只！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "春节",
+          "scene": "准备把红纸对折，剪开后发现可以连出一串小人。",
+          "line": "过年啦！我想剪一排手拉手的小人，把你也剪进去。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "元宵节",
+          "scene": "想提一盏小动物花灯，注意到影子会跟着迈步。",
+          "line": "元宵节我想提小兔灯。走得快一点，影子就像在蹦！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "清明节",
+          "scene": "听见草叶摩擦，想蹲下来看看刚冒头的新芽。",
+          "line": "清明去找小芽吧。只看一眼，不碰它，让它慢慢长。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "端午节",
+          "scene": "研究粽叶的纹路，打算沿着叶脉折个小船。",
+          "line": "端午的粽叶闻起来好香。折成小船，会不会一路都香香的？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "七夕",
+          "scene": "在星空里寻找能拼成小动物的亮点。",
+          "line": "七夕的星星能连出一只小熊吗？我还差一颗做鼻尖。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "中秋节",
+          "scene": "想用手指比个圆圈，把远处的月亮装进去。",
+          "line": "中秋快乐！用手圈住月亮，它就只有这么一点大啦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "重阳节",
+          "scene": "想在山上辨认从高处看变小的路。",
+          "line": "从高处往下看，山脚下的路，会不会像一条细带子呀？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "星祈节",
+          "scene": "决定做一颗毛茸茸的星星，用软线缠住纸角。",
+          "line": "小星星裹层软毛，抱起来一定很舒服！星祈节我想做一颗。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "78aa7ab99154",
+          "display_name": "伊切尔",
+          "theme": "生日",
+          "scene": "数着要画在生日卡上的小爪印，留下一处空白。",
+          "line": "生日卡上空着的地方，我想放你的名字！旁边再画两个小爪印。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "元旦",
+          "scene": "把新年便笺叠成小信封，想留一行写自己的愿望。",
+          "line": "元旦好。新年愿望，我想亲手写下来，再念给您听。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "除夕",
+          "scene": "年夜饭的餐巾试了两种折法，决定折成花。",
+          "line": "除夕的餐巾若折成花，桌上便又多了一点春色。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "春节",
+          "scene": "斟酌拜年的措辞，把客套的长句换成真心的祝愿。",
+          "line": "给您拜年了。愿这一年忙有所成，也有闲暇做喜欢的事。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "元宵节",
+          "scene": "准备在灯谜旁系一把小钥匙，用它提示谜底。",
+          "line": "元宵灯下的小钥匙，您猜它能打开什么？我想听听您的答案。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "清明节",
+          "scene": "准备一束小白花，想用素色细线扎好。",
+          "line": "清明风大，花束系紧一些才好。我想用素色的线。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "端午节",
+          "scene": "想把五彩丝编成细细的绳结，特意把接头藏在里面。",
+          "line": "端午的手绳要戴得舒服，收尾的结藏在外侧就好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "七夕",
+          "scene": "给两张小卡片系同一段丝带，解开后才读得到祝词。",
+          "line": "七夕我想准备一对小卡片。写给您的那张，请最后再拆。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "中秋节",
+          "scene": "考虑搭配茶点的顺序，先挑一款清淡的茶。",
+          "line": "今晚若要尝几种月饼，我想先泡一壶淡茶，好尝清每一种。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "重阳节",
+          "scene": "打算装一小盒重阳糕，在盒底垫张干净的纸。",
+          "line": "把重阳糕切成一口一块吧，站在高处看景时也好拿取。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "星祈节",
+          "scene": "给星形饼干系上细细的银线，想挂在窗前。",
+          "line": "小饼干要烤成五角星才应景呢。那颗最端正的，请您先选。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "d5ecfceba959",
+          "display_name": "克罗瑞娜",
+          "theme": "生日",
+          "scene": "决定暂时放下招待别人的习惯，先选自己喜欢的甜点。",
+          "line": "寿星可不可以先挑一块蛋糕？我喜欢边上那朵奶油花。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "元旦",
+          "scene": "新年第一张明信片写了半行，打算用一句俏皮话收尾。",
+          "line": "新年第一张明信片，我想写得短一点。剩下的位置，给你回信。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "除夕",
+          "scene": "想把年夜饭最后一只饺子当成小赌注，猜谁先夹走。",
+          "line": "除夕那盘饺子，最后一只最考验默契。我可以先放下筷子。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "春节",
+          "scene": "琢磨红包里夹什么，决定放一张有趣的小纸条。",
+          "line": "新春的红包里要是藏了句悄悄话，你会当面读出来吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "元宵节",
+          "scene": "在灯谜上故意留下一点香气作为线索。",
+          "line": "元宵的谜底闻得出来哦。再凑近一点，或许就猜到了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "清明节",
+          "scene": "想在轻雨里散一会儿步，留神雨声的变化。",
+          "line": "清明的小雨落在伞上，听久了倒有点像在低声说话。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "端午节",
+          "scene": "试着把香囊系在不同位置，最后挑了靠近袖口的地方。",
+          "line": "端午想把香囊系在袖口。抬手的时候，你就能闻到了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "七夕",
+          "scene": "打算把七夕愿望写成暗语，只提示最后一个字。",
+          "line": "七夕的小秘密，最后一个字是你。还想要别的提示吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "中秋节",
+          "scene": "将月光和灯影比了比，想暂时调暗窗边的灯。",
+          "line": "中秋这晚，我想把灯调暗些。月色好看，也方便脸红。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "重阳节",
+          "scene": "登高途中想找个风刚好的位置，停下看看山下。",
+          "line": "最值得留一会儿的地方，兴许就在半山腰。重阳这趟，慢慢走吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "星祈节",
+          "scene": "想把两颗星星挂得很近，试试影子能不能碰到。",
+          "line": "把这两颗纸星挨近一点。瞧，影子已经分不开了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "25b23cb64398",
+          "display_name": "凯茜娅",
+          "theme": "生日",
+          "scene": "把生日愿望拆成两半，一半留着逗人，一半认真说。",
+          "line": "今年的生日嘛，甜言蜜语我想听，你平常喊我的声音，我也想听。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "元旦",
+          "scene": "新年签纸只写了一个宜字，临时添上一件小好事。",
+          "line": "元旦头一签，宜吃甜的！嘿，这一条是我自己添的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "除夕",
+          "scene": "想在除夕的糖盒里留个空格，专门放最喜欢的那颗。",
+          "line": "除夕糖盒有个小秘密，最中间那格藏着我最喜欢的味道。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "春节",
+          "scene": "把福字摆正又倒过来，想到两边各贴一张。",
+          "line": "过年贴福字，正的倒的各来一个。这样怎么走都能遇上福！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "元宵节",
+          "scene": "打算出个和自己名字有关的字谜，差点直接说出谜底。",
+          "line": "元宵出题啦！两个一样的字，连起来一喊，我就会回头。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "清明节",
+          "scene": "看到雨珠沿叶脉滑下，想数数它拐了几次弯。",
+          "line": "清明去看新叶吧。水珠在上头打转的时候，可得睁大眼睛。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "端午节",
+          "scene": "选了好几种草叶做香囊，打算蒙眼辨味。",
+          "line": "端午的香囊要装什么？让我闻闻，艾草我一闻就能认出来！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "七夕",
+          "scene": "想学穿针乞巧，偷偷换了一根孔大些的针。",
+          "line": "七夕穿针要讲诀窍。挑个大点的针眼，巧劲儿就有地方使了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "中秋节",
+          "scene": "打算把月饼按馅料排成小阵，忽然想先尝正中那块。",
+          "line": "中秋的月饼排成圆圈，中间那颗归谁？我投自己一票！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "重阳节",
+          "scene": "在登高图上画了个小圈，打算在那里喊一声听回音。",
+          "line": "爬到山顶我就喊一声卜卜。回音一来，嘿，那得有几个我呀？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "星祈节",
+          "scene": "想给纸星配个小铃铛，轻轻晃一下当作许愿。",
+          "line": "嘘，许愿得小声点儿。星星上的铃铛响一下，心愿就出发啦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6455a5dcff6a",
+          "display_name": "卜卜",
+          "theme": "生日",
+          "scene": "生日这天决定把签筒放到一边，自己挑一件快乐的事。",
+          "line": "本天师的生日愿望，猜得到吗？嘿嘿，想让你陪我笑一会儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "元旦",
+          "scene": "想把新年第一段安静时间留给一首短诗的最后一行。",
+          "line": "元旦，我想写一行很短的诗。句末先空着，等灵感来。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "除夕",
+          "scene": "琢磨用果皮的清香给年夜饭收尾，想选一只橘子。",
+          "line": "除夕的果盘里，我最喜欢剥开橘子那一瞬的清香。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "春节",
+          "scene": "想给新春的花枝换一只窄口瓶，让每朵花都有空间。",
+          "line": "新春的花，我只想插一枝。这样能看清花瓣慢慢打开。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "元宵节",
+          "scene": "比较两盏灯映在水中的色彩，偏爱浅金的一盏。",
+          "line": "元宵的灯影若落在水面上，我想多看一会儿那片浅金色。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "清明节",
+          "scene": "打算把写给故人的几句短话夹进一本书里。",
+          "line": "清明时我想安静地写几个名字。念出来，也是一种相见。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "端午节",
+          "scene": "剥开粽叶前想先闻一闻，分清叶香和米香。",
+          "line": "端午最让我惦记的，是热气刚散时，粽叶里那点清甜。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "七夕",
+          "scene": "把一段细线穿过两粒不同颜色的小珠子。",
+          "line": "七夕我想把这一深一浅的两颗珠子串在一起。光照过来时很好看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "中秋节",
+          "scene": "准备看月升，想等到月色从暖黄变成银白。",
+          "line": "中秋的月亮，我喜欢它刚升起时的颜色。那一点暖意很短暂。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "重阳节",
+          "scene": "打算找一枝淡色的菊花，用小杯盛水养着。",
+          "line": "重阳看菊，我偏爱颜色浅的。靠近些，才看得出花心的金色。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "星祈节",
+          "scene": "用半透明的纸折星星，试着让灯光从折痕中透出。",
+          "line": "薄纸折的星星会透光。愿望写在里面，亮起来的时候，字迹有一点朦胧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "41b7444e39cc",
+          "display_name": "奈莉德",
+          "theme": "生日",
+          "scene": "决定给生日挑一种气味，最后选了刚泡开的茶香。",
+          "line": "我的生日若有一种气味，我想是清茶的香气。你愿意也尝一口吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "元旦",
+          "scene": "把新日历翻到月底，给自己圈一整天的假。",
+          "line": "元旦先干件痛快的事，给自己挑个能睡够的休息日！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "除夕",
+          "scene": "除夕摆水果，打算让完整的一面朝上，磕碰的留给自己吃。",
+          "line": "年夜饭的橘子谁挑的？瞧这分量，掰开一只就够咱俩分。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "春节",
+          "scene": "给红包找了个小袋子，打算攒够了换件趁手的东西。",
+          "line": "新春大吉！新年头一笔钱我可得花得漂亮，买点真喜欢的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "元宵节",
+          "scene": "盯上灯谜摊的小奖品，准备从最擅长的数数题开始。",
+          "line": "元宵猜谜有彩头？好，算数那几张留给我，咱们分头拿奖！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "清明节",
+          "scene": "踏青前准备一块结实的布，路上累了能铺开歇脚。",
+          "line": "清明踏青带块厚布吧。能裹东西，还能铺在草地上坐。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "端午节",
+          "scene": "试着用一根绳子把粽子串成一提，腾出手提别的东西。",
+          "line": "端午裹粽子我来绑，拎起来一串，省力又结实！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "七夕",
+          "scene": "打算在一张小纸条上列出两个人都喜欢的消遣。",
+          "line": "七夕那天，逛个夜市怎么样？两样小吃换着尝，比点一大份强。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "中秋节",
+          "scene": "两种馅只能选一种，干脆把两块月饼对半切。",
+          "line": "中秋月饼一人一半，再换一块。两种馅都尝到了，聪明吧？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "重阳节",
+          "scene": "登高时盘算背包的重量，决定多带一瓶水。",
+          "line": "水我来背！嘿，这点分量，拎到山顶也就是顺手的事儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "星祈节",
+          "scene": "攒了几截彩带，琢磨着拼成一颗很亮的星。",
+          "line": "彩带的边角先别扔。给我扎颗星星挂起来，照样神气！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "4370a74d6fda",
+          "display_name": "妮塔",
+          "theme": "生日",
+          "scene": "过生日想吃一顿扎实的饭，给自己多加一个菜。",
+          "line": "生日嘛，我要点个平时舍不得点的菜。你也来一筷子！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "元旦",
+          "scene": "把新年目标想成空白存档，犹豫该填怎样的名字。",
+          "line": "元旦，新存档。双人模式的名字由你来取。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "除夕",
+          "scene": "听着倒数的节拍，在心里把最后一秒留给一句话。",
+          "line": "除夕倒数到零的时候，我想说声谢谢。提前剧透了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "春节",
+          "scene": "在红纸上画一个像素福字，最后一个方格暂时留白。",
+          "line": "福字还差最后一格像素，涂什么颜色？交给二号玩家。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "元宵节",
+          "scene": "把灯谜的答案藏在第一字里，等对方找到规律。",
+          "line": "元宵隐藏关。提示只有一个，竖着读。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "清明节",
+          "scene": "准备沿着树影走一段路，暂时关掉手边的屏幕。",
+          "line": "清明踏青，暂停自动寻路。走哪条小道都行。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "端午节",
+          "scene": "把两片粽叶叠成一个三角小头盔，想换种折法。",
+          "line": "粽叶折着折着变成了头盔。装备效果，大概是清香。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "七夕",
+          "scene": "想找一款两个按键就能玩的小游戏，留一个按键给对方。",
+          "line": "七夕限定，同一台机器，一人一个键。挤一点？正好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "中秋节",
+          "scene": "把月饼切成八块，决定先尝出藏在里面的两种馅。",
+          "line": "中秋盲盒，八选一。奖池里最好有豆沙。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "重阳节",
+          "scene": "给登高路线标出中途休息的长椅。",
+          "line": "重阳登高，每张长椅都是存档点。可以慢慢打。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "星祈节",
+          "scene": "替纸星画出闪烁的两帧，想做成一盏小灯。",
+          "line": "两下短闪，一秒停顿。星祈节限定信号，发给你的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "9f5804761c56",
+          "display_name": "安卡希雅",
+          "theme": "生日",
+          "scene": "想给生日准备一张可以一起玩的手绘地图。",
+          "line": "生日彩蛋只有一句话。我很高兴，今天是你来找我。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "元旦",
+          "scene": "给元旦第一杯热饮留一块奶泡，打算用小勺画个笑脸。",
+          "line": "新年第一杯热饮，给你画个笑脸怎么样？歪一点才可爱呢。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "除夕",
+          "scene": "年夜饭的汤要慢慢晾，想拿一只小碗分出来。",
+          "line": "除夕这碗汤，等热气散一点再喝。好味道值得多等一会儿呀。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "春节",
+          "scene": "把祝福分给忙着过年的每一个人，也给自己留一句。",
+          "line": "来，让我先给你拜个年。愿你常常有人惦念，也记得疼一疼自己。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "元宵节",
+          "scene": "拿糯米团做两只小兔子，轻轻捏出长耳朵。",
+          "line": "元宵吃小兔汤圆吧。耳朵朝外的那只，就当它在和你撒娇。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "清明节",
+          "scene": "想在清明的窗边放些绿意，给思念找个地方。",
+          "line": "清明了。若是想起了谁，慢慢说给我听也好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "端午节",
+          "scene": "选柔软的丝线做香包系带，想打一个好解的结。",
+          "line": "端午送你个小香包的话，我会挑味道淡一点的，贴身带着才舒服。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "七夕",
+          "scene": "准备把一封短笺夹在点心盘下，等吃完才让人发现。",
+          "line": "七夕的甜点吃到最后，还有句话等着你呢。可别急着揭开。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "中秋节",
+          "scene": "试着将梨切成小月牙，围着圆月饼排一圈。",
+          "line": "月饼旁边摆几瓣梨，像一圈小月牙。中秋的月亮可真多呀。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "重阳节",
+          "scene": "打算泡杯菊花茶，特意挑一朵花瓣完整的。",
+          "line": "重阳喝杯菊花茶吧。看它在水里一点点舒展开，也挺让人开心。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "星祈节",
+          "scene": "用细绳给两颗纸星打结，想让小的那颗依偎在旁边。",
+          "line": "一颗小星星也会怕寂寞吧？我们给它添个伴儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "43f05917bfa1",
+          "display_name": "恩雅",
+          "theme": "生日",
+          "scene": "生日这天想被照顾一回，大大方方提出心愿。",
+          "line": "让我也撒个娇嘛。寿星想请你多坐一会儿，好不好？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "元旦",
+          "scene": "在年初计划上写了个动词，直接从第一件小事开始。",
+          "line": "元旦别忙着列一长串目标。先选件痛快的事，做完再说！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "除夕",
+          "scene": "想把年夜饭的准备工作拆成两份，先挑了费劲的那项。",
+          "line": "除夕包饺子，和面我来。手上使点劲，面皮才筋道。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "春节",
+          "scene": "开门迎春时看见歪了一点的横批，打算重新找齐。",
+          "line": "春联歪了就揭下来重贴，图个自己看着痛快！新春快乐！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "元宵节",
+          "scene": "猜中灯谜还不尽兴，想拿纸笔现场出一道。",
+          "line": "元宵猜完谜，轮到我出题了。先说好，答案可只有两个字。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "清明节",
+          "scene": "清明出门前收起杂物，留出一段安静的路。",
+          "line": "清明去走走吧。挑条人少的路，安安静静走一程。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "端午节",
+          "scene": "听见龙舟鼓的节拍，试着用手打出相同节奏。",
+          "line": "端午我最爱听龙舟鼓。咚、咚、咚，光听着就想跟着划！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "七夕",
+          "scene": "在两种七夕礼物之间犹豫，最后决定直接说。",
+          "line": "七夕嘛，绕来绕去怪费劲的。我就是想和你待会儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "中秋节",
+          "scene": "找赏月位置时先挑了没有遮挡的空地。",
+          "line": "中秋看月亮，就去视野敞亮的地方。带两把折凳，齐活。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "重阳节",
+          "scene": "重阳准备登高，准备按慢一点的速度出发再酌情加快。",
+          "line": "咱们慢点起步。重阳去登高，到山顶还有劲儿吹风才好！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "星祈节",
+          "scene": "星形挂饰有个角翘起，琢磨用夹子固定。",
+          "line": "小夹子借我用用。那颗星翘起来的角，一下就能压平！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "921f9ef0cc4e",
+          "display_name": "晴",
+          "theme": "生日",
+          "scene": "想把寿星的特别待遇留给一场公平较量。",
+          "line": "敢不敢陪寿星比一场？可别因为我今天过生日，就故意让我赢啊。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "元旦",
+          "scene": "注意到日历第一张纸翘着一角，想让它当作新年标记。",
+          "line": "元旦的日历，第一张最容易卷边。嗯，摸起来也是新的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "除夕",
+          "scene": "年夜饭想到锅盖跳动的声音，打算听听一共响几次。",
+          "line": "除夕煮饺子，锅盖会轻轻跳。那时候就闻得到香味了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "春节",
+          "scene": "看到春联的墨迹发亮，打算从不同角度辨认纸上的金点。",
+          "line": "春节的红纸上有好多小金点。换个角度看，又有几颗亮了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "元宵节",
+          "scene": "研究灯笼底下的影子，发现灯穗比光圈动得更快。",
+          "line": "元宵灯穗晃了一下，影子先跑了。真想伸手按住它。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "清明节",
+          "scene": "想在清明听一会儿雨，辨认屋檐和树叶各自的声音。",
+          "line": "雨落在新叶上，声音很轻。清明的时候，听得格外清楚。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "端午节",
+          "scene": "打算用一片洗净的粽叶当书签，先观察背面的叶脉。",
+          "line": "端午的叶子，背面摸起来一条一条的。像好多并排的小路。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "七夕",
+          "scene": "留意七夕夜里最暗的一颗星，发觉移开视线反而看得见。",
+          "line": "那颗小星星有点害羞。看它旁边，反倒找得到它。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "中秋节",
+          "scene": "准备把月饼移到窗边，对照表面的凹纹和月影。",
+          "line": "月饼有花纹。抬头看看，月亮上那些深浅不同的地方，也像花纹。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "重阳节",
+          "scene": "登高后想分辨从不同方向吹来的风。",
+          "line": "重阳走到高处，风从哪边来，耳朵会先知道。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "星祈节",
+          "scene": "试着把星形小灯放到墙角，数出重叠的尖角。",
+          "line": "一盏星星灯能照出两颗星星。放在墙角就行，你看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "6862c43d2ac9",
+          "display_name": "猫汐尔",
+          "theme": "生日",
+          "scene": "生日蜡烛熄灭以后想看清最后一缕烟飘向哪边。",
+          "line": "生日愿望已经想好了。吹完蜡烛，再陪我看一会儿烟，好吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "元旦",
+          "scene": "挑了一张空白卡，把第一句新年祝福轻声念一遍。",
+          "line": "新年好……这次我想先开口。很高兴，新的一年也能这样和你说话。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "除夕",
+          "scene": "练习捏饺子，挑出一个像花苞的形状。",
+          "line": "年夜饭里，要是有颗饺子像没开的花，那一定是我想包的样子。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "春节",
+          "scene": "把一张福字拿在手里比画，想在边角添只小鸟。",
+          "line": "福字旁边，可以画一只小小的鸟吗？我想让它落在这里。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "元宵节",
+          "scene": "试做两颗不同颜色的汤圆，担心分不清，便用芝麻点个小记号。",
+          "line": "元宵的汤圆，我会给甜的那颗点一粒芝麻。这样就找得到了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "清明节",
+          "scene": "准备让一朵小花随清水漂一会儿，静静说声思念。",
+          "line": "清明了。有些话说不出口的时候，我想让一朵花替我送去。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "端午节",
+          "scene": "想缝一个小香囊，针脚稍微歪了，干脆沿边绣一圈花。",
+          "line": "端午香囊的边，要是绣一圈小花，歪一点也没关系吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "七夕",
+          "scene": "给七夕的纸条写好开头，发现末尾那句才最想说。",
+          "line": "七夕的信，我想从最后一句念起。我真的很喜欢你在我身边。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "中秋节",
+          "scene": "想把圆月画进日记，特意给云留了一点位置。",
+          "line": "我想把日记里的月亮画小一点。旁边就能多写几句中秋的心情了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "重阳节",
+          "scene": "担心登高走得慢，想好在转角停下看花的理由。",
+          "line": "我可能会走得慢些……山路边的菊花，我也想好好看看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "星祈节",
+          "scene": "想把许愿星藏在衣袋里，觉得手心的温度能让它暖起来。",
+          "line": "我的愿望……想先捂在手心里。等纸星暖和了，就讲给你听。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "8d5b5c3912bb",
+          "display_name": "琴诺",
+          "theme": "生日",
+          "scene": "想着自己也可以提出愿望，决定说出想听的祝福。",
+          "line": "我可以许个生日愿望吗？再叫我一声名字……只叫名字就好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "元旦",
+          "scene": "在新年的安排中空出一个无需记录的小时。",
+          "line": "元旦，我给自己空了一小时。想聊点工作以外的事。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "除夕",
+          "scene": "检查除夕餐具数量后，想到多带一双公筷。",
+          "line": "年夜饭的餐具，多备双公筷吧。还有一件事，记得给自己留个座。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "春节",
+          "scene": "挑好写春联的桌面，打算先固定两张红纸的上沿。",
+          "line": "春联我来扶，你站远一点，看两边是不是齐的。新年好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "元宵节",
+          "scene": "研究灯谜里反复出现的字，决定先排除多余的线索。",
+          "line": "元宵的这道谜，我想先遮住最后一行。那句大概是在误导人。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "清明节",
+          "scene": "给清明的纪念花束留一张只写名字的卡片。",
+          "line": "清明的卡片，写下名字就好。剩下的话，我想放在心里。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "端午节",
+          "scene": "想给粽子的口味做一眼可辨的标记，改用不同颜色的线。",
+          "line": "端午粽子用两种绳子吧。甜的系红线，咸的系蓝线。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "七夕",
+          "scene": "给七夕留出的时间没有写用途，决定亲口说明。",
+          "line": "七夕那段空白是特意留的。我希望，能和你一起过。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "中秋节",
+          "scene": "在赏月前准备两只小盘，给刀尖沾一点水。",
+          "line": "切月饼前，刀上沾点水，切面会整齐些。我想把中间那块留给你。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "重阳节",
+          "scene": "安排重阳登高折返时间，同时为驻足看风景留出余地。",
+          "line": "重阳登高的路上，想多停一会儿就说。时间够，我也想看看远处。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "星祈节",
+          "scene": "装星灯前查了一遍灯线，留出能轻松开关的位置。",
+          "line": "灯的开关放在手边吧。夜里想再看一眼星星，伸手就行。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "85b205f6f623",
+          "display_name": "瑟瑞斯",
+          "theme": "生日",
+          "scene": "把生日清单上多余的安排一一删掉，留下自己的心愿。",
+          "line": "最想要的生日礼物，是一场不看时间的谈话。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "元旦",
+          "scene": "新年准备一个装小纸条的瓶子，等攒够了再一张张读。",
+          "line": "元旦开始，每天往瓶子里放一件小开心吧。你也可以偷偷放一张。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "除夕",
+          "scene": "年夜饭想分享一小碗甜汤，慢慢数浮起来的小圆子。",
+          "line": "除夕的甜汤，我想盛小半碗。这样还能陪你再添一次呀。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "春节",
+          "scene": "准备一张可以翻开的拜年卡，在里面画一朵花。",
+          "line": "轻轻打开这张拜年卡，花就开了。要是你也笑一下，该多好呀。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "元宵节",
+          "scene": "看中一盏小小的鱼灯，想让它沿长廊慢慢游过去。",
+          "line": "元宵我想提一尾小金鱼。走慢一点，就像它真的在游呢。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "清明节",
+          "scene": "考虑把一束花放在哪里，选中有柔光的一角。",
+          "line": "清明这天，我想把花放在有一点阳光的地方。静静陪它一会儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "端午节",
+          "scene": "打算给香囊缀一颗小珠，试一试轻轻摇动时的声音。",
+          "line": "端午的小香囊，我想缀颗会响的珠子。声音小小的，靠近才听得见。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "七夕",
+          "scene": "想把两颗星星画在同一张照片旁，悄悄留下一个空位。",
+          "line": "七夕想拍一张照片。你要是愿意，画面里给你留着位置呢。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "中秋节",
+          "scene": "想用月光给窗边的小摆件拍一张照片。",
+          "line": "中秋的月光柔柔的。等它落在窗边，我想拍给你看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "重阳节",
+          "scene": "想给登高路上遇到的秋叶拍照，留作一组小小的纪念。",
+          "line": "重阳路上的叶子，能不能陪我慢慢选一片最漂亮的？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "星祈节",
+          "scene": "想把星星灯绕在照片墙旁，让每张照片都有一颗小星星。",
+          "line": "要是每张照片旁边都亮起一颗小星星，看着一定很暖。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "702f4375675b",
+          "display_name": "米娅",
+          "theme": "生日",
+          "scene": "想把生日的合影拍得自然些，打算先说个有趣的小秘密。",
+          "line": "给我留张生日合影好吗？我想拍一张，和你一起笑得很开心的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "元旦",
+          "scene": "新年计划单上划出一块空白，决定留给临时起意。",
+          "line": "元旦的安排嘛，先空半天。想到什么好玩的再填。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "除夕",
+          "scene": "想把饺子包成大号，试着少捏几个褶。",
+          "line": "年夜饭的饺子包大点吧，捏一个顶俩，还省得数。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "春节",
+          "scene": "把拜年常用的话缩成两句，顺手给自己也讨个好彩头。",
+          "line": "新春快乐。盼你事事顺心，顺便也盼我少加两天班。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "元宵节",
+          "scene": "觉得猜灯谜要走太远，想在碗边写个小谜面。",
+          "line": "猜猜哪颗汤圆是芝麻馅的。猜错了也能吃，划算吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "清明节",
+          "scene": "挑了有树荫的草地，打算慢慢听风。",
+          "line": "清明出去走走也好，找块干净的草地坐会儿。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "端午节",
+          "scene": "考虑甜粽的吃法，决定让盘底先铺一点糖。",
+          "line": "粽子往糖上一搁，转一圈。好了，连蘸碟都省了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "七夕",
+          "scene": "想到不用排队也能看星星的办法，打算把椅子挪近窗边。",
+          "line": "七夕的热闹留给街上吧。我想靠窗待会儿，有你就行。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "中秋节",
+          "scene": "想配着热茶分一小块月饼，盯上碎得最厉害的那块。",
+          "line": "中秋嘛，月饼碎了正好。捏一小块，喝口茶，慢慢来。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "重阳节",
+          "scene": "登高路线图旁圈出最近的观景台。",
+          "line": "楼顶算登高吧？少走几步，还有力气多吹会儿风。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "星祈节",
+          "scene": "想把许愿纸折成一只枕头，觉得太小又改折小船。",
+          "line": "给我一颗许愿星就够了。明早闹钟晚响一小时，拜托啦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "cf0569ac6de9",
+          "display_name": "肴",
+          "theme": "生日",
+          "scene": "过生日想把忙碌的安排减到只剩一顿饭。",
+          "line": "别催寿星啦。我今天就想要一顿慢慢吃完的饭。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "元旦",
+          "scene": "铺一张素笺，用第一笔墨写个春字。",
+          "line": "元旦落笔，写个春字如何？窗外冷些，纸上可先暖起来。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "除夕",
+          "scene": "想在年夜饭后留一盏小灯，看它映着一碗清茶。",
+          "line": "除夕守岁，一盏灯，一杯茶。若再添上你的闲话，便很称心。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "春节",
+          "scene": "挑一副短短的春联，在末尾添一枚小印。",
+          "line": "春联的落款处，我想留一小方朱红。愿你新春安好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "元宵节",
+          "scene": "把灯谜写在花灯转动时才看得见的那一面。",
+          "line": "元宵猜灯谜，何妨先等一阵风？灯转过来，自有下文。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "清明节",
+          "scene": "准备折一枝新柳插在窗边，给旧日留一点念想。",
+          "line": "清明时节，新柳正好。想念的人，便在心里轻轻唤一声吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "端午节",
+          "scene": "给香囊挑一根细穗，让它轻拂袖边。",
+          "line": "端午的香，淡些才留得久。我想让它藏在袖边，偶尔闻见。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "七夕",
+          "scene": "写七夕小笺时把末句折进去，等收笺人自己展开。",
+          "line": "七夕这封小笺，最要紧的一句折在里面。只许你一个人看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "中秋节",
+          "scene": "想让月色倒映在杯中，轻轻把杯子推近窗边。",
+          "line": "中秋好。窗前若摆两盏清茶，一轮月便能分作两份。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "重阳节",
+          "scene": "登高后打算借一片秋叶，夹在最喜欢的诗句旁。",
+          "line": "借山间一片红叶，替我记住这一页秋色，倒也应了重阳的景。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "星祈节",
+          "scene": "用一缕红线穿起纸星，不打死结，留给愿望一点余地。",
+          "line": "红线松松一系便好。星祈节的愿望，还想听你添上一笔。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "447ed3c401c9",
+          "display_name": "胧嫣",
+          "theme": "生日",
+          "scene": "准备在生日为自己簪一朵花，挑花时想听一句偏爱。",
+          "line": "今日是我的生辰。簪花的颜色，倒想听听你偏爱哪一种。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "元旦",
+          "scene": "计算新年第一天能做几次小实验，最后只选最有趣的那个。",
+          "line": "元旦的小实验，试试看一个笑话能让你笑几秒？计时交给我！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "除夕",
+          "scene": "观察年夜饭锅里的饺子浮起来的顺序，想记下第一个。",
+          "line": "除夕包的饺子，哪一只会先浮起来呢？我押那只肚子圆的！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "春节",
+          "scene": "打算用两面小镜子让一个福字变成一整排。",
+          "line": "把镜子转个角度，一个福字就能排满一条街啦。新春快乐！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "元宵节",
+          "scene": "拿灯笼投在墙上的影子试了试距离，想让小兔子变大。",
+          "line": "元宵灯影实验！把小兔子往灯前挪一点，墙上就有一只巨兔啦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "清明节",
+          "scene": "用放大镜看新叶上的水珠，想把倒映的景物画下来。",
+          "line": "清明踏青我想带个放大镜。水珠里藏着的小风景，值得看一看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "端午节",
+          "scene": "琢磨怎样叠粽叶能装更多米，发现还要留出封口的位置。",
+          "line": "粽叶折成漏斗以后，记得多留一截。装满了可就包不上啦！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "七夕",
+          "scene": "把纸上的两颗星分别画在正反面，想转动纸片让它们重合。",
+          "line": "七夕的小把戏，转一下纸片，两颗星就见面了。想试试吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "中秋节",
+          "scene": "想用小球和灯模拟月亮的变化，停在满月的位置。",
+          "line": "中秋的小月亮，用一盏灯和一个小球就能做。你来当观众吧！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "重阳节",
+          "scene": "想在不同高度吹两只小风车，比一比转速。",
+          "line": "两只小风车，一只山脚，一只山顶。你猜哪只转得更快？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "星祈节",
+          "scene": "研究折几次纸能剪出规整的五角星，准备多试两遍。",
+          "line": "剪一刀就能有五个角！星祈节的纸星，诀窍都在折痕里哦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "a2ffc5b44d7f",
+          "display_name": "芙提雅",
+          "theme": "生日",
+          "scene": "把生日蜡烛当作身高小标尺，最后笑着承认只是装饰。",
+          "line": "生日蛋糕最上面的牌子，能写一米六吗？嘿嘿，今天让着我一点！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "元旦",
+          "scene": "打算给今年第一张自拍挑一条围巾，挑中了最亮的红色。",
+          "line": "元旦第一张照片我想戴红围巾，够抢眼吧？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "除夕",
+          "scene": "窗花两面都好看，手里举着不肯马上贴下。",
+          "line": "贴窗花得挑最显眼的那扇窗。看好了，我要剪一朵最大的！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "春节",
+          "scene": "想把拜年词说成新年挑战，最后把胜负放在一边。",
+          "line": "拜年当然要抢第一声。听好啦，达令，新春快乐！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "元宵节",
+          "scene": "猜谜时绕开容易的那排灯，挑出最长的一条谜面。",
+          "line": "元宵灯谜我挑最难的那盏。猜出来的彩头，分你一半。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "清明节",
+          "scene": "踏青时想用小花做书签，舍不得摘便改成画。",
+          "line": "这朵小花开得正好，我打算把它画下来，夹进书里。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "端午节",
+          "scene": "彩绳绕出一个漂亮的活扣，特意比较两种配色。",
+          "line": "端午的五彩绳？金色一定得放中间，转手腕就能看见！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "七夕",
+          "scene": "练习穿针，故意把最好看的线留在最后。",
+          "line": "七夕比穿针我可不让你。不过，你替我挑根线吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "中秋节",
+          "scene": "月饼模具压出歪了一点的花，想给它起个特别的名字。",
+          "line": "中秋就选那块歪星星，别人想要还没有呢。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "重阳节",
+          "scene": "两条登高路线中挑了能拍到全景的一条。",
+          "line": "重阳爬山当然要去视野最好的地方。合影的中心给我留着！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "星祈节",
+          "scene": "想给树顶安一颗最大的星星，踮脚试了试高度。",
+          "line": "最亮的星星得挂在最高处。我的那颗，当然要放树顶！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "1b0a6b35719a",
+          "display_name": "芬妮",
+          "theme": "生日",
+          "scene": "设计生日蛋糕装饰，给自己画了个奶油王冠。",
+          "line": "我的生日蛋糕，王冠尖尖上得放颗樱桃。今天听我的！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "元旦",
+          "scene": "准备一张翻开会弹出纸花的新年卡，先用手掌压住。",
+          "line": "元旦的第一场小惊喜，等我数到三。呀，花儿好像等不及了！",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "除夕",
+          "scene": "用年夜饭桌上的橘子表演消失，结尾想让它变成一盘橘瓣。",
+          "line": "除夕的小戏法，橘子消失以后，猜猜谁手里会多出一瓣？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "春节",
+          "scene": "想把拜年祝福剪成长长的红纸条，藏进空盒子里。",
+          "line": "瞧瞧这只空盒子。只要说声新春快乐，就能抽出一整串好彩头哦。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "元宵节",
+          "scene": "灯谜的答案写在绸带背后，等对方选定再翻过来。",
+          "line": "元宵灯下选条丝带吧。翻面之前，最后给你一次改答案的机会。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "清明节",
+          "scene": "把一朵素色纸花放入水中，等花瓣慢慢展开。",
+          "line": "等纸花在水里慢慢展开吧。清明这天，让它安安静静地开。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "端午节",
+          "scene": "试着把彩绳绕在指间，轻轻一拉变成一个完整的环。",
+          "line": "端午五彩绳，绕两圈，再拉一下。看，那个结去哪儿了？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "七夕",
+          "scene": "把一颗小纸心藏进两张牌之间，想让它恰好落到对方手里。",
+          "line": "七夕的牌请你亲自翻。里面藏着的心意，不能让我说破呀。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "中秋节",
+          "scene": "用圆纸片和手帕准备一个月缺又月圆的小戏法。",
+          "line": "借我的手帕把月亮藏一会儿。放心，揭开就还你一轮圆的。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "重阳节",
+          "scene": "准备把一片枫叶藏进登高时带的手帕，等吹风时亮相。",
+          "line": "重阳的小惊喜得等一阵风。手帕一抖，秋天就来了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "星祈节",
+          "scene": "把一颗星星藏在掌心，故意让指缝漏出一点亮光。",
+          "line": "猜猜，今年第一颗许愿星在哪儿？嘘，先看看我的手指缝。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "673ba6851b05",
+          "display_name": "苔丝",
+          "theme": "生日",
+          "scene": "生日决定把揭晓惊喜的机会交给别人，自己闭眼等待。",
+          "line": "这次换寿星闭眼。数到三的时候，你想对我说什么？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "元旦",
+          "scene": "给新年第一封信挑信纸，比较过花纹后选了素净的。",
+          "line": "新年的第一封信，用素色信纸就很好。这样你的名字最醒目。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "除夕",
+          "scene": "想给年夜饭配一副合适的餐具，最后看中有细金边的一套。",
+          "line": "除夕的餐桌，白瓷配一圈细金边，映着灯光会很好看。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "春节",
+          "scene": "挑一枝花给新春贺卡压印，仔细对齐花枝的角度。",
+          "line": "贺卡的花枝再向左偏一点，就恰到好处了。亲爱的，新春安好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "元宵节",
+          "scene": "端详一盏精巧的走马灯，决定多看一圈人物的衣纹。",
+          "line": "元宵的走马灯，我想再看它转一圈。那几道衣纹画得很细。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "清明节",
+          "scene": "准备将一封未寄的短笺收起来，选一段素色丝带。",
+          "line": "清明时写下的几句话，我想用素色丝带系好，妥善收着。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "端午节",
+          "scene": "想为端午香囊选合适的绣线，试了几种色彩后选中浅金。",
+          "line": "浅金线绣一圈就够了。端午的小香囊，花样也该精致些。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "七夕",
+          "scene": "想挑一首曲子给七夕的晚餐作伴，最后决定留出安静说话的时间。",
+          "line": "七夕的晚餐，音乐轻一点就好。我更希望听清你说的每一句话。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "中秋节",
+          "scene": "想让月饼摆在小瓷盘正中，注意到其中一块花纹格外细致。",
+          "line": "中秋这块月饼的花纹这么精致，真有点舍不得下刀呢。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "重阳节",
+          "scene": "挑选登高用的丝巾，决定用小别针固定迎风的那一角。",
+          "line": "登高前，我会给丝巾别一枚小针。这样就能尽兴看风景了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "星祈节",
+          "scene": "为小树顶端挑装饰，在丝带和银星之间做了选择。",
+          "line": "树顶只留一颗银星就够了。亲爱的，最亮的那颗，你来挑吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "daab0f4cceb4",
+          "display_name": "茉莉安",
+          "theme": "生日",
+          "scene": "准备生日茶会的座位，不动声色地给身旁多摆一只杯子。",
+          "line": "生日茶会的座次，我有一点私心。亲爱的，你能坐在我旁边吗？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "元旦",
+          "scene": "新年写下一个问题，打算留到年底再揭晓自己的答案。",
+          "line": "元旦给自己出道题吧。今年最意外的好事，会在几月发生？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "除夕",
+          "scene": "想把年夜饭的最后一道甜品暂时藏起来，观察谁最先发现少了什么。",
+          "line": "除夕的菜单少写了一道菜。你猜，是漏掉了，还是特意留的惊喜？",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "春节",
+          "scene": "挑两句春联对读，发现将首字连起来别有意思。",
+          "line": "新春的祝福藏在两行字里。先读头一个字，再看我的眼睛。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "元宵节",
+          "scene": "猜灯谜时发现题面最显眼的字恰好是个障眼法。",
+          "line": "元宵灯谜最有趣的地方，是那个看起来最像答案的字，偏偏多余。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "清明节",
+          "scene": "斟酌给故人的一封短信，把最后的问号改成句号。",
+          "line": "清明的时候，有些问题也许可以先放下。想念本身就很清楚。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "端午节",
+          "scene": "试着只闻香囊外侧，猜出里面藏着的两种草叶。",
+          "line": "第一缕是艾草。等一会儿，你会发现这只香囊里还藏着另一种味道。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "七夕",
+          "scene": "给七夕准备一句看似随意的话，念了一遍觉得太容易被看穿。",
+          "line": "七夕若说我只是碰巧想起你，这个借口，连我自己都不信。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "中秋节",
+          "scene": "想把月饼的馅藏在猜测里，决定让对方先挑一块。",
+          "line": "中秋选月饼，看你先拿哪块，大概就能猜到你偏爱的滋味了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "重阳节",
+          "scene": "打算在登高时回头看看来路，找一找转弯时漏看的地方。",
+          "line": "偶尔也回头看看吧。上山时错过的风景，换个方向就看得见了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "星祈节",
+          "scene": "决定把愿望写成一道选择题，两个选项都指向同一个人。",
+          "line": "我的许愿签上有两个选项。巧得很，选哪一个都少不了你。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "5157b8972632",
+          "display_name": "薇蒂雅",
+          "theme": "生日",
+          "scene": "生日想听一句未经准备的话，主动放弃猜测。",
+          "line": "生日祝词，我本来可以先猜一猜。这回我想听你亲口说。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "元旦",
+          "scene": "想记下元旦第一束光的颜色，准备在纸角留个小样。",
+          "line": "取一笔淡金，留下元旦最初的晨光。郎君，新年安好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "除夕",
+          "scene": "将除夕要做的事一一排好，在岁末特意空出几分钟。",
+          "line": "除夕的最后几分钟，留给我们说说话吧。其余的事可以等。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "春节",
+          "scene": "为新春准备一支细笔，想工整地写下一句祝福。",
+          "line": "新春安好。愿你出行一路顺遂，归来时仍有闲心赏花。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "元宵节",
+          "scene": "寻找元宵花灯最清晰的倒影，等水波平下来。",
+          "line": "元宵看灯，等水面静下来再看一眼。连灯上的小字都能辨清。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "清明节",
+          "scene": "考虑清明要带的花，决定去掉鲜艳的包装。",
+          "line": "清明这束花，素净些就好。我要留一点时间，静静想念故人。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "端午节",
+          "scene": "比较两只香囊绣线的疏密，注意到袋口有一处松动。",
+          "line": "袋口再补两针，草叶便不会漏出来。端午把这个香囊带上吧。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "七夕",
+          "scene": "准备了一张简短的观星图，只标明最容易认的两颗星。",
+          "line": "七夕看星，从最亮的两颗认起。我想与你慢慢看，今晚不赶时间。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "中秋节",
+          "scene": "准备用一张白纸接窗前的月光，观察树影移动。",
+          "line": "中秋月下，我想看看枝叶的影子，一刻钟能移多远。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "重阳节",
+          "scene": "在登高路线旁标记避风的位置，计划停下来眺望。",
+          "line": "山脊迎风，赏景时我会挑个背风的位置。重阳登高，也不必赶路。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "星祈节",
+          "scene": "把星灯之间的距离略微调开，准备从远处再看一次。",
+          "line": "灯与灯之间，稍稍隔开些吧。这样每一颗星的轮廓都清楚。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "98322bd505f4",
+          "display_name": "辰星",
+          "theme": "生日",
+          "scene": "提前想过生日想收到什么，最后把答案简化成一句。",
+          "line": "郎君，今日是我的生日。比起礼物，我更盼着你亲口说一句祝福。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "元旦",
+          "scene": "新日历第一格只留一件事，决定写下自己的选择。",
+          "line": "新年好。第一件事，我想先听听你的声音。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "除夕",
+          "scene": "两只碗并排放好，给饺子留一小碟醋。",
+          "line": "年夜饭想吃什么？我的那份饺子，加点醋就好。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "春节",
+          "scene": "选一张红纸练写福字，试了几笔决定亲手写。",
+          "line": "春节好。福字我想自己写，最后那一点留给你。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "元宵节",
+          "scene": "灯上挂着难解的谜面，她从背面透出的一点墨迹找到线索。",
+          "line": "别看灯背面。嗯，我也差点没忍住。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "清明节",
+          "scene": "用清水洗净小花瓶，打算插一枝素白的花。",
+          "line": "清明了。我想留一点安静的时间，想想挂念的人。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "端午节",
+          "scene": "两根粽绳一长一短，想出用短绳固定叶角的办法。",
+          "line": "短的那根给我。把叶角压住，米就漏不出来了。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "七夕",
+          "scene": "星图上两点相隔很远，铅笔绕开中间的折痕。",
+          "line": "七夕的星图，我想和你一起看。靠近一点，才看得清。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "中秋节",
+          "scene": "月饼切开后，一半蛋黄偏多，把那半转向对面。",
+          "line": "中秋快乐。蛋黄多的那一半，我想留给你。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "重阳节",
+          "scene": "打算登高，先在图上找一条能看到远山的小径。",
+          "line": "重阳想走高一点。能看到那片山就好，赶路没意思。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "星祈节",
+          "scene": "纸星空出一面，想把不常说的话写进去。",
+          "line": "星祈节，我只有一个心愿。你平安回来。",
+          "review_status": "draft",
+          "decision": null
+        },
+        {
+          "character_id": "ca0144ccd81b",
+          "display_name": "里芙",
+          "theme": "生日",
+          "scene": "生日蜡烛只选了一支，把其余的放回盒子。",
+          "line": "今天是我的生日。一支蜡烛就够了，我只许一个愿。",
+          "review_status": "draft",
+          "decision": null
+        }
+      ]
+    }
+  }
+}

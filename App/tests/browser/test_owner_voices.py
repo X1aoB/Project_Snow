@@ -14,7 +14,7 @@ from tests.test_voice_draw import FakeBailian
 def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, phone):
     me = visitor(phone=phone)
     vendor = FakeBailian()
-    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    monkeypatch.setattr(site, "voice_sockets", vendor.socket)
     name = register(me) + "@example.test"
     me.run(SYNC)
     store = site.app.state.account_gate.accounts
@@ -99,7 +99,7 @@ def test_owner_collection_does_not_start_paid_work(visitor, site, monkeypatch, p
 def test_same_owner_can_hear_each_group_reply_after_sync_without_another_confirm(visitor, site, monkeypatch):
     me = visitor()
     vendor = FakeBailian()
-    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    monkeypatch.setattr(site, "voice_sockets", vendor.socket)
     from tests.browser.test_preview_feedback import preview
     preview(me)
     name = register(me)
@@ -186,7 +186,7 @@ def test_new_owner_line_uses_the_final_displayed_punctuation(visitor, site, monk
     """Exercise the actual event stream and private speak route, without a real provider."""
     me = visitor(phone=face, reduced_motion="no-preference")
     vendor = FakeBailian()
-    monkeypatch.setattr(site.app.state, "voice_sockets", vendor.socket)
+    monkeypatch.setattr(site, "voice_sockets", vendor.socket)
     name = register(me) + "@example.test"
     me.run(SYNC)
     store = site.app.state.account_gate.accounts

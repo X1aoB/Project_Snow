@@ -1,4 +1,4 @@
-"""Loopback-only feedback administration surface."""
+"""Loopback-only feedback and optional moderation administration surface."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from .config import PublicSettings
 from .public_security import decrypt_qq
 from .public_store import PublicStore
+from .world_circle.admin import install as install_world_admin
 
 
 settings = PublicSettings.from_environment()
@@ -39,6 +40,9 @@ def _authorized(request: Request) -> None:
     token = authorization.removeprefix("Bearer ").strip()
     if not settings.admin_token or not hmac.compare_digest(token, settings.admin_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+
+
+install_world_admin(app, settings, store, _authorized)
 
 
 def _conversation_parts(context: dict[str, Any]) -> dict[str, list[str]]:

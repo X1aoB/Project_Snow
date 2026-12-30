@@ -12,9 +12,43 @@ function carry(group,ids) {
   else if(group.drafts)delete group.drafts.unreadCarry;
 }
 
+// A text thread and each meeting share their group history, but a lost receipt
+// in one of them must not disable manual input in the others.
+export function pendingChat(records,groupId,gatheringId=null) {
+  return records.find(r=>r.groupId===groupId && r.operation==='chat' && pending(r) &&
+    (r.snapshot?.envelope?.chat?.gathering_id ?? null)===gatheringId) ?? null;
+}
+
+// Backup and replay require contiguous rounds. A receipt for an older meeting
+// can now arrive after a newer round. Move the tail backwards through the
+// unique groupSeq index, preserving message IDs, drafts and read positions.
+async function reserveLines(t,group,record,lines) {
+  const user=await t.get('group_messages',record.requestId+':-1');
+  if(!user||user.groupId!==group.groupId)throw Error('invalid_group_history');
+  const at=user.seq+1+lines[0].utterance_index;
+  if(at>group.nextSeq)throw Error('invalid_response');
+  if(at<group.nextSeq){
+    const rows=t.byGroup ? await t.byGroup('group_messages',group.groupId)
+      : (await t.all('group_messages')).filter(m=>m.groupId===group.groupId);
+    const later=rows.filter(m=>m.seq>=at).sort((a,b)=>b.seq-a.seq);
+    for(const message of later){
+      message.seq+=lines.length;
+      await t.put('group_messages',message);
+    }
+    if(at<=group.lastReadSeq){
+      group.lastReadSeq+=lines.length;
+      if(user.channel==='text')carry(group,[...(group.drafts?.unreadCarry||[]),
+        ...lines.map(u=>record.requestId+':'+u.utterance_index)]);
+    }
+  }
+  group.nextSeq+=lines.length;
+  return {seq:at,roundSeq:user.roundSeq};
+}
+
 export class GroupStore {
   constructor({indexedDB=globalThis.indexedDB,database=GROUP_DB,isWriter=()=>false,onMemory=()=>{}}={}) {
     this.database=database;this.factory=indexedDB;this.isWriter=isWriter;this.onMemory=onMemory;this.db=null;this.memory=null;this.fence=null;this.claimGeneration=0;this.queue=Promise.resolve();this.clearOperation=null;
+    this.liveRequest=null;
     this.ready=this.open();
   }
   async open() {
@@ -55,9 +89,8 @@ export class GroupStore {
           ? tx.objectStore(name).index('groupId').getAll(id)
           : tx.objectStore(name).index('groupSeq').getAll(IDBKeyRange.bound([id],[id,[]]))) : null,
         byRequest:id=>request(tx.objectStore('group_messages').index('requestId').getAll(id)),
-        hasPending:async()=>{const index=tx.objectStore('group_records').index('phase');
-          const keys=await Promise.all(['pending','recovering'].map(phase=>request(index.getKey(phase))));
-          return keys.some(key=>key!==undefined);},
+        pendingRecords:async()=>{const index=tx.objectStore('group_records').index('phase');
+          return (await Promise.all(['pending','recovering'].map(phase=>request(index.getAll(phase))))).flat();},
         put:(n,v)=>request(tx.objectStore(n).put(clone(v))),delete:(n,k)=>request(tx.objectStore(n).delete(k)),clear:n=>request(tx.objectStore(n).clear())};
       try{const result=await action(t);await complete;return clone(result);}catch(error){try{tx.abort();}catch{}await complete.catch(()=>{});throw error;}
     };
@@ -72,7 +105,10 @@ export class GroupStore {
     if(!this.isWriter()||generation!==this.claimGeneration)throw Error('history_busy');this.fence=fence;
     return this.fence;
   }
-  releaseWriter(){this.claimGeneration++;this.fence=null;}
+  releaseWriter(){this.claimGeneration++;this.fence=null;this.liveRequest=null;}
+  releaseTransport(record){
+    if(this.liveRequest===record.requestId&&this.fence===record.writerFence)this.liveRequest=null;
+  }
   async guard(t, token=null, {allowPending=false}={}) {
     const meta=await t.get('group_meta','global');
     if(!this.isWriter()||this.fence===null||meta.writerFence!==this.fence||(meta.clearPending&&!allowPending)
@@ -160,18 +196,26 @@ export class GroupStore {
   async removeRows(t,groupId) {for(const name of ['group_messages','group_records'])for(const row of await t.all(name))if(row.groupId===groupId)await t.delete(name,row[KEYS[name]]);}
   async remove(groupId) {return this.transaction(true,async t=>{await this.guard(t);await this.removeRows(t,groupId);await t.delete('groups',groupId);});}
   async clear(groupId) {return this.transaction(true,async t=>{await this.guard(t);const g=await t.get('groups',groupId);if(!g)return;await this.removeRows(t,groupId);Object.assign(g,{epoch:uuid(),summary:'',summaryThroughSeq:0,siteDay:null,segmentId:null,segmentStartDay:null,lastReadSeq:0,drafts:{},nextSeq:1,nextRoundSeq:1,lastMessageAt:null,updatedAt:stamp()});await t.put('groups',g);return g;});}
-  async begin(snapshot, { voiceMembers = [], revision, ownsDraft } = {}) {
+  async begin(snapshot, { voiceMembers = [], imageAttached = false, revision, ownsDraft, token=null } = {}) {
     const operation=assertSnapshot(snapshot),d=snapshot.envelope[operation];
     return this.transaction(true,async t=>{
-      const meta=await this.guard(t),g=await t.get('groups',d.group_id);
+      const meta=await this.guard(t,token),g=await t.get('groups',d.group_id);
+      if(token && token.groupEpoch!==g?.epoch)throw Error('history_busy');
       if(!g||(revision!=null && revision!==g.membershipRevision)||JSON.stringify(g.members)!==JSON.stringify(d.members)||JSON.stringify(g.formerMembers)!==JSON.stringify(d.former_members))throw Error('membership_changed');
       if(await t.get('group_records',d.request_id))throw Error('request_id_conflict');
-      if(t.hasPending?await t.hasPending():(await t.all('group_records')).some(pending))throw Error('subject_generation_busy');
+      const waiting=t.pendingRecords?await t.pendingRecords():(await t.all('group_records')).filter(pending);
+      // Current-writer transport (including an acknowledged live prefix) is
+      // exclusive. After a disconnect or writer handoff only manual sends in
+      // other conversations can proceed. Automatic work waits for all receipts.
+      const exclusive=operation==='summary'||d.trigger==='proactive';
+      if(waiting.some(r=>exclusive || r.writerFence===meta.writerFence && this.liveRequest===r.requestId) ||
+          pendingChat(waiting,g.groupId,d.gathering_id))throw Error('subject_generation_busy');
       if(g.summaryThroughSeq!==d.summary_through_seq||(operation==='summary'&&(snapshot.dayContext?.continuity_decision||d.continuity_decision)!=='start_today'&&g.summary!==d.history_summary))throw Error('summary_changed');
       const now=stamp(),record={requestId:d.request_id,groupId:g.groupId,operation,snapshot:clone(snapshot),phase:'pending',
         historyEpoch:meta.historyEpoch,groupEpoch:g.epoch,membershipRevision:g.membershipRevision,writerFence:meta.writerFence,
         committedSequences:[],usage:null,errorCode:'',createdAt:now,updatedAt:now};
       if(operation==='chat'){
+        if (imageAttached) record.imageAttached = true;
         // Keep local presentation out of signed snapshots. Adding a voice later
         // must never convert older text or schedule synthesis on recovery.
         if(d.communication_channel==='text' && voiceMembers.length)
@@ -186,7 +230,9 @@ export class GroupStore {
         }
         g.lastMessageAt=now;g.updatedAt=now;await t.put('groups',g);
       }
-      await t.put('group_records',record);return record;
+      await t.put('group_records',record);
+      this.liveRequest=record.requestId;
+      return record;
     });
   }
   async adopt(requestId) {
@@ -195,11 +241,31 @@ export class GroupStore {
       if(!pending(r))return r;
       if(r.historyEpoch!==meta.historyEpoch)throw Error('history_busy');r.writerFence=meta.writerFence;r.phase='recovering';r.updatedAt=stamp();await t.put('group_records',r);return r;});
   }
+  // A user acknowledged a terminal error in a specific, just-read row.
+  // Keep the failed request and its accounting intact. Existing readers
+  // understand expired as history with neither replay nor resend actions.
+  async retainFailure(token,current) {
+    return this.transaction(true,async t=>{
+      await this.guard(t,token);
+      const r=await t.get('group_records',token.requestId), group=await t.get('groups',token.groupId);
+      if(!r || !group || r.operation!=='chat' || r.phase!=='recovering' || r.imported || r.stopped ||
+          !r.errorCode || !r.usage?.provider_calls || r.committedSequences.length ||
+          r.groupEpoch!==group.epoch || r.membershipRevision!==group.membershipRevision ||
+          JSON.stringify(r)!==JSON.stringify(token))return false;
+      const rows=t.byRequest ? await t.byRequest(r.requestId) : (await t.all('group_messages')).filter(m=>m.requestId===r.requestId);
+      if(rows.length!==1 || rows[0].role!=='user' || rows[0].groupId!==r.groupId || this.liveRequest || !current())return false;
+      r.phase='expired';
+      r.updatedAt=stamp();
+      await t.put('group_records',r);
+      return true;
+    });
+  }
   async commit(token,utterances=[],{terminal=null,phase=null,errorCode='',sequences=[],usage=null}={}) {
     return this.transaction(true,async t=>{
       await this.guard(t,token);const g=await t.get('groups',token.groupId),r=await t.get('group_records',token.requestId);
       if(!g||!r||g.epoch!==token.groupEpoch||r.writerFence!==token.writerFence||JSON.stringify(r.snapshot)!==JSON.stringify(token.snapshot))return {applied:false};
-      if(r.phase==='committed')return {applied:false,record:r,group:g};
+      if(!pending(r))return {applied:false,record:r,group:g};
+      if(phase || terminal&&!terminal.in_progress)this.releaseTransport(token);
       // A recovery response started before a stop may arrive after its acknowledgment.
       if(r.stopped&&terminal&&terminal.disposition!=='stopped')return {applied:false,record:r,group:g};
       const current=g.membershipRevision===token.membershipRevision,appended=[];
@@ -225,14 +291,20 @@ export class GroupStore {
       if(phase){r.phase=phase;r.errorCode=errorCode;if(usage)r.usage=clone(usage);}
       if(terminal){r.phase=terminal.in_progress?'recovering':'committed';r.usage=clone(terminal.usage);r.errorCode=current?'':'membership_changed';
         if(terminal.disposition==='stopped')r.stopped=true;}
+      // An older meeting or summary may settle after a different conversation
+      // has already established today's segment. Keep its own usage and day.
+      const receiptDay=terminal?.site_day||r.snapshot.dayContext?.expected_site_day;
+      const staleDay=Boolean(receiptDay && g.siteDay && (receiptDay<g.siteDay ||
+        receiptDay===g.siteDay && g.segmentId && terminal?.segment_id && terminal.segment_id!==g.segmentId));
       if(current && terminal && !terminal.in_progress && terminal.site_day && terminal.segment_id){
         const d=r.snapshot.envelope[r.operation];
         r.siteDay=terminal.site_day;r.segmentId=terminal.segment_id;
-        g.siteDay=r.siteDay;g.segmentId=r.segmentId;
-        if((r.snapshot.dayContext?.continuity_decision||d.continuity_decision)==='start_today'){
+        if(!staleDay && g.siteDay!==r.siteDay &&
+            (r.snapshot.dayContext?.continuity_decision||d.continuity_decision)==='start_today'){
           g.segmentStartDay=r.siteDay;
           if(r.operation==='chat'){g.summary='';g.summaryThroughSeq=0;}
         }
+        if(!staleDay){g.siteDay=r.siteDay;g.segmentId=r.segmentId;}
       }
       if(current&&terminal?.member_memories&&!terminal.in_progress&&r.operation==='chat'&&Object.keys(terminal.member_memories).length)
         r.pendingMemories=clone(terminal.member_memories);
@@ -246,9 +318,13 @@ export class GroupStore {
             continue;
           }
           appended.push(u);
+        }
+        const slot=appended.length && await reserveLines(t,g,r,appended);
+        for(const u of appended){
+          const id=r.requestId+':'+u.utterance_index;
           const voice=u.voice_proof&&r.voiceMembers?.includes(u.character_id);
           const bubbles=d.communication_channel==='text'?(voice?1:bubbleCount(u.content_blocks)):0;
-          await t.put('group_messages',{id,groupId:g.groupId,seq:g.nextSeq++,roundSeq:d.round_seq,channel:d.communication_channel,
+          await t.put('group_messages',{id,groupId:g.groupId,seq:slot.seq++,roundSeq:slot.roundSeq,channel:d.communication_channel,
             role:'character',characterId:u.character_id,contentBlocks:clone(u.content_blocks),...(u.performance?{performance:clone(u.performance)}:{}),...(u.voice_proof?{voiceProof:u.voice_proof}:{}),
             ...(voice?{replyAs:'voice'}:{}),...(bubbles&&bubbles<=8?{bubbles}:{}),
           requestId:r.requestId,utteranceIndex:u.utterance_index,status:terminal?.disposition==='complete'?'final':'partial',createdAt:stamp()});
@@ -261,7 +337,7 @@ export class GroupStore {
       }
       if(current&&terminal&&r.operation==='summary'){
         const d=r.snapshot.envelope.summary;
-        if(g.summaryThroughSeq===d.summary_through_seq&&((r.snapshot.dayContext?.continuity_decision||d.continuity_decision)==='start_today'||g.summary===d.history_summary)&&terminal.summary_through_seq===d.target_through_seq){g.summary=terminal.summary;g.summaryThroughSeq=terminal.summary_through_seq;}
+        if(!staleDay&&g.summaryThroughSeq===d.summary_through_seq&&((r.snapshot.dayContext?.continuity_decision||d.continuity_decision)==='start_today'||g.summary===d.history_summary)&&terminal.summary_through_seq===d.target_through_seq){g.summary=terminal.summary;g.summaryThroughSeq=terminal.summary_through_seq;}
         else r.errorCode='summary_changed';
       }
       await t.put('groups',g);await t.put('group_records',r);return {applied:current,appended,record:r,group:g};

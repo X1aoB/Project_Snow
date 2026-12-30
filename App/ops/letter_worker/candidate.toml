@@ -1,0 +1,22 @@
+# Copy outside Git for an isolated candidate. The committed configuration never runs a worker.
+enabled = false
+providers = []
+data_version = "2026.12.01.1"
+data_root = "/srv/project-snow-candidate/data/releases/2026.12.01.1"
+state_key_id = "2026-08-19"
+state_hmac_key_file = "/run/project-snow-candidate/public_state_hmac_key"
+account_keys_file = "/run/project-snow-candidate/public_account_keys"
+https_proxy = "http://egress-proxy-candidate:3128"
+
+[database]
+host = "postgres-candidate"
+port = 5432
+name = "project_snow_candidate"
+password_file = "/run/project-snow-candidate/api_database_password"
+
+[apns]
+enabled = false
+team_id = ""
+key_id = ""
+topic = ""
+private_key_file = ""

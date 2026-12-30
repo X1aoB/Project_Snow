@@ -50,9 +50,12 @@ def read_regular(path: Path) -> bytes:
         opened = os.fstat(stream.fileno())
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             raise ValueError("media input changed while opening")
-        payload = stream.read(MAX_FILE_BYTES + 1)
-        if len(payload) > MAX_FILE_BYTES:
-            raise ValueError("media input exceeds the file size limit")
+        # One byte more than the file holds shows that it grew. Asking for MAX_FILE_BYTES instead
+        # reserves 64 MB for every small file, which was most of the time of a release build.
+        limit = min(opened.st_size, MAX_FILE_BYTES)
+        payload = stream.read(limit + 1)
+        if len(payload) > limit:
+            raise ValueError("media input grew or exceeds the file size limit")
     return payload
 
 

@@ -10,7 +10,7 @@ from pydantic import Field
 from .group_contracts import (
     Block, CharacterId, Chat, GroupError, HistoryRound, HistoryUser, HistoryUtterance, Strict, Summary,
 )
-from .public_contracts import SessionMemoryCandidate
+from .public_contracts import LookId, SessionMemoryCandidate
 
 
 def site_now():
@@ -71,6 +71,8 @@ class QuotedLine(Strict):
 
 
 class ChatV2(Chat):
+    worn_looks: dict[CharacterId, LookId] = Field(default_factory=dict, min_length=1, max_length=22,
+                                                exclude_if=lambda value: not value)
     group_name: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None)
     speaker_links: dict[CharacterId, Annotated[list[Annotated[str, Field(max_length=768)]],
                                               Field(max_length=2)]] = Field(default_factory=dict, max_length=22, exclude_if=lambda v: not v)
@@ -142,6 +144,8 @@ def validate_v2(data, operation):
     if data.get("trigger") == "proactive" and data["communication_channel"] != "text":
         raise GroupError("invalid_request")
     scope = data.get("participants") or data["members"]
+    if not set(data.get("worn_looks", {})) <= set(scope):
+        raise GroupError("invalid_look")
     mentions = data.get("mentions", [])
     priority = priority_speakers(data)
     if (len(set(mentions)) != len(mentions) or not set(priority) <= set(scope)

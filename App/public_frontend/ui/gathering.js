@@ -24,12 +24,11 @@ export async function mountGathering(context) {
 
   // ---------- 上方 ----------
   const faces = new Map(gathering.participants.map(id => [id, h("button", { disabled: gathering.replay, title: `对${nameOf(id)}说`, "aria-label": `对${nameOf(id)}说`, dataset: { snowCharacter: id }, onclick: () => context.address(id) }, face(ui, ui.characterById(id)))]));
-  const endLabel = h("span", {}, "结束小聚");
+  const endLabel = h("span.end-label", {}, "结束小聚");
   const hud = h("header.scene-hud.gathering-hud", {},
-    h("div.hud-group", {}, h("button.pill.glass", { disabled: gathering.replay, onclick: () => void context.adjust(), title: "换地方或换人" }, icon("pin"), h("span", {}, `${place} · 小聚`)), h("div.pill.glass.hud-faces", {}, [...faces.values()])),
-    h("div.hud-group", {}, h("button.ib.glass", { "aria-label": "回看", title: "回看", onclick: () => ui.openDrawer("transcript-panel") }, icon("hist")),
-      h("button.ib.glass.hud-hide", { "aria-label": "隐藏界面", title: "隐藏界面（H）", onclick: () => $("toggle-stage-ui").click() }, icon("hide")),
-      h("button.pill.glass", { onclick: () => context.end() }, icon("x"), endLabel)));
+    h("div.hud-group", {}, h("button.pill.glass", { disabled: gathering.replay, onclick: () => void context.adjust(), title: "换地方或换人" }, icon("pin"), h("span", {}, place, h("span.wide-only", {}, " · 小聚"))), h("div.pill.glass.hud-faces", {}, [...faces.values()])),
+    h("div.hud-group", {}, h("button.ib.glass.hud-hide", { "aria-label": "隐藏界面", title: "隐藏界面（H）", onclick: () => $("toggle-stage-ui").click() }, icon("hide")),
+      h("button.pill.glass.hud-end", { onclick: () => context.end() }, icon("x"), endLabel)));
   $("in-person-surface").append(hud);
   ui.bindAvatarImages(hud);
   const meter = h("small.round-meter", {role:"status", "aria-live":"polite"}), status = h("div.round.in-scene", { role: "status", hidden: true });
@@ -150,10 +149,10 @@ export async function mountGathering(context) {
   function controls() {
     if (closed) return;
     if (endMessage && !playing && !queue.length && !roundOpen && !replaying) meter.textContent = endMessage;
-    host.sceneControls({ ready: !playing && !roundOpen || Boolean(waiting), skippable: logic.reading.active() });
+    host.sceneControls({ next: Boolean(waiting), skippable: logic.reading.active() });
   }
   const onAdvance = event => {
-    if (event.type === "click" && event.target.closest("button, a")) return;
+    if (event.type === "click" && event.target.closest("button, a, .stage-direction, .snow-page-meter, .stage-quick-menu")) return;
     if (event.type === "keydown" && (event.target !== dialogue || !["Enter", " ", "ArrowRight", "PageDown"].includes(event.key))) return;
     if (waiting && !logic.reading.active()) waiting.done();
   };
@@ -188,7 +187,13 @@ export async function mountGathering(context) {
   function opening() {
     const before = messages().filter(item => item.contentBlocks.length && item.role === "character" && context.chatOf(recordOf(item))?.gathering_id === gathering.id).at(-1);
     if (before) window.projectSnowVoice?.line({ message: before });
-    if (before) { showSpeaker(before.characterId, false); narration.textContent = text(before.contentBlocks, "action"); return quiet(text(before.contentBlocks, "speech")); }
+    if (before) {
+      showSpeaker(before.characterId, false);
+      const lead = text(before.contentBlocks, "action"), words = text(before.contentBlocks, "speech");
+      narration.textContent = lead;
+      if (!words || !logic.reading.present({ message: before, lead, animate: false, key: "gathering-history:" + before.id })) quiet(words);
+      return;
+    }
     plate.textContent = "小聚";
     delete dialogue.dataset.snowCharacter;
     narration.textContent = "";
@@ -256,13 +261,14 @@ export async function mountGathering(context) {
       controls();
     },
     /** What the group view shows under the timeline appears above the dialogue box here. */
-    refresh(item, active) {
-      const record = item.records.filter(row => row.operation === "chat").at(-1), act = (label, run, style = "btn.sm") => h(`button.${style}`, { onclick: run }, label);
+    refresh(item, active, unresolved) {
+      const record = unresolved || item.records.filter(row => row.snapshot?.envelope?.chat?.gathering_id === gathering.id).at(-1), act = (label, run, style = "btn.sm") => h(`button.${style}`, { onclick: run }, label);
       const reason = record?.phase === "failed" && context.retryBlock?.(record);
+      const kept = context.keptNotice?.(record);
       const parts = active ? [context.stopping() ? "正在停下……" : "", act("停止本轮", () => void context.stop(), "btn.sm.danger")]
-        : !record || record.stopped || record.imported || replaying ? []
+        : !record || record.imported || replaying ? []
           : ["pending", "recovering"].includes(record.phase) ? ["上一轮的结果还没有确认。", act("看看结果", () => void context.recover(record.requestId))]
-            : reason ? [context.problem(reason)]
+            : record.stopped ? [] : kept ? [kept] : reason ? [context.problem(reason)]
             : record.phase === "failed" ? [context.problem(record.errorCode), act("再发一次", () => void context.again(record.requestId))] : [];
       status.replaceChildren(...parts.filter(Boolean).map(part => typeof part === "string" ? h("span", {}, part) : part));
       status.hidden = !status.childNodes.length;

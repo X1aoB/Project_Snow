@@ -20,7 +20,7 @@ PREFIX = "/public/v2/account"
 # One counter for every code the site mails, whoever asks: a fixed name shaped like the other limit subjects.
 SITE_MAIL, CODES_PER_DAY = hashlib.sha256(b"project-snow-account-mail-site").hexdigest(), 200
 # What a visitor agrees to. Changing a text means a new version here and asking again.
-DOCUMENTS = {"terms": "2026-12-20", "privacy": "2026-12-20", "key_hosting": "2026-12-08"}
+DOCUMENTS = {"terms": "2026-12-30", "privacy": "2026-12-30", "key_hosting": "2026-12-30"}
 SIGN_IN_DOCUMENTS = ("terms", "privacy")
 LINE_PREFIX = "acct1."
 _B64 = r"^[A-Za-z0-9_-]+$"
@@ -217,6 +217,12 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         rp_id, origins = "localhost", tuple(o for o in settings.allowed_origins if urlsplit(o).hostname == "localhost")
     # Other features add what they know about an account, and may object to closing it.
     app.state.account_details = []
+    online_owner = settings.world_circle_v1 and settings.world_direct_v1
+    if online_owner and settings.world_review_v1:
+        raise RuntimeError("Choose either direct world publishing or private filtered review")
+    review_enabled = online_owner or (settings.world_circle_v1 and settings.world_review_v1)
+    if review_enabled:
+        from ..world_circle import reviewer
 
     @app.exception_handler(AccountError)
     async def account_error(request: Request, exc: AccountError):
@@ -275,6 +281,10 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
                   "line": line_view(await run(accounts.line, session.account_id))}
         for describe in app.state.account_details:
             result.update(await run(describe, session.account_id))
+        if review_enabled and session.admin and await run(reviewer.grant_for, accounts, session):
+            result["world_review"] = {"available": True}
+            if online_owner:
+                result["world_review"]["online"] = True
         return result
 
     @app.post(PREFIX + "/group-speech")
@@ -360,6 +370,40 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         expires = passkeys.check_challenge(accounts.keys, challenge, "sign_in", challenge_owner(request), accounts.now_ms())
         await run(accounts.use_challenge, challenge, expires)
         return await run(accounts.sign_in_with_passkey, answer["credential_id"], count, **device)
+
+    if review_enabled:
+        # The scoped grant is separate from login, admin role and name.
+        async def review_owner(request: Request) -> tuple[Session, str]:
+            session = signed_in(request)
+            if request.headers.getlist("X-Snow-Record-Session") != [session.session_id] or session.closing:
+                raise problem("record_session_changed", 409)
+            if request.query_params or "X-Snow-Recovery-Only" in request.headers:
+                raise problem("invalid_request")
+            if len(request.headers.getlist("Origin")) != 1 or not session.admin:
+                raise problem("review_unavailable", 403)
+            grant = await run(reviewer.grant_for, accounts, session)
+            if not grant:
+                raise problem("review_unavailable", 403)
+            return session, grant
+
+        @app.post(PREFIX + "/review-unlock")
+        async def review_unlock(request: Request, payload: SignInRequest) -> dict:
+            session, grant = await review_owner(request)
+            if payload.method == "recovery" or not payload.confirm:
+                raise problem("confirmation_required", 403)
+            # Reuse all sign-in constraints, including code, password and passkey checks and throttles.
+            proof = await prove(request, payload)
+            return await run(reviewer.issue, accounts, session, grant, proof, online=online_owner)
+
+        @app.post(PREFIX + "/review-lock")
+        async def review_lock(request: Request, payload: EmptyRequest) -> dict:
+            session, grant = await review_owner(request)
+            return await run(reviewer.cancel, accounts, session, grant)
+
+        if online_owner:
+            from ..world_circle.owner import install as install_online_owner
+
+            install_online_owner(app, accounts, run, review_owner, EmptyRequest)
 
     @app.post(PREFIX + "/sign-in")
     async def sign_in(request: Request, response: Response, payload: SignInRequest) -> dict:

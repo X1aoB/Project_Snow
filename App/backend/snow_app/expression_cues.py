@@ -9,6 +9,8 @@ def expression_direction(recent=()) -> str:
     previous = "刚才的表情（由早到晚）为 " + " → ".join(cues) + "。" if cues else ""
     return (
         previous + "看这一句给本人带来的情绪变化，按她一贯的分寸选最后停留的神态。"
+        "动作只是一瞬，动作结束时留在脸上的神态仍要单独判断。"
+        "比如受惊后发现是玩笑，可以从惊讶转成 amused，仍在担心则用 concerned。"
         "心情延续时可以保持，话题或情绪转折时重新判断，别固定沿用上一张脸，也不用轮流换。"
         "例如被说中心事、想藏起羞意可以用 embarrassed，故意逗人可以用 teasing，"
         "确实放下担忧才用 relieved。普通闲谈可以自然回到 neutral。"

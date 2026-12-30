@@ -258,16 +258,27 @@ Incomplete strings, fenced JSON and nested envelopes are never early output.
             raise GenerationStreamError("invalid_stream_unicode") from exc
 
 
-def read_completion_stream(response: Any, *, started_at: float | None = None) -> tuple[str, dict[str, Any]]:
+def read_completion_stream(
+    response: Any, *, started_at: float | None = None,
+    check_text: Callable[[str], None] | None = None,
+    usage_filter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[str, dict[str, Any]]:
     """Consume real chat-completion SSE once; never restart an uncertain call."""
     observer = current_generation_observer()
     validator = _BLOCK_VALIDATOR.get()
-    parser = CompleteBlockParser(validator) if validator is not None else None
+
+    def publish(blocks):
+        if check_text is not None:
+            check_text("".join(row["text"] for row in blocks))
+        validator(blocks)
+
+    parser = CompleteBlockParser(publish) if validator is not None else None
     started = started_at if started_at is not None else time.perf_counter()
     fragments: list[str] = []
     usage: dict[str, Any] = {}
     finish_reason: str | None = None
     data_lines: list[str] = []
+    event_chars = 0
     received_content = False
     finished = False
     response_chars = 0
@@ -284,7 +295,7 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
         if not isinstance(payload, dict) or payload.get("error"):
             raise GenerationStreamError("provider_stream_error")
         if isinstance(payload.get("usage"), dict):
-            usage = dict(payload["usage"])
+            usage = usage_filter(payload["usage"]) if usage_filter else dict(payload["usage"])
             if observer:
                 observer.usage = usage
         for choice in payload.get("choices") or []:
@@ -316,17 +327,24 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
             if data_lines:
                 consume("\n".join(data_lines))
                 data_lines = []
+                event_chars = 0
             if finished:
                 break
         elif line.startswith("data:"):
-            data_lines.append(line[5:].lstrip(" "))
-            if sum(map(len, data_lines)) > 262144:
+            data = line[5:].lstrip(" ")
+            # Include joining newlines, including for empty data lines. A
+            # long multi-line relay event must take linear work to bound.
+            event_chars += len(data) + int(bool(data_lines))
+            if event_chars > 262144:
                 raise GenerationStreamError("provider_sse_event_too_large")
+            data_lines.append(data)
     if data_lines and not finished:
         consume("\n".join(data_lines))
     if finish_reason not in {"stop"}:
         raise GenerationStreamError("provider_stream_incomplete")
     content = "".join(fragments)
+    if check_text is not None:
+        check_text(content)
     if parser and observer is not None and observer.published_blocks:
         try:
             final = json.loads(content, object_pairs_hook=_unique_object)

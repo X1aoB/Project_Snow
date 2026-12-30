@@ -1,7 +1,9 @@
 // 用量：只在这台设备上统计，分开看你发起的和她们发起的。
 import { h, dateLabel, dayKey, segmented, loadOptionalModule } from "/ui/dom.js";
 import { hasVoices } from "/ui/voice-access.js";
-import { face } from "/ui/parts.js";
+import { empty, face } from "/ui/parts.js";
+import { autoUsage } from "/ui/heim-auto.js";
+import { closedHeimReceipt } from "/ui/heim-invitations.js";
 
 const SVG = "http://www.w3.org/2000/svg", RANGES = [["1", "今天"], ["7", "近 7 天"], ["30", "近 30 天"]], HEIGHT = 200, BASE = 166, TOP = 18, LEFT = 34;
 function svg(tag, attributes = {}, ...children) {
@@ -59,7 +61,7 @@ function paintVoice(host, body, { total, rows }) {
     card("抽取次数", total.draw, `另有 ${total.uncertain} 笔语音操作待核对`)),
     rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "角色"),
       ["台词", "试听", "原文字数", "抽取", "待核对", "计费字符（估算）"].map(title => h("th.r", {}, title)))), h("tbody", {}, rows.map(person)))) :
-      h("p.none", {}, "这段时间没有语音记录。"),
+      empty("sound", "这段时间没有语音记录"),
     h("p.note", {}, "本机统计台词和试听的原文字数。估算百炼计费字符时，每个汉字计 2 个字符，其他字符各计 1 个，实际用量以百炼账单为准。重播缓存不计次数，待核对的操作不计入成功次数。",
       unknown(total) > 0 ? " 缺少估算数据的记录只保留原文字数。* 表示部分记录可估算，— 表示没有可用的估算记录。" : ""));
   host.bindAvatarImages(body);
@@ -78,7 +80,7 @@ export async function usagePage(host) {
         const summary = await voiceUsage(host, new Set(days));
         if (mine === revision) paintVoice(host, body, summary);
       } catch {
-        if (mine === revision) body.replaceChildren(h("p.none", {}, "语音用量暂时读不出来。"),
+        if (mine === revision) body.replaceChildren(empty("sound", "语音用量暂时读不出来"),
           h("button.btn", { onclick: () => void draw() }, "重试"));
       }
       return;
@@ -111,12 +113,13 @@ export async function usagePage(host) {
       `输入缓存命中率 ${(100 * hits / (hits + misses)).toFixed(1)}% · 命中 ${hits.toLocaleString("zh-CN")} · 未命中 ${misses.toLocaleString("zh-CN")} Tokens。仅统计线路返回了缓存明细的输入。`)
       : calls ? h("p.note", {}, "这段时间没有可用的输入缓存明细。") : "",
     count > 1 ? chart(columns) : "", rows.length ? h("div.scroll-x", {}, h("table.table", {}, h("thead", {}, h("tr", {}, h("th", {}, "和谁"), h("th.r", {}, "调用"), h("th.r", {}, "Tokens"), h("th.r", {}, "她们发起"))),
-      h("tbody", {}, rows.map(item => h("tr", {}, h("td", {}, h("span.w", {}, picture(item), named(item))), h("td.r", {}, item.calls.toLocaleString("zh-CN")), h("td.r", {}, short(item.tokens)), h("td.r", {}, String(item.hers))))))) : h("p.none", {}, "这段时间没有调用过线路。"));
+      h("tbody", {}, rows.map(item => h("tr", {}, h("td", {}, h("span.w", {}, picture(item), named(item))), h("td.r", {}, item.calls.toLocaleString("zh-CN")), h("td.r", {}, short(item.tokens)), h("td.r", {}, String(item.hers))))))) : empty("bars", "这段时间没有调用过线路"));
     host.bindAvatarImages(body);
   }
   await draw();
   const scope = host.state.config?.accounts?.enabled ? "只统计当前账号或访客在本设备上的用量。" : "只统计你在这台设备上的用量。";
   const note = host.state.config?.offline_preview ? "前瞻版只用本机模拟回复，不调用付费模型。" : scope + "按香港时间算一天，费用以厂商账单为准。";
   return [h("div.phead", {}, h("div", {}, h("h1", { tabIndex: -1 }, "用量"), h("p", {}, note)), segmented("时间", RANGES, range, async next => { range = next; await draw(); })),
-    ...((host.state.config?.voice || hasVoices(host)) ? [h("div", {}, segmented("用量类别", [["chat", "聊天用量"], ["voice", "语音用量"]], channel, async next => { channel = next; await draw(); }))] : []), body];
+    closedHeimReceipt(host, draw),
+    ...((host.state.config?.voice || hasVoices(host)) ? [h("div", {}, segmented("用量类别", [["chat", "聊天用量"], ["voice", "语音用量"]], channel, async next => { channel = next; await draw(); }))] : []), body, autoUsage(host)];
 }

@@ -80,17 +80,23 @@ def test_delimiter_gate_is_conservative_without_rewriting_text(text, ready):
 
 
 @pytest.mark.parametrize("channel,block_type", [("text", "message"), ("in_person", "speech")])
-@pytest.mark.parametrize("texts,early_count", [
-    (("因为", "你想聊些什么？"), 0),
-    (("我其实", "你想聊些什么？"), 0),
-    (("让我想想。", "你想聊些什么？"), 0),
-    (("正在输入。", "你想聊些什么？"), 0),
-    (("早上好",), 0),
-    (("早上好。",), 1),
-    (("早上好。", "你想聊些什么"), 1),
+@pytest.mark.parametrize("texts,early_count,expected", [
+    (("因为", "你想聊些什么？"), 0, None),
+    (("我其实", "你想聊些什么？"), 0, None),
+    (("让我想想。", "你想聊些什么？"), 0, None),
+    (("正在输入。", "你想聊些什么？"), 0, None),
+    (("早上好",), 0, None),
+    (("早上好。",), 1, None),
+    (("早上好。", "你想聊些什么"), 1, None),
+    (("这句我记下了。我更喜欢热牛奶。", "配一块曲奇"), 1, ("我更喜欢热牛奶。", "配一块曲奇")),
+    (("我喜欢苹果、", "梨和葡萄。"), 0, ("我喜欢苹果、梨和葡萄。",)),
+    (("早上好。", "我说的是「早", "上好」。"), 1, ("早上好。", "我说的是「早上好」。")),
+    (("早上好。", "闹钟响在08:", "05。"), 1, ("早上好。", "闹钟响在08:05。")),
+    (("这句我记下了。我更喜欢热牛奶。", "配曲奇、", "奶酥。"), 1, ("我更喜欢热牛奶。", "配曲奇、奶酥。")),
 ])
 def test_real_public_pipeline_withholds_incomplete_blocks_and_preserves_acked_prefix(
-    isolated_dialogue, monkeypatch, channel, block_type, texts, early_count,
+    isolated_dialogue,  # noqa: F811 - imported pytest fixture
+    monkeypatch, channel, block_type, texts, early_count, expected,
 ):
     """Real parser/MVP guards/public boundary/store/done/replay; no paid IO.
 
@@ -134,6 +140,7 @@ def test_real_public_pipeline_withholds_incomplete_blocks_and_preserves_acked_pr
         tail = '{"type":"' + block_type + '"' + tail
     else:
         prefix, tail = raw[:-1], raw[-1:]
+    texts = expected or texts
     provider_calls = []
     before_eof = []
     after_tail = []

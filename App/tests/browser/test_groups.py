@@ -1,6 +1,6 @@
 """Group chats and gatherings: several people answer, and every answer is a paid call."""
 from tests.browser.site import FENNI, LIFU, MIYA
-from tests.browser.test_conversation import lose_answer
+from tests.browser.test_conversation import interrupt_scene_after_claim, lose_answer
 
 ROUNDS = "const state = await host.groups().client.store.state(); return state.messages.map(item => ({ role: item.role, who: item.characterId, text: item.contentBlocks.map(block => block.text).join(' '), proof: Boolean(item.voiceProof), request: item.requestId }));"
 
@@ -86,6 +86,7 @@ def test_group_refresh_and_keyboard_mentions_keep_the_draft(visitor):
 
 def test_a_round_is_kept_and_a_reload_of_records_does_not_leave_the_group(visitor, site):
     me = visitor()
+    me.scene_settled()
     start_group(me, LIFU, MIYA)
     say(me, "大家好")
     said = settled(me, 1)
@@ -97,9 +98,33 @@ def test_a_round_is_kept_and_a_reload_of_records_does_not_leave_the_group(visito
     assert site.count("group") == len(said) - 1
     me.run("await host.reloadHistory()")
     assert me.page.locator("#chat-app").get_attribute("data-surface") == "text:text"
+    me.scene_settled()  # The in-flight reload is exercised explicitly below.
     me.page.reload()
     me.until("return host?.groups()?.rows().length === 1")
+    me.scene_settled()
     assert me.run(ROUNDS) == said
+    assert site.count("group") == len(said) - 1
+
+
+def test_group_recovers_an_interrupted_scene_and_accepts_the_next_round(visitor, site, monkeypatch):
+    me = visitor(expected=("409 /public/v2/scene/action",))
+    me.scene_settled()
+    start_group(me, LIFU, MIYA)
+    group = me.run("return host.groups().selectedId")
+    say(me, "大家好")
+    said = settled(me, 1)
+    assert len(said) > 1 and site.count("group") == len(said) - 1
+    me.scene_settled()
+    interrupt_scene_after_claim(me, site, monkeypatch, me.page.reload)
+    me.until("return host?.groups()?.rows().length === 1")
+    assert me.run(ROUNDS) == said and site.count("group") == len(said) - 1
+    assert me.run("return await host.groups().openGroup(value)", group)
+    say(me, "明天也一起去吗")
+    after = settled(me, len(said))
+    assert after[:len(said)] == said and after[len(said)]["role"] == "user"
+    assert len(after) > len(said) + 1 and len({item["request"] for item in after}) == 2
+    assert site.count("group") == len(after) - 2
+    assert me.errors == ["409 /public/v2/scene/action"]
 
 
 def test_a_lost_round_is_fetched_again_and_paid_once(visitor, site):

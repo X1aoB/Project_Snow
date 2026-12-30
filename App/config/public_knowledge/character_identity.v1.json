@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
-  "knowledge_version": "snow-identity-2026-12-01.1",
+  "knowledge_version": "snow-identity-2026-12-26.1",
   "release_status": "active",
   "policy": {
     "source": "read_only_wiki_armor_infobox_and_sourced_identity_supplement",
     "scope": "facts_a_character_always_knows_about_herself",
     "birthday_timezone": "Asia/Shanghai",
+    "self_description": "height_evidence_only",
+    "portrait": "individually_reviewed_neutral_U4_only",
     "user_chat_can_modify": false
   },
   "characters": [
@@ -34,7 +36,8 @@
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl161@L218"
         ]
       },
-      "height": "155cm"
+      "height": "155cm",
+      "self_description": "我身高155cm。"
     },
     {
       "character_id": "d5ecfceba959",
@@ -58,7 +61,8 @@
         "height": [
           "Data/Source/character_armors/克罗瑞娜/绯月__5e7aa84042cc.html"
         ]
-      }
+      },
+      "self_description": "我身高160cm。"
     },
     {
       "character_id": "25b23cb64398",
@@ -89,7 +93,8 @@
           "Data/Source/character_armors/凯茜娅/朝翼__ebed400eb8d6.html",
           "Data/Source/character_armors/凯茜娅/狂诗__6271027ab3e1.html"
         ]
-      }
+      },
+      "self_description": "我身高172cm。"
     },
     {
       "character_id": "6455a5dcff6a",
@@ -121,7 +126,8 @@
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl201@L243",
           "Data/Source/character_armors/卜卜/小天师__d8ae840858e4.wikitext#L8"
         ]
-      }
+      },
+      "self_description": "我身高161cm。"
     },
     {
       "character_id": "41b7444e39cc",
@@ -145,7 +151,8 @@
         "height": [
           "Data/Source/character_armors/奈莉德/冥河代理人__754d613d2de8.html"
         ]
-      }
+      },
+      "self_description": "我身高170cm。"
     },
     {
       "character_id": "4370a74d6fda",
@@ -184,7 +191,8 @@
           "Data/Source/character_armors/妮塔/悸响__196629041daa.wikitext#L8"
         ]
       },
-      "height": "180cm"
+      "height": "180cm",
+      "self_description": "我身高180cm。"
     },
     {
       "character_id": "9f5804761c56",
@@ -214,7 +222,8 @@
           "Data/Source/character_armors/安卡希雅/时之重奏__c88c0f23eaa9.html",
           "Data/Source/character_armors/安卡希雅/辉夜__aaaf6439cc59.html"
         ]
-      }
+      },
+      "self_description": "我身高155cm。"
     },
     {
       "character_id": "43f05917bfa1",
@@ -247,7 +256,8 @@
           "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1111@L31",
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl111@L133"
         ]
-      }
+      },
+      "self_description": "我身高171.5cm。"
     },
     {
       "character_id": "921f9ef0cc4e",
@@ -277,7 +287,8 @@
         "height": [
           "Data/Source/character_armors/晴/霆光__f4e86e3d40fc.html"
         ]
-      }
+      },
+      "self_description": "我身高168cm。"
     },
     {
       "character_id": "6862c43d2ac9",
@@ -307,7 +318,8 @@
         "height": [
           "Data/Source/character_armors/猫汐尔/莲驱__6f97efbcb8f4.html"
         ]
-      }
+      },
+      "self_description": "我身高165cm。"
     },
     {
       "character_id": "8d5b5c3912bb",
@@ -340,7 +352,8 @@
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl072@L93"
         ]
       },
-      "height": "165cm"
+      "height": "165cm",
+      "self_description": "我身高165cm。"
     },
     {
       "character_id": "85b205f6f623",
@@ -371,7 +384,8 @@
           "Data/Source/character_armors/瑟瑞斯/悠游__02bccb6332ef.html",
           "Data/Source/character_armors/瑟瑞斯/瞬刻__747528b762c3.html"
         ]
-      }
+      },
+      "self_description": "我身高163cm。"
     },
     {
       "character_id": "702f4375675b",
@@ -395,7 +409,8 @@
         "height": [
           "Data/Source/character_armors/米娅/星彩__2acc4b465fce.html"
         ]
-      }
+      },
+      "self_description": "我身高165cm。"
     },
     {
       "character_id": "cf0569ac6de9",
@@ -429,7 +444,8 @@
           "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1101@L28",
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl101@L118"
         ]
-      }
+      },
+      "self_description": "我身高169cm。"
     },
     {
       "character_id": "447ed3c401c9",
@@ -453,7 +469,8 @@
         "height": [
           "Data/Source/character_armors/胧嫣/瑞狐__9a46c3a875c0.html"
         ]
-      }
+      },
+      "self_description": "我身高170cm。"
     },
     {
       "character_id": "a2ffc5b44d7f",
@@ -487,7 +504,8 @@
           "Data/Source/character_armors/芙提雅/炬芯__2aedf57410f1.html",
           "Data/Source/character_armors/芙提雅/驰掣__9f35dd0f5897.html"
         ]
-      }
+      },
+      "self_description": "我的身高写的是158cm，我自己说是160cm。"
     },
     {
       "character_id": "1b0a6b35719a",
@@ -523,7 +541,8 @@
           "Data/Source/character_armors/芬妮/辉耀__6ea970516ff2.html",
           "Data/Source/character_armors/芬妮/黄金狮子__08d1f9a44d8c.html"
         ]
-      }
+      },
+      "self_description": "我身高166cm。"
     },
     {
       "character_id": "673ba6851b05",
@@ -550,7 +569,8 @@
         "height": [
           "Data/Source/character_armors/苔丝/绮幻__5749f2051438.html"
         ]
-      }
+      },
+      "self_description": "我身高165cm。"
     },
     {
       "character_id": "daab0f4cceb4",
@@ -584,7 +604,8 @@
           "Data/Source/character_armors/茉莉安/幽潮__07a0f9cc9f4e.html",
           "Data/Source/character_armors/茉莉安/霄鹰__7d7fa74f89ef.html"
         ]
-      }
+      },
+      "self_description": "我身高174cm。"
     },
     {
       "character_id": "5157b8972632",
@@ -611,7 +632,8 @@
         "height": [
           "Data/Source/character_armors/薇蒂雅/天鹅座__f6ada2b68c26.html"
         ]
-      }
+      },
+      "self_description": "我身高162cm。"
     },
     {
       "character_id": "98322bd505f4",
@@ -645,7 +667,8 @@
           "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1141@L42",
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl141@L178"
         ]
-      }
+      },
+      "self_description": "我身高172cm。"
     },
     {
       "character_id": "ca0144ccd81b",
@@ -679,7 +702,8 @@
           "Patch_NonUFS-WindowsNoEditor_5_P.pak/Content/Settings/riki/Riki.txt#Type=1,Id=1021@L6",
           "PAK_Game_Settings_0-WindowsNoEditor.pak/language/card.txt#Key=girl021@L18"
         ]
-      }
+      },
+      "self_description": "我身高170cm。"
     }
   ]
 }

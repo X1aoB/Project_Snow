@@ -1,9 +1,11 @@
 // 登录、注册，和做重要操作前「再确认一次是你」。
 import { h, icon, loadOptionalModule, sheet, toast, segmented, loadStyles } from "/ui/dom.js";
 import { agreement } from "/ui/legal.js";
+import { clientDevice } from "/modules/client-device.mjs";
 import { humanToken } from "/ui/turnstile.js";
 
 const PROBLEMS = {
+  review_unavailable: "审核资格已失效，请刷新账号状态。",
   email_invalid: "邮箱看起来不对，检查一下。", code_too_soon: "刚刚发过一封，等一会儿再发。", confirmation_mismatch: "这不是当前账号的登录方式。", challenge_expired: "验证码不对，或者已经过期。",
   code_wrong: "验证码不对。", code_expired: "验证码过期了，重新获取一个。", code_missing: "先获取邮箱验证码。",
   password_wrong: "邮箱或密码不对。", recovery_code_wrong: "这个恢复码不对，或者已经用过。", username_invalid: "用户名最多 24 个字，可以用中文、字母、数字、空格、下划线或短横线。", password_length: "密码至少 8 位。", password_mismatch: "两次输入的密码不一样。",
@@ -11,6 +13,7 @@ const PROBLEMS = {
   passkey_rejected: "这把通行密钥没有通过。", passkey_exists: "这把通行密钥已经添加过了。", agreement_required: "说明更新了，请再看一遍并勾选。", already_signed_in: "已经登录了。",
   rate_limit_exceeded: "试得太多次了，过一会儿再来。", sign_in_required: "登录已经过期，请重新登录。", turnstile_required: "人机验证没有通过，请再试一次。",
   local_mail_unavailable: "这个邮箱暂时无法收信。请配置本机发件箱并刷新，或使用测试邮箱。",
+  record_session_changed: "当前账号已更换，请核对账号后重新操作。",
   email_unavailable: "网站现在发不了验证码，晚些再来。" };
 export const accountProblem = (host, error) => PROBLEMS[error?.message] || host.displayError(error);
 
@@ -28,10 +31,12 @@ export async function addPasskey(host) {
   const made = await navigator.credentials.create({ publicKey: { rp: { id, name: "小吉终端" }, challenge: decode(challenge), timeout: 120000, attestation: "none",
     user: { id: new TextEncoder().encode(user.id), name: user.name, displayName: user.name }, pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
     authenticatorSelection: { residentKey: "required", userVerification: "required" } } });
-  return host.v2("/account/passkey", { method: "POST", body: JSON.stringify({ label: deviceName(), passkey: { credential_id: encode(made.rawId), client_data: encode(made.response.clientDataJSON),
+  return host.v2("/account/passkey", { method: "POST", body: JSON.stringify({ label: deviceName(host), passkey: { credential_id: encode(made.rawId), client_data: encode(made.response.clientDataJSON),
     authenticator_data: encode(made.response.getAuthenticatorData()), public_key: encode(made.response.getPublicKey()) } }) });
 }
-export function deviceName() {
+export function deviceName(host) {
+  const shell = clientDevice(host);
+  if (shell) return shell.device;
   const agent = navigator.userAgent, system = /Android/.test(agent) ? "安卓手机" : /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) ? "iPad" : /Windows/.test(agent) ? "Windows" : /Mac OS/.test(agent) ? "Mac" : /Linux/.test(agent) ? "Linux" : "";
   const browser = /Edg\//.test(agent) ? "Edge" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "";
   return [system, browser].filter(Boolean).join(" · ") || "浏览器";
@@ -51,8 +56,14 @@ const AGREED = "project-snow-public:agreed-documents", REMEMBER = "project-snow-
 
 /** Sign in, register, or prove once more who is there. Resolves true when it worked.
  * 登录和注册是两个页面，各有标题和自己的方式；底下一行在两者之间切换。 */
-export async function openLogin(host, { confirm = false, why = "", mode = "sign-in" } = {}) {
+export async function openLogin(host, { confirm = false, why = "", mode = "sign-in", reviewSession = "" } = {}) {
   await Promise.all([loadStyles("/ui/forms.css"), loadStyles("/ui/panels.css")]);
+  const canReview = () => {
+    const me = host.state.account;
+    return confirm && me?.session_id === reviewSession && me.signed_in && me.account?.role === "admin" &&
+      !me.account.purge_after_ms && me.world_review?.available === true;
+  };
+  if (reviewSession && !canReview()) return false;
   const known = confirm ? host.state.account.account : null, documents = host.state.account?.documents || {}, controller = new AbortController(), { signal } = controller;
   const mail = host.state.config?.accounts?.email !== false, prefs = host.localPreferences, versions = `${documents.terms || ""}|${documents.privacy || ""}`;
   // 12-09 「注册必须使用邮箱+用户名」: one way to sign up (address, name, password); sign in by address.
@@ -254,9 +265,14 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
         host.state.accountReady = new Promise(resolve => { finishLogin = resolve; });
       }
       const accepted = confirm ? {} : { terms: documents.terms, privacy: documents.privacy };
-      const reply = await verified(token => host.v2(path, { method: "POST", signal, body: JSON.stringify({ ...proof, accepted, platform: "web", device: deviceName(), turnstile_token: token,
+      if (reviewSession && !canReview()) throw Error("record_session_changed");
+      const started = Date.now();
+      const reply = await verified(token => host.v2(reviewSession ? "/account/review-unlock" : path, { method: "POST", signal,
+        ...(reviewSession && { headers: { "X-Snow-Record-Session": reviewSession }, cache: "no-store", redirect: "error" }),
+        body: JSON.stringify({ ...proof, accepted, ...(clientDevice(host) || { platform: "web", device: deviceName() }), turnstile_token: token,
         ...(confirm ? { confirm: true } : { remember: remember.checked }) }) }));
-      done = true;
+      if (reviewSession && (signal.aborted || !box.dialog.open || !canReview())) return;
+      done = reviewSession ? { ticket: reply.ticket, deadline: started + reply.valid_ms } : true;
       if (!confirm) { prefs.setItem(AGREED, versions); prefs.setItem(REMEMBER, remember.checked ? "on" : "off"); }
       box.close();
       if (confirm) return;
@@ -305,10 +321,33 @@ export async function openLogin(host, { confirm = false, why = "", mode = "sign-
   } }, host.state.config?.offline_preview && h("p.note", {}, "这是独立的本机环境。请用虚构邮箱和测试密码，验证码会直接显示在这里。"),
   tabs, body, confirm ? null : extra, human, error, submit, passkey, h("div.login-more", {}, lost), confirm ? null : switcher);
   let box;
+  let stopReview;
+  const clearReviewProof = () => {
+    password.value = again.value = code.value = recovery.value = challenge = "";
+  };
+  const cancelReview = () => {
+    // A native close event may run a frame after the account has changed.
+    clearReviewProof();
+    controller.abort();
+    done = false;
+    if (box.dialog.open) box.close();
+  };
   const closed = new Promise(resolve => {
     box = sheet({ title: confirm ? "再确认一次是你" : "登录", note: why || (confirm ? "重要操作前要确认一次，15 分钟内不再问。" : ""), className: "login", stack: true, body: [form],
-      onclose: () => { clearInterval(timer); controller.abort(); resolve(done); } });
+      onclose: () => {
+        clearInterval(timer); controller.abort();
+        if (reviewSession) {
+          stopReview?.();
+          window.removeEventListener("pagehide", cancelReview);
+          clearReviewProof();
+        }
+        resolve(done);
+      } });
   });
+  if (reviewSession) {
+    stopReview = host.on("account-changed", () => { if (!canReview()) cancelReview(); });
+    window.addEventListener("pagehide", cancelReview);
+  }
   code.addEventListener("input", () => { code.value = code.value.replace(/\D/g, ""); });
   email.addEventListener("input", () => {
     if (challenge && sentTo !== email.value.trim()) { challenge = sentTo = code.value = ""; hint.hidden = true; clearInterval(timer); }

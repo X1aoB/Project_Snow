@@ -20,6 +20,32 @@ def fits(field):
     }""")
 
 
+def test_delayed_picture_styles_do_not_squeeze_voice_or_discard_the_draft(visitor):
+    me = visitor(phone=True, viewport={"width": 320, "height": 720})
+    page = me.page
+    page.add_init_script(SHELL)
+    preview(me)
+    choose(me)
+    pending = []
+    page.route("**/ui/chat-image*.css*", lambda route: pending.append(route))
+    try:
+        with page.expect_request("**/ui/chat-image*.css*"):
+            me.run("""document.documentElement.style.setProperty("--fs", "1.27");
+                await host.openCharacter(value);""", FENNI)
+        page.locator("#toggle-voice-ask").click()
+        field = page.locator("#message-input")
+        assert len(pending) == 1
+        fits(field)
+        field.fill("测试草稿")
+    finally:
+        for route in pending:
+            route.continue_()
+    page.locator("#composer .photo-input").wait_for()
+    fits(field)
+    assert field.input_value() == "测试草稿"
+    assert page.locator("#toggle-voice-ask").get_attribute("aria-pressed") == "true"
+
+
 @pytest.mark.parametrize("native", [False, True], ids=["web", "app"])
 def test_single_group_meeting_and_gathering_fit_with_voice(visitor, native):
     me = visitor(phone=True, viewport={"width": 320, "height": 720})

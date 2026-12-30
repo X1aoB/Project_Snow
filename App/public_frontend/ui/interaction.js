@@ -101,8 +101,12 @@ export function installChatViewport(shell) {
   const input = () => document.activeElement?.closest(".composer textarea");
   function clear() {
     saved = null;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
     delete shell.dataset.keyboard;
-    for (const name of ["visible-height", "visible-top", "actor-height", "seats-height", "seats-top"])
+    delete shell.dataset.tightStage;
+    delete shell.dataset.shortStage;
+    for (const name of ["visible-height", "visible-top", "actor-height", "seats-height", "seats-top", "editor-lines"])
       shell.style.removeProperty("--" + name);
   }
   function capture() {
@@ -116,31 +120,67 @@ export function installChatViewport(shell) {
   }
   function paint() {
     frame = 0;
+    // Paging can keep focus across a width change. There may be no new focusin.
+    if (saved && (shell.dataset.view !== "chat" || Math.abs(saved.width - innerWidth) >= 16)) clear();
+    if (!saved) capture();
     if (!saved) return;
-    if (shell.dataset.view !== "chat" || Math.abs(saved.width - innerWidth) >= 16) { clear(); return; }
     if (vv && Math.abs(vv.scale - 1) > .05) return;
-    const height = Math.round(Math.min(innerHeight, vv?.height || innerHeight));
+    // Account for overlapping Android and visualViewport insets only once.
+    const covered = document.documentElement.dataset.snowPhone === "android" ?
+      Math.max(0, parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--phone-ime")) || 0) : 0;
+    const height = Math.round(Math.min(Math.max(1, innerHeight - covered), vv?.height || innerHeight));
     if (saved.height - height < 80) {
       delete shell.dataset.keyboard;
+      delete shell.dataset.tightStage;
+      delete shell.dataset.shortStage;
       if (!input()) clear();
       return;
     }
     shell.dataset.keyboard = "open";
     const set = (key, value) => shell.style.setProperty("--" + key, value + "px");
     set("visible-height", height);
+    const face = shell.dataset.channel === "in_person";
+    // The native CSS variable can be an unresolved max(env(...), ...).
+    // Measure the resolved inset from the HUD, including when it is hidden.
+    const hud = face && shell.querySelector(".scene-hud");
+    const inset = hud ? parseFloat(getComputedStyle(hud).top) - 3 : 0;
+    const room = height - shell.querySelector(".banners").offsetHeight - Math.max(0, inset || 0, parseFloat(getComputedStyle(shell).getPropertyValue("--safe-t")) || 0);
+    const gathering = shell.dataset.surface === "in_person:gathering";
+    // The extra audience/gesture row must never cover the speech or paging controls.
+    const gesture = input()?.form?.querySelector(".action-composer:not([hidden])");
+    if (face && room < (gesture ? 560 : gathering ? 470 : 420)) shell.dataset.tightStage = "true";
+    else delete shell.dataset.tightStage;
+    shell.toggleAttribute("data-short-stage", face && room < 310);
+    const lines = face && room < 290 ? 1 : Math.max(1, Math.min(4, Math.floor((height - 70) / 110)));
+    shell.style.setProperty("--editor-lines", String(lines));
     set("visible-top", Math.max(0, Math.round(vv?.offsetTop || 0)));
     set("actor-height", saved.stage);
+    const field = input();
+    if (field && field.selectionStart === field.value.length && field.scrollHeight > field.clientHeight) {
+      field.scrollTop = field.scrollHeight;
+    }
     if (saved.seats) { set("seats-height", saved.seats); set("seats-top", saved.top); }
   }
   const schedule = () => { if (saved && !frame) frame = requestAnimationFrame(paint); };
-  shell.addEventListener("focusin", () => { capture(); schedule(); });
+  shell.addEventListener("focusin", event => {
+    if (event.target.closest(".composer")) {
+      const tip = document.querySelector("#toast[data-until-compose]");
+      if (tip) tip.hidden = true;
+    }
+    capture(); schedule();
+  });
   shell.addEventListener("focusout", () => {
     clearTimeout(release);
     // Retain the framing for the close animation and when moving between speech and action.
     release = setTimeout(() => { if (!input()) clear(); }, 420);
   });
-  window.addEventListener("resize", schedule, { passive: true });
-  vv?.addEventListener("resize", schedule, { passive: true });
+  // IME transitions can pause animation frames. Reflow before typing.
+  function resize() {
+    if (frame) cancelAnimationFrame(frame);
+    paint();
+  }
+  window.addEventListener("resize", resize, { passive: true });
+  vv?.addEventListener("resize", resize, { passive: true });
   vv?.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("pageshow", schedule);
   return clear;

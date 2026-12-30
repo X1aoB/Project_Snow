@@ -1,0 +1,126 @@
+/* Loaded from a first-party APK resource. The document's style-src stays intact. */
+:root[data-snow-phone] {
+  --safe-t: max(var(--phone-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-b: max(var(--phone-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --phone-ime: 0px;
+  --phone-available: 100vh;
+  -webkit-text-size-adjust: 100%;
+}
+:root[data-phone-typing] { --safe-b: 0px; }
+:root[data-snow-phone] .portrait img {
+  color-scheme: only light;
+  filter: none;
+  mix-blend-mode: normal;
+}
+#phone-settings, #phone-sync {
+  display: flex; width: 100%; align-items: center; justify-content: space-between;
+  gap: 10px; color: var(--ink); text-align: left; padding: 15px 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+}
+#phone-settings > span { color: var(--muted); font-size: .85em; white-space: nowrap; }
+#phone-settings b { min-width: 0; overflow-wrap: anywhere; }
+#phone-settings i { font-style: normal; margin-left: .4em; }
+#phone-settings:active { background: var(--surface-2); }
+#phone-sync { margin-top: 8px; flex-wrap: wrap; }
+#phone-sync > span { color: var(--muted); font-size: .85em; }
+#phone-sync:not(:disabled) > b { color: var(--sky-ink); }
+#phone-sync:disabled { opacity: 1; cursor: default; }
+:root[data-snow-phone] #stage-speaker {
+  flex: 0 1 auto; display: block; height: auto; min-height: 30px; line-height: 1.45;
+  padding: .3em .95em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  max-width: 100%; min-width: 0; text-align: center;
+}
+:root[data-snow-phone] .stage-speaker-line { min-width: 0; min-height: max(34px, 2.2em); }
+:root[data-snow-phone] #stage-activities { flex-shrink: 0; }
+:root[data-snow-phone] .composer textarea {
+  box-sizing: border-box; line-height: 1.5; min-height: max(44px, calc(1.5em + 22px));
+  padding-block: 9px; overflow-y: auto; scroll-padding: 4px;
+}
+:root[data-snow-phone] textarea::placeholder { line-height: inherit; }
+@media (max-width: 600px) {
+  /* The controls have their own line. A placeholder never competes with four
+     icon buttons for the few pixels left by an enlarged system font. */
+  #chat-app .group-composer:not(.in-scene) .composer-row {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  #chat-app .group-composer:not(.in-scene) .composer-row .cbtn {
+    min-width: 38px; min-height: 40px; flex: none; margin: 0;
+  }
+  #chat-app .group-composer:not(.in-scene) .composer-row .cbtn.wide {
+    width: auto; height: auto; padding: 6px 10px; font-size: 13px; white-space: nowrap;
+  }
+  #chat-app .group-composer:not(.in-scene) .composer-row textarea {
+    order: 1; flex: 1 0 calc(100% - 52px); min-width: 0; padding-inline: 12px;
+  }
+  #chat-app .group-composer:not(.in-scene) .composer-row .csend {
+    order: 2; flex: 0 0 44px; width: 44px; height: 44px; min-width: 44px; padding: 0;
+  }
+  #chat-app .group-composer:not(.in-scene) .csend span { display: none; }
+  #chat-app .group-composer:not(.in-scene) .csend .i { display: block; }
+  #chat-app .group-composer .input-count { position: static; text-align: end; }
+  #chat-app .group-composer .mentions { max-height: min(30vh, 160px); overflow-y: auto; }
+  #chat-app .group-composer .draft-chips { max-height: 85px; overflow: auto; }
+}
+/* Keep the actor/canvas size constant. Only move the input and dialogue above
+   the IME. Do not apply the same offset to both the app and the composer. */
+:root[data-phone-typing] #chat-app[data-channel="text"]:not([data-keyboard="open"]) { bottom: var(--phone-ime); }
+:root[data-phone-typing] #chat-app[data-channel="in_person"]:not([data-keyboard="open"]) {
+  --stage-b: var(--phone-ime);
+}
+/* The page measures its own dialogue and pager. Keep editor heights in
+   complete lines, including borders, even when system text is enlarged. */
+:root[data-phone-typing] .composer textarea {
+  padding-block: 8px; max-height: calc(1.5em * var(--editor-lines, 2) + 20px);
+}
+:root[data-phone-typing] dialog[open]:not(.xiaoji-tour) {
+  max-height: calc(var(--phone-available) - 12px); margin-top: auto;
+  margin-bottom: calc(var(--phone-ime) + 6px); overflow-y: auto;
+}
+:root[data-snow-phone] #toast {
+  top: calc(var(--safe-t) + 68px); bottom: auto; width: max-content;
+  max-width: calc(100vw - 32px); pointer-events: none;
+}
+:root[data-snow-phone] dialog[open] { max-width: 100%; }
+:root[data-snow-phone]:not([data-phone-typing]) dialog[open]:not(.xiaoji-tour) {
+  max-height: calc(100vh - var(--safe-t) - var(--safe-b) - 10px);
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 10px);
+}
+/* The tour positions its highlight in viewport coordinates. Capping or
+   scrolling the whole layer clips its footer and moves the ring off target.
+   Keep the dock above the IME and subtract only what visualViewport missed. */
+:root[data-phone-typing] #chat-app[data-view="home"]:has(~ dialog.xiaoji-tour[open]) {
+  bottom: var(--phone-ime);
+}
+:root[data-phone-typing] dialog.xiaoji-tour[open] {
+  padding-bottom: max(10px, var(--phone-tour-inset, 0px));
+}
+:root[data-snow-phone] dialog.xiaoji-tour .tour-bubble {
+  display: flex; flex-direction: column;
+}
+:root[data-snow-phone] dialog.xiaoji-tour .tour-step {
+  min-height: 48px; overflow-y: auto; overscroll-behavior: contain;
+}
+:root[data-snow-phone] dialog.xiaoji-tour .tour-bubble footer { flex-shrink: 0; }
+@media (max-width: 420px) and (max-height: 720px) {
+  /* Let the guide reveal a low home action higher up before it measures
+     the space below. The extra scroll range leaves with the highlight. */
+  :root[data-snow-phone] #home-surface:has([data-tour-active])::after {
+    content: ""; flex: 0 0 min(18dvh, 104px);
+  }
+}
+:root[data-snow-phone] .xiaoji-tour[data-phone-more] .tour-bubble::after {
+  content: ""; position: absolute; right: 15px; bottom: 65px;
+  width: 9px; height: 9px; border: solid var(--sky-ink); border-width: 0 3px 3px 0;
+  transform: rotate(45deg); pointer-events: none;
+}
+@media (max-width: 420px) {
+  :root[data-phone-typing] .xiaoji-tour .tour-bubble { padding-block: 6px; }
+  :root[data-phone-typing] .xiaoji-tour .tour-step header img { display: none; }
+  :root[data-phone-typing] .xiaoji-tour .tour-step header div {
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px;
+  }
+  :root[data-phone-typing] .xiaoji-tour .tour-step p {
+    padding-top: 2px; padding-right: 18px; line-height: 1.48;
+  }
+  :root[data-phone-typing] .xiaoji-tour .tour-bubble footer { margin-top: 4px; }
+}

@@ -1,6 +1,6 @@
-"""The one process that may send mail: feedback notices, and sign-in codes when it was given their keys.
+"""The only process that sends feedback and sealed sign-in codes.
 
-It has its own database role, which sees the two mail queues and the feedback text but no accounts and no conversations.
+Its database role sees only the mail queues and feedback text, never cases, accounts or conversations.
 """
 
 from __future__ import annotations
@@ -28,10 +28,12 @@ def code_mailbox(settings: PublicSettings) -> tuple[tuple[str, int, str, str], s
     through the one that already sends feedback notices. A mailbox of their own that is only partly set sends
     nothing, rather than quietly falling back.
     """
-    own = (settings.account_smtp_host, settings.account_smtp_port, settings.account_smtp_username, settings.account_smtp_password)
+    own = (settings.account_smtp_host, settings.account_smtp_port,
+           settings.account_smtp_username, settings.account_smtp_password)
     if any((settings.account_smtp_host, settings.account_smtp_username, settings.account_smtp_password)):
         return (own, settings.account_email_from) if all(own) and settings.account_email_from else None
-    admin = (settings.feedback_smtp_host, settings.feedback_smtp_port, settings.feedback_smtp_username, settings.feedback_smtp_password)
+    admin = (settings.feedback_smtp_host, settings.feedback_smtp_port,
+             settings.feedback_smtp_username, settings.feedback_smtp_password)
     sender = settings.account_email_from or settings.feedback_email_from
     return (admin, sender) if all(admin) and sender else None
 
@@ -67,9 +69,11 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     # Which mailbox, never its address: whoever reads the log can tell whether codes go out at all.
-    LOGGER.info("sign-in codes: %s", "off" if codes is None else "own mailbox" if settings.account_smtp_host else "admin mailbox")
+    LOGGER.info("sign-in codes: %s",
+                "off" if codes is None else "own mailbox" if settings.account_smtp_host else "admin mailbox")
     if codes:
-        threading.Thread(target=deliver_codes, args=(codes, stopped), name="sign-in-codes", daemon=True).start()
+        threading.Thread(target=deliver_codes, args=(codes, stopped),
+                         name="sign-in-codes", daemon=True).start()
     while not stopped.is_set():
         try:
             mailer.run_once(limit=10)

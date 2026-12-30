@@ -9,6 +9,11 @@ from tests.browser.test_preview_voices import running_site  # noqa: F401
 def setup(me, access):
     page = preview(me)
     me.until("return !!window.projectSnowVoice")
+    # Let the guest home finish before injecting a local-only voice identity.
+    # Otherwise a delayed home import can mistake that fixture for a server
+    # login and try to load a private feed during this unrelated price test.
+    me.until("""const c=host.state.config;
+        return (!c.heim_circle?.enabled && !c.world_circle?.enabled) || !!host.circleHome""")
     # Synthetic, local state only. Keep the real player's runtime eligibility checks.
     ids = me.run("""const {state:s}=host, {id,access}=value;
         s.config.voice_draw.characters=[];

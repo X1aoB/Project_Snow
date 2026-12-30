@@ -1,5 +1,7 @@
 # 雪境 ADV 界面（`ui_snow_adv`）
 
+> 本文是 1.x 旧界面的历史记录。2.0.0 起界面已经重写，文中提到的 `snow-adv.css`、`snow-lock`、`snow-icons.js`、`snow-scene-icons.js`、`snow-scenes.css` 和 `build_snow_adv_icons.mjs` 等文件已不在仓库中。
+
 雪境 ADV 是公开前端的新界面皮肤：雪白底、冰蓝强调、每位角色一个主题色，对白与名牌使用霞鹜文楷屏幕阅读版。它按阶段提交，统一通过发布 PR 交付，全部放在功能开关 `ui_snow_adv` 后面。
 
 ## 开关

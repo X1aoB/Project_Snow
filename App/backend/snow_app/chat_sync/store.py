@@ -20,6 +20,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ..accounts.keys import KeyRing
+from ..accounts.letter_inbox import discard as discard_letters
 from ..public_store import PublicStoreUnavailable
 from .objects import ObjectMissing, ObjectStore, new_key
 from .records import (
@@ -102,18 +103,23 @@ class SyncStore:
         except IntegrityError as exc:
             raise SyncError("account_missing") from exc
 
-    def forget(self, db: Connection, account_id: str) -> None:
-        """Remove the server copy. Also the hook ``AccountStore.purge_due`` runs before deleting an account."""
-        if self._rows(db, "UPDATE sync_space SET updated_ms=:now WHERE account_id=:a RETURNING account_id",
-                      a=account_id, now=self.now_ms()).first() is None:
+    def forget(self, db: Connection, account_id: str, *, chat_timeline: str | None = None) -> None:
+        """Legacy deletion and account purge include mail. Chat-only deletion names the confirmed space."""
+        space = self._rows(db, "UPDATE sync_space SET updated_ms=:now WHERE account_id=:a RETURNING timeline",
+                           a=account_id, now=self.now_ms()).first()
+        if space is None:
             return
+        if chat_timeline is not None and chat_timeline != space["timeline"]:
+            raise SyncError("record_space_changed")
         self._discard(db, "account_id=:a", a=account_id)
+        if chat_timeline is None:
+            discard_letters(db, self.keys, account_id)
         for table in ("sync_stream", "sync_space"):
             self._rows(db, f"DELETE FROM {table} WHERE account_id=:a", a=account_id)
 
-    def disable(self, account_id: str) -> None:
+    def disable(self, account_id: str, *, chat_timeline: str | None = None) -> None:
         with self._begin() as db:
-            self.forget(db, account_id)
+            self.forget(db, account_id, chat_timeline=chat_timeline)
 
     def _discard(self, db, where: str, **params) -> int:
         """Delete blocks and hand their objects to the sweeper. Returns the bytes no longer in use."""
@@ -207,15 +213,46 @@ class SyncStore:
             self._rows(db, "UPDATE sync_space SET head_seq=:seq,used_bytes=used_bytes+:n WHERE account_id=:a",
                        a=account_id, seq=seq, n=len(sealed))
             deleted = max((r["v"] for r in records if r["data"] is None), default=0)
+            if deleted and stream_id.startswith("thread:"):
+                ids = [r["id"].removeprefix("m:proactive:") for r in records
+                       if r["data"] is None and r["id"].startswith("m:proactive:")]
+                if ids:
+                    discard_letters(db, self.keys, account_id, character=stream_id[7:], requests=ids)
             # Deleted text still sits in an older block, or arrived late from a device that had not heard.
             if deleted or min(r["v"] for r in records) <= last_deletion:
                 self._rows(db, "UPDATE sync_stream SET stale_seq=:seq,deleted_ms=:d WHERE account_id=:a AND stream_id=:s",
                            a=account_id, s=stream_id, seq=seq, d=max(deleted, last_deletion))
         return {"seq": seq, "duplicate": False}
 
-    def clear(self, account_id: str, stream_id: str, expected_epoch: int | None = None, cursor: str = "") -> int:
-        """Clear a generation once. Older clients can still omit both preconditions."""
+    def _clear_blocks(self, db, account_id: str, stream_id: str, seq: int) -> None:
+        """Advance the locked space and release exactly the bytes removed from this stream."""
+        if db.dialect.name == "postgresql":
+            # Reuse the deleted rows for both updates. Keep this statement after the
+            # space lock and the epoch check so it sees any preceding writer's commit.
+            self._rows(db, """
+                WITH removed AS (
+                    DELETE FROM sync_block WHERE account_id=:a AND stream_id=:s
+                    RETURNING object_key, byte_size
+                ), marked AS (
+                    UPDATE sync_object SET state='garbage', updated_ms=:now
+                    WHERE object_key IN (SELECT object_key FROM removed)
+                )
+                UPDATE sync_space SET head_seq=:seq,
+                    used_bytes=used_bytes-COALESCE((SELECT SUM(byte_size) FROM removed), 0)
+                WHERE account_id=:a
+            """, a=account_id, s=stream_id, seq=seq, now=self.now_ms())
+            return
+        freed = self._discard(db, "account_id=:a AND stream_id=:s", a=account_id, s=stream_id)
+        self._rows(db, "UPDATE sync_space SET head_seq=:seq,used_bytes=used_bytes-:n WHERE account_id=:a",
+                   a=account_id, seq=seq, n=freed)
+
+    def clear(self, account_id: str, stream_id: str, expected_epoch: int | None = None, cursor: str = "",
+              *, letter_through: int | None = None) -> int:
+        """Clear one cloud generation. A bounded thread deletion also pins the device's inbox cursor."""
         stream_id, now = check_stream(stream_id), self.now_ms()
+        if letter_through is not None and (not stream_id.startswith("thread:") or expected_epoch is None or
+                not cursor or type(letter_through) is not int or not 0 <= letter_through < 2**53):
+            raise SyncError("invalid_request")
         with self._begin() as db:
             space = self._lock(db, account_id, now)
             if cursor:
@@ -232,19 +269,42 @@ class SyncStore:
                     # The reply may have been lost. Never delete a newer generation on a retry.
                     return current
             seq = space["head_seq"] + 1
-            freed = self._discard(db, "account_id=:a AND stream_id=:s", a=account_id, s=stream_id)
+            self._clear_blocks(db, account_id, stream_id, seq)
+            # Zero means the device had not acknowledged any mail. Only an
+            # older client omitting the field deletes through the current head.
+            if stream_id.startswith("thread:") and letter_through != 0:
+                result = discard_letters(db, self.keys, account_id, character=stream_id[7:], through=letter_through)
+                if letter_through is not None and result["through"] != letter_through:
+                    # An impossible future cursor (e.g. after a restore) must
+                    # roll back both deletions rather than expand their scope.
+                    raise SyncError("record_space_changed")
             epoch = self._rows(db, "INSERT INTO sync_stream (account_id,stream_id,epoch,cleared_seq,cleared_ms) "
                                    "VALUES (:a,:s,1,:seq,:now) ON CONFLICT (account_id,stream_id) DO UPDATE SET "
                                    "epoch=sync_stream.epoch+1,cleared_seq=EXCLUDED.cleared_seq,"
                                    "cleared_ms=EXCLUDED.cleared_ms,deleted_ms=0,stale_seq=0 RETURNING epoch",
                                a=account_id, s=stream_id, seq=seq, now=now).one()["epoch"]
-            self._rows(db, "UPDATE sync_space SET head_seq=:seq,used_bytes=used_bytes-:n WHERE account_id=:a",
-                       a=account_id, seq=seq, n=freed)
         return epoch
 
     # ---- download ------------------------------------------------------------------------------
 
-    def pull(self, account_id: str, cursor: str = "", *, limit: int = 50, max_bytes: int = 1_500_000) -> dict:
+    def notification_head(self, account_id: str, session_id: str, now_ms: int) -> str:
+        """Recheck login, opt-in and the head in one read after potentially slow object I/O."""
+        with self._begin() as db:
+            row = self._rows(db, """SELECT a.status,c.mode,c.timeline,c.head_seq
+                FROM acct_session s JOIN acct_account a ON a.account_id=s.account_id
+                LEFT JOIN sync_space c ON c.account_id=a.account_id
+                WHERE s.account_id=:a AND s.session_id=:s AND s.expires_ms>:now""",
+                a=account_id, s=session_id, now=now_ms).first()
+        if row is None:
+            raise SyncError("session_expired")
+        if row["status"] != "active":
+            raise SyncError("account_closing")
+        if row["mode"] != "server":
+            raise SyncError("sync_off")
+        return f"{row['timeline']}.{row['head_seq']}"
+
+    def pull(self, account_id: str, cursor: str = "", *, limit: int = 50, max_bytes: int = 1_500_000,
+             require_known: bool = False) -> dict:
         """Changes after ``cursor``, oldest first, bounded by clear count, block count and both sizes.
 
         ``reset`` means the cursor belongs to another timeline: the device starts over and uploads
@@ -254,6 +314,10 @@ class SyncStore:
             space, space_key = self._space(account_id)
             timeline, _, position = str(cursor or "").partition(".")
             known = timeline == space["timeline"] and position.isdecimal() and int(position) <= space["head_seq"]
+            if require_known and not known:
+                # Background notification reads may never bootstrap a device
+                # or replay another timeline's history, even after a restore.
+                return {"reset": True, "more": False, "clears": [], "blocks": [], "cursor": cursor}
             after, head = int(position) if known else 0, space["head_seq"]
             with self._begin() as db:
                 clears = self._rows(db, "SELECT stream_id,epoch,cleared_ms,cleared_seq FROM sync_stream WHERE account_id=:a "
@@ -300,7 +364,8 @@ class SyncStore:
             streams = [dict(row) for row in self._rows(
                 db, "SELECT stream_id,SUM(byte_size) AS bytes,SUM(record_count) AS records,MAX(created_ms) AS updated_ms "
                     "FROM sync_block WHERE account_id=:a GROUP BY stream_id ORDER BY stream_id", a=account_id)]
-        return {"used_bytes": space["used_bytes"], "quota_bytes": space["quota_bytes"], "streams": streams}
+        return {"used_bytes": space["used_bytes"], "quota_bytes": space["quota_bytes"], "streams": streams,
+                "timeline": space["timeline"]}
 
     # ---- upkeep --------------------------------------------------------------------------------
 

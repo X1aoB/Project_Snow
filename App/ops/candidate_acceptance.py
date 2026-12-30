@@ -144,14 +144,33 @@ def container_identity(colour: str, image: str, execute: Callable = run) -> dict
     return actual
 
 
-def communicator_settings():
+PROFILE_210 = {
+    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "false",
+    "PUBLIC_HEIM_CIRCLE_V1": "true", "PUBLIC_HEIM_AUTO_V1": "true",
+    "PUBLIC_HEIM_AUTO_WORKER_V1": "false", "PUBLIC_WEATHER_V1": "true",
+    "PUBLIC_WORLD_CIRCLE_V1": "true", "PUBLIC_WORLD_DIRECT_V1": "true",
+    "PUBLIC_WORLD_REVIEW_V1": "false",
+    "PUBLIC_IMAGE_INPUT_V1": "true", "PUBLIC_IMAGE_CHECK_V1": "true",
+}
+
+
+def communicator_settings(version="2.0.0"):
+    if version not in ("2.0.0", "2.1.0"):
+        raise MaintenanceError("Unknown communicator release")
     directory = Path(__file__).with_name("candidate-flags")
-    values = dict(line.split("=", 1) for line in (directory / "2.0.0.env").read_text(encoding="ascii").splitlines())
+    lines = (directory / f"{version}.env").read_text(encoding="ascii").splitlines()
+    values = dict(line.split("=", 1) for line in lines)
+    if len(values) != len(lines):
+        raise MaintenanceError("Duplicate communicator release setting")
     # Only report allowlisted boolean comparisons and hashes from a running
     # API. Never expose the environment or read credentials into a receipt.
     permitted = set(DIALOGUE_FLAGS) | set(INTERFACE_FLAGS) | set(STORY_FLAGS) | {
         "PUBLIC_GATHERING_V1", "PUBLIC_SPINE_STAGE_V1", "PUBLIC_SCENE_ART_V1", "PUBLIC_OPENAI_PARAMETER_ADAPTER",
         "PUBLIC_ACCOUNTS_V1", "PUBLIC_CLOUD_RECORDS_V1"}
+    if version == "2.1.0":
+        permitted.update(PROFILE_210)
+        if any(values.get(key) != value for key, value in PROFILE_210.items()):
+            raise MaintenanceError("Unreviewed 2.1.0 activation settings")
     if any(key not in permitted and not re.fullmatch(r"PUBLIC_GROUP_[A-Z_]+_V1|PROJECT_SNOW_STYLE_[A-Z_]+", key)
            for key in values):
         raise MaintenanceError("Unexpected communicator release setting")
@@ -266,11 +285,11 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
         "r=urllib.request.urlopen('http://127.0.0.1:8000/public/v1/build-info', timeout=10); "
         "build=json.load(r); "
     )
-    story_release = manifest.get("app_version") in {"1.4.1", "2.0.0"}
+    story_release = manifest.get("app_version") in {"1.4.1", "2.0.0", "2.1.0"}
     release_settings = None
     communicator_receipt = None
-    if manifest.get("app_version") == "2.0.0":
-        expected, seal = communicator_settings()
+    if manifest.get("app_version") in ("2.0.0", "2.1.0"):
+        expected, seal = communicator_settings(manifest["app_version"])
         pinned = "/srv/project-snow/media/spine/releases/" + commit + "/public"
         try:
             verify_spine_release(Path(pinned).parent, seal)
@@ -290,6 +309,9 @@ def snapshot(paths: Paths, colour: str, commit: str, expected_current: str, exec
                     **({"PUBLIC_CLOUD_OBJECT_ROOT": "/srv/project-snow/cloud-records"}
                        if expected.get("PUBLIC_CLOUD_RECORDS_V1") == "true" else {})}
         release_settings = {**expected, "PUBLIC_SPINE_STAGE_ROOT": pinned, **scenes, **accounts}
+        if manifest["app_version"] == "2.1.0":
+            release_settings.update(PUBLIC_PRIVACY_POLICY_VERSION="2.1.0",
+                                    PUBLIC_PRIVACY_EFFECTIVE_AT="2026-12-30")
         # Read the already-verified immutable asset manifest digest again,
         # and confirm the selected product route actually serves its index.
         probe += (

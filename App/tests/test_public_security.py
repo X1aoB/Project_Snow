@@ -108,10 +108,23 @@ class PublicSecurityTests(TestCase):
         self.assertIn("https://download.pytorch.org/whl/cpu", embedding_dockerfile)
         self.assertIn("--no-deps", embedding_dockerfile)
         self.assertIn("torch==2.13.0+cpu", embedding_dockerfile)
-        self.assertIn("transformers==5.15.0", embedding_dockerfile)
+        self.assertIn("sentence-transformers==5.7.0", embedding_dockerfile)
+        self.assertIn("transformers==5.25.0", embedding_dockerfile)
+        self.assertNotIn("transformers==5.15.0", embedding_dockerfile)
         self.assertIn("msgpack==1.2.3", embedding_dockerfile)
         self.assertIn("&& pip check", embedding_dockerfile)
-        self.assertIn("setuptools==84.0.0", embedding_dockerfile)
+        wheels = (app_root / "infra/embedding-transformers.txt").read_text(encoding="utf-8")
+        pins = [line for line in wheels.splitlines() if line and not line.startswith("#")]
+        for line in pins:
+            self.assertRegex(line, r"^[a-z0-9-]+==[0-9.]+ --hash=sha256:[a-f0-9]{64}$")
+        self.assertEqual({line.split()[0] for line in pins}, {
+            "transformers==5.25.0", "huggingface-hub==2.8.0", "tokenizers==0.23.3",
+            "kernels==0.19.3", "tomlkit==0.15.3", "httpx2==2.18.2", "httpcore2==2.18.2",
+            "truststore==0.10.5", "setuptools==84.2.1",
+        })
+        self.assertEqual(embedding_dockerfile.count("source=infra/embedding-transformers.txt,"), 2)
+        self.assertEqual(embedding_dockerfile.count(
+            "--only-binary=:all: --require-hashes -r /tmp/embedding-transformers.txt"), 2)
         self.assertIn("wheel==0.48.0", embedding_dockerfile)
         self.assertIn("/opt/venv/lib/python3.12/site-packages/pip", embedding_dockerfile)
         self.assertIn("/opt/venv/lib/python3.12/site-packages/setuptools", embedding_dockerfile)
@@ -141,6 +154,10 @@ class PublicSecurityTests(TestCase):
         self.assertIn("dpkg --compare-versions", instructions)
         self.assertIn("ge '1.5.7+dfsg-1+deb13u1'", instructions)
         self.assertIn('test "$before" = "$(other_packages)"', instructions)
+        self.assertIn("pip --python /opt/venv install --no-cache-dir --no-deps", instructions)
+        self.assertIn("pip --python /opt/venv check", instructions)
+        self.assertIn("pip --python /opt/venv uninstall -y setuptools", instructions)
+        self.assertNotIn("model.save_pretrained", instructions)
         copies = [line for line in instructions.splitlines() if line.startswith("COPY ")]
         self.assertEqual(copies, ["COPY infra/embedding_service.py /app/embedding_service.py"])
         users = [line for line in instructions.splitlines() if line.startswith("USER ")]

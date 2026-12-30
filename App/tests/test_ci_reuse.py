@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.ci_release_gate import require_release_checks
+from scripts.ci_release_gate import BROWSER_PARTS, require_release_checks
 from scripts.ci_reuse import REUSABLE, lookup, successful_jobs
 
 TREE = "a" * 40
@@ -21,7 +21,7 @@ def evidence():
            "pull_requests": [{"number": 17}]}
     jobs = [{"name": "changes", "conclusion": "success",
              "steps": [{"name": f"Tested checkout tree {TREE} for PR 17", "conclusion": "success"}]},
-            *({"name": name, "conclusion": "success"} for name in ("gate", "browser-1", "browser-2", "browser-3", "security", "release")),
+            *({"name": name, "conclusion": "success"} for name in ("gate", *BROWSER_PARTS, "security", "release")),
             {"name": "postgres-contracts", "conclusion": "skipped"}]
     return pr, run, jobs
 
@@ -31,21 +31,43 @@ def test_matching_tree_only_reuses_successful_tree_local_checks_in_matching_atte
     responses = {f"repos/{REPO}/commits/{COMMIT}/pulls?per_page=100": [pr],
                  f"repos/{REPO}/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha={HEAD}&per_page=100":
                      {"workflow_runs": [run]},
-                 f"repos/{REPO}/actions/runs/45/attempts/2/jobs?per_page=100": {"jobs": jobs}}
+                 f"repos/{REPO}/actions/runs/45/attempts/2/jobs?per_page=100":
+                     {"jobs": jobs, "total_count": len(jobs)}}
     assert lookup(REPO, COMMIT, TREE, responses.__getitem__) == ["ui"]
+    receipt = responses[f"repos/{REPO}/actions/runs/45/attempts/2/jobs?per_page=100"]
+    receipt["total_count"] += 1
+    assert lookup(REPO, COMMIT, TREE, responses.__getitem__) == []
+    receipt["total_count"] -= 1
     for bad_pr in ({"merge_commit_sha": HEAD}, {"merged_at": None}, {"base": {"ref": "other"}},
                    {"head": {"sha": HEAD, "repo": {"full_name": "fork/test"}}}):
         responses[next(iter(responses))] = [{**pr, **bad_pr}]
         assert lookup(REPO, COMMIT, TREE, responses.__getitem__) == []
 
 
-@pytest.mark.parametrize("missing", ("browser-1", "browser-2", "browser-3"))
+@pytest.mark.parametrize("missing", BROWSER_PARTS)
 def test_partial_browser_attempt_must_run_again(missing):
     pr, run, jobs = evidence()
     part = [j for j in jobs if j["name"] != missing]
     for substitute in ([], [{"name": "ui", "conclusion": "success"}],
                        [{"name": missing, "conclusion": "skipped"}]):
         assert successful_jobs(run, part + substitute, TREE, pr, REPO) == []
+
+
+@pytest.mark.parametrize("name", ("changes", "gate", "browser-2", "postgres-contracts", "desktop-smoke"))
+def test_duplicate_job_names_are_ambiguous_even_with_an_apparent_success(name):
+    pr, run, jobs = evidence()
+    if name == "desktop-smoke":
+        jobs.append({"name": name, "conclusion": "skipped"})
+    assert not successful_jobs(run, jobs + [{"name": name, "conclusion": "success"}], TREE, pr, REPO)
+
+
+@pytest.mark.parametrize("evidence", [{"ui": False}, ["ui", "ui"], ["ui", 1], ["security"], ["release"]])
+def test_only_an_unambiguous_list_of_tree_checks_can_explain_skipped_jobs(evidence):
+    jobs = {name: {"result": "success"} for name in REUSABLE | {"changes", "security"}}
+    jobs["changes"]["outputs"] = {"reuse": json.dumps(evidence), "desktop": "true"}
+    jobs["ui"]["result"] = "skipped"
+    with pytest.raises(ValueError, match="reuse evidence"):
+        require_release_checks(jobs)
 
 
 def test_unrelated_or_uncertain_receipt_never_skips():

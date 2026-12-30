@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -237,6 +238,20 @@ class VerifiedMediaInputTests(TestCase):
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 package.copy_file(path, root / "output")
             self.assertFalse((root / "output" / path).exists())
+
+    def test_a_file_that_grows_while_it_is_read_is_refused(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "image.webp"
+            path.write_bytes(b"x" * 10)
+            self.assertEqual(inputs.read_regular(path), b"x" * 10)
+            size = os.fstat
+
+            def before_it_grew(handle):
+                info = size(handle)
+                return SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size - 1)
+
+            with patch.object(inputs.os, "fstat", before_it_grew), self.assertRaisesRegex(ValueError, "grew"):
+                inputs.read_regular(path)
 
     def test_full_combined_release_reuses_approved_native_and_avatar_bytes(self):
         self._check_full_combined_release("png")

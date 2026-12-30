@@ -1,4 +1,5 @@
 // Small DOM tools shared by the engine and every page that loads later. Text always goes in as text.
+import { imageAttr } from "/modules/native-ios.mjs";
 import { slideSelection } from "/ui/interaction.js";
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -24,6 +25,7 @@ export function h(description, ...rest) {
     if (value === undefined || value === null) continue;
     if (key === "style") for (const [name, part] of Object.entries(value)) node.style.setProperty(name, part);
     else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key === "src" && tag === "img") node.setAttribute(imageAttr, value);
     else if (key.includes("-") || key === "role" || key === "for") node.setAttribute(key, String(value));
     else node[key] = value;
   }
@@ -35,6 +37,8 @@ export function h(description, ...rest) {
 // import gets a fresh URL on the next attempt. All callers then share that
 // instance, including its current voice selection or cloud write queue.
 const optionalModules = new Map();
+// A missing file often means the site has just been replaced. ui/web-app.js checks.
+const missing = () => globalThis.dispatchEvent?.(new Event("snow-file-missing"));
 export function loadOptionalModule(path) {
   let entry = optionalModules.get(path);
   if (!entry) {
@@ -46,6 +50,7 @@ export function loadOptionalModule(path) {
     entry.loading = import(source).catch(error => {
       entry.attempts++;
       entry.loading = null;
+      missing();
       throw error;
     });
   }
@@ -58,19 +63,20 @@ export function loadStyles(href) {
   if (!sheets.has(href)) sheets.set(href, new Promise((resolve, reject) => {
     const link = h("link", { rel: "stylesheet", href });
     link.onload = () => resolve();
-    link.onerror = () => { sheets.delete(href); link.remove(); reject(new Error("style_unavailable")); };
+    link.onerror = () => { sheets.delete(href); link.remove(); missing(); reject(new Error("style_unavailable")); };
     document.head.append(link);
   }));
   return sheets.get(href);
 }
 
 let toastTimer = 0;
-export function toast(text) {
+export function toast(text, options) {
   const root = document.getElementById("toast");
   // A modal dialog makes everything outside it inert, so the message moves inside.
   (document.querySelector("dialog[open]:last-of-type") || document.body).append(root);
   root.textContent = text;
   root.hidden = !text;
+  root.toggleAttribute("data-until-compose", options?.untilCompose === true);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { root.hidden = true; document.body.append(root); }, 3400);
 }
@@ -113,10 +119,10 @@ export function sheet({ title, note = "", body = [], foot = [], className = "", 
 }
 
 /** Ask once. Resolves true only for the named action. */
-export function ask({ title, note = "", action, danger = false, cancel = "取消" }) {
+export function ask({ title, note, body, action, danger = false, cancel = "取消" }) {
   return new Promise(resolve => {
     let agreed = false;
-    const box = sheet({ title, note, onclose: () => resolve(agreed), foot: [
+    const box = sheet({ title, note, body, onclose: () => resolve(agreed), foot: [
       h("button.btn", { autofocus: danger, onclick: () => box.close() }, cancel),
       h(danger ? "button.btn.danger" : "button.btn.primary", { autofocus: !danger, onclick: () => { agreed = true; box.close(); } }, action)] });
   });

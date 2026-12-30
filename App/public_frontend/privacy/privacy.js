@@ -14,7 +14,10 @@ try {
 async function fillConfig() {
   const config = await read("/public/v1/config"), on = { accounts: config.accounts?.enabled, spine: config.group_chat?.features?.spine, scenes: config.scene_art,
     groups: config.group_chat?.enabled || config.group_chat?.gathering_enabled, relay: config.providers?.some(provider => provider.provider_id === "relay"), codex: config.subscription?.enabled,
+    vision: config.image_input?.enabled, heim: config.heim_circle?.enabled, world: config.world_circle?.enabled,
+    automation: config.heim_circle?.auto_enabled, weather: config.heim_circle?.weather_enabled,
     voicedraw: config.voice_draw?.characters?.length > 0 };
+  on.circles = on.accounts && (on.heim || on.world);
   for (const node of document.querySelectorAll("[data-when]")) node.hidden = !on[node.dataset.when];
   for (const node of document.querySelectorAll("[data-unless]")) node.hidden = Boolean(on[node.dataset.unless]);
   for (const [id, link] of [["privacy-project-link", "project_snow"], ["privacy-website-link", "mywebsite"], ["privacy-release-link", "releases"]]) if (config.source_links?.[link]) $(id).href = config.source_links[link];

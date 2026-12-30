@@ -4,6 +4,6 @@
   "private": true,
   "main": "index.cjs",
   "dependencies": {
-    "official-tar": "npm:tar@8.0.5"
+    "official-tar": "npm:tar@8.2.3"
   }
 }

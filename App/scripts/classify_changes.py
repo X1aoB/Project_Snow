@@ -15,11 +15,21 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 if __package__:
-    from .ci_test_layout import APP, suite_for
+    from .ci_test_layout import APP, TEST_PATTERNS, TEST_ROOTS, suite_for
 else:
-    from ci_test_layout import APP, suite_for
+    from ci_test_layout import APP, TEST_PATTERNS, TEST_ROOTS, suite_for
 
 CATEGORIES = ("ui", "api", "data", "embedding", "deploy", "egress")
+TEST_PREFIXES = tuple(f"App/{root}/" for root in TEST_ROOTS)
+
+# Native source and the shared iOS bridge need the device fixtures in the
+# portable job in addition to frontend and browser tests.
+PHONE_PATTERNS = (
+    "App/mobile/**",
+    "App/ios/**",
+    "App/public_frontend/modules/ios-bridge.mjs",
+    "App/requirements-ios-test.txt",
+)
 
 FRONTEND_RELEASE_PATTERNS = (
     "App/config/public_frontend_release.json",
@@ -46,12 +56,11 @@ UI_PATTERNS = (
     "App/client/**",
     "App/package*.json",
     "App/tsconfig*.json",
-    "App/tests/test_ui_*.py",
     "App/tests/browser/**",
     "App/tests/test_public_frontend*.py",
     "App/scripts/build_asset_manifest.py",
     "App/scripts/measure_first_screen.py",
-    "App/tests/subscription_connector.test.mjs",
+    "App/tests/*.test.mjs",
 )
 
 API_PATTERNS = (
@@ -93,6 +102,7 @@ DATA_PATTERNS = (
 EMBEDDING_PATTERNS = (
     "App/.dockerignore",
     "App/infra/embedding.Dockerfile",
+    "App/infra/embedding-transformers.txt",
     "App/infra/embedding_service.py",
     "App/scripts/prepare_embedding_context.py",
     "App/tests/test_prepare_embedding_context.py",
@@ -100,6 +110,9 @@ EMBEDDING_PATTERNS = (
     "App/tests/test_verify_embedding_model_files.py",
     "App/scripts/approved_embedding_baseline.py",
     "App/tests/test_approved_embedding_baseline.py",
+    "App/scripts/compare_embedding_vectors.py",
+    "App/tests/test_compare_embedding_vectors.py",
+    ".github/workflows/nightly-image-security.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/publish-images.yml",
 )
@@ -174,7 +187,8 @@ def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP)
     normalized = sorted({str(path).replace("\\", "/").removeprefix("./") for path in paths if path})
     result = {category: False for category in CATEGORIES}
     result.update({"docs_only": False, "app_image": False, "full": force_full,
-                   "desktop": any(path.startswith("App/client/") for path in normalized)})
+                   "desktop": any(path.startswith("App/client/") or path == ".github/workflows/ci.yml"
+                                  for path in normalized)})
     if not normalized:
         if force_full:
             result.update({category: True for category in CATEGORIES})
@@ -185,6 +199,8 @@ def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP)
     test_suites = set()
     only_tests = True
     for path in normalized:
+        if _matches(path, PHONE_PATTERNS) and not _matches(path, DOC_PATTERNS):
+            result.update(phone=True, ui=True)
         result["ui"] |= _matches(path, UI_PATTERNS)
         result["api"] |= _matches(path, API_PATTERNS)
         result["data"] |= _matches(path, DATA_PATTERNS)
@@ -198,8 +214,8 @@ def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP)
             result.update(ui=True, app_image=True, deploy=True)
 
         test_path = Path(path)
-        is_test = path.startswith(("App/tests/", "App/scripts/")) and (
-            test_path.match("test_*.py") or test_path.match("*_test.py")
+        is_test = path.startswith(TEST_PREFIXES) and any(
+            test_path.match(pattern) for pattern in TEST_PATTERNS
         )
         if not is_test and not _matches(path, DOC_PATTERNS):
             only_tests = False
@@ -225,6 +241,7 @@ def classify(paths: Iterable[str], *, force_full: bool = False, app: Path = APP)
             _matches(path, patterns)
             for patterns in (
                 UI_PATTERNS,
+                PHONE_PATTERNS,
                 API_PATTERNS,
                 DATA_PATTERNS,
                 EMBEDDING_PATTERNS,
@@ -262,6 +279,8 @@ def suites_for(tiers: dict, full: bool = False) -> list[str]:
         selected.append("contracts")
     if tiers["api"] or tiers["deploy"] or tiers["data"] or tiers["embedding"] or tiers["full"]:
         selected.extend(["portable", "postgres"])
+    elif tiers.get("phone"):
+        selected.append("portable")
     if tiers["data"] or tiers["full"]:
         selected.append("data")
     if tiers["ui"] or tiers["full"]:

@@ -1,0 +1,3502 @@
+{
+  "revision": "20261228_0027",
+  "accounts_per_profile": 16,
+  "assumptions": {
+    "month_days": 30,
+    "duration_days": 90,
+    "heim": {
+      "auto_posts_daily": 6,
+      "own_calls_daily": 16,
+      "actor_days": 7,
+      "player_days": 30,
+      "reader": {
+        "player_posts": 0,
+        "player_comments": 0,
+        "favorites": 0
+      },
+      "weekly": {
+        "player_posts_week": 1,
+        "player_comments_daily": 1,
+        "favorites_week": 1
+      },
+      "active": {
+        "player_posts_daily": 1,
+        "player_comments_daily": 4,
+        "favorites_daily": 1
+      },
+      "saved": {
+        "player_posts": 0,
+        "player_comments": 0,
+        "favorites_daily": 6
+      },
+      "chars": {
+        "auto_post": 60,
+        "auto_comment": 30,
+        "player_post": 100,
+        "player_comment": 40
+      },
+      "likes": {
+        "auto_post_mean": 5.5,
+        "player_post": 6,
+        "per_comment": 1
+      },
+      "pending_snapshot": {
+        "posts": 6,
+        "likes": 6,
+        "comments": 2,
+        "active_extra_reply": 1
+      },
+      "receipt_tokens": {
+        "input": 1500,
+        "output": 60
+      }
+    },
+    "world": {
+      "retention_days": 30,
+      "posts": 4,
+      "comments": 20,
+      "likes": 40,
+      "reports": 0.25,
+      "decisions": 0.25,
+      "penalties": 0.125,
+      "appeals": 0.0625,
+      "chars": {
+        "title": 20,
+        "post": 240,
+        "comment": 80,
+        "report": 100,
+        "decision": 60,
+        "appeal": 120
+      }
+    }
+  },
+  "measurement": "all day values are deltas from empty tables, including indexes",
+  "method": "Heim synthetic final encrypted rows and real prune; world real service methods",
+  "dump": "increment from empty pg_dump -Fc for each profile before restic",
+  "excludes": [
+    "WAL",
+    "account and login tables",
+    "backups",
+    "non-circle data",
+    "vacuum workspace"
+  ],
+  "server": "17.11",
+  "block_size": 8192,
+  "reader": {
+    "before": {
+      "acct_heim_auto": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      },
+      "acct_heim_auto_call": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_heim_auto_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_cursor": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_entry": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 40960,
+        "total_bytes": 49152
+      },
+      "acct_heim_favorite": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_notice": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 32768,
+        "total_bytes": 40960
+      },
+      "acct_heim_page": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_player_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_request": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_heim_schedule": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      }
+    },
+    "day30": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 57344,
+          "index_bytes": 16384,
+          "total_bytes": 73728
+        },
+        "acct_heim_auto_call": {
+          "rows": 7680,
+          "row_bytes": 890877,
+          "table_bytes": 999424,
+          "index_bytes": 1990656,
+          "total_bytes": 2990080
+        },
+        "acct_heim_auto_post": {
+          "rows": 672,
+          "row_bytes": 69885,
+          "table_bytes": 344064,
+          "index_bytes": 425984,
+          "total_bytes": 770048
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 1792,
+          "row_bytes": 932176,
+          "table_bytes": 4218880,
+          "index_bytes": 3424256,
+          "total_bytes": 7643136
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 7680,
+          "row_bytes": 4930560,
+          "table_bytes": 5267456,
+          "index_bytes": 2146304,
+          "total_bytes": 7413760
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103136,
+          "table_bytes": 131072,
+          "index_bytes": 114688,
+          "total_bytes": 245760
+        }
+      },
+      "total": {
+        "rows": 18192,
+        "row_bytes": 6965604,
+        "table_bytes": 11067392,
+        "index_bytes": 8134656,
+        "total_bytes": 19202048
+      },
+      "bytes_per_account": 1200128.0,
+      "bytes_per_account_month": 1200128.0,
+      "dump_bytes_per_account": 251088.125,
+      "likes": 20640,
+      "inline_like_cipher_bytes": 539040,
+      "expired_roots_per_account": 138.0
+    },
+    "day60": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 90112,
+          "index_bytes": 16384,
+          "total_bytes": 106496
+        },
+        "acct_heim_auto_call": {
+          "rows": 15360,
+          "row_bytes": 1781757,
+          "table_bytes": 1966080,
+          "index_bytes": 3964928,
+          "total_bytes": 5931008
+        },
+        "acct_heim_auto_post": {
+          "rows": 672,
+          "row_bytes": 69885,
+          "table_bytes": 655360,
+          "index_bytes": 761856,
+          "total_bytes": 1417216
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 1792,
+          "row_bytes": 932176,
+          "table_bytes": 8413184,
+          "index_bytes": 6414336,
+          "total_bytes": 14827520
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 49152,
+          "index_bytes": 32768,
+          "total_bytes": 81920
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 15360,
+          "row_bytes": 9861120,
+          "table_bytes": 10510336,
+          "index_bytes": 4227072,
+          "total_bytes": 14737408
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103120,
+          "table_bytes": 237568,
+          "index_bytes": 155648,
+          "total_bytes": 393216
+        }
+      },
+      "total": {
+        "rows": 33552,
+        "row_bytes": 12787028,
+        "table_bytes": 21929984,
+        "index_bytes": 15581184,
+        "total_bytes": 37511168
+      },
+      "bytes_per_account": 2344448.0,
+      "bytes_per_account_month": 1172224.0,
+      "dump_bytes_per_account": 462675.25,
+      "likes": 41280,
+      "inline_like_cipher_bytes": 1078080,
+      "expired_roots_per_account": 318.0
+    },
+    "day90_before_pruning": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2932736,
+          "index_bytes": 5881856,
+          "total_bytes": 8814592
+        },
+        "acct_heim_auto_post": {
+          "rows": 768,
+          "row_bytes": 79869,
+          "table_bytes": 974848,
+          "index_bytes": 1220608,
+          "total_bytes": 2195456
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 2048,
+          "row_bytes": 1065344,
+          "table_bytes": 12607488,
+          "index_bytes": 9216000,
+          "total_bytes": 21823488
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 49152,
+          "total_bytes": 106496
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15753216,
+          "index_bytes": 6275072,
+          "total_bytes": 22028288
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 344064,
+          "index_bytes": 196608,
+          "total_bytes": 540672
+        }
+      },
+      "total": {
+        "rows": 49264,
+        "row_bytes": 18751604,
+        "table_bytes": 32800768,
+        "index_bytes": 22863872,
+        "total_bytes": 55664640
+      },
+      "bytes_per_account": 3479040.0,
+      "bytes_per_account_month": 1159680.0
+    },
+    "day90": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2932736,
+          "index_bytes": 5881856,
+          "total_bytes": 8814592
+        },
+        "acct_heim_auto_post": {
+          "rows": 672,
+          "row_bytes": 69885,
+          "table_bytes": 974848,
+          "index_bytes": 1220608,
+          "total_bytes": 2195456
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 1792,
+          "row_bytes": 932176,
+          "table_bytes": 12607488,
+          "index_bytes": 9216000,
+          "total_bytes": 21823488
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 49152,
+          "total_bytes": 106496
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15753216,
+          "index_bytes": 6275072,
+          "total_bytes": 22028288
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 344064,
+          "index_bytes": 196608,
+          "total_bytes": 540672
+        }
+      },
+      "total": {
+        "rows": 48912,
+        "row_bytes": 18608452,
+        "table_bytes": 32800768,
+        "index_bytes": 22863872,
+        "total_bytes": 55664640
+      },
+      "bytes_per_account": 3479040.0,
+      "bytes_per_account_month": 1159680.0,
+      "dump_bytes_per_account": 674252.3125,
+      "likes": 61920,
+      "inline_like_cipher_bytes": 1617120,
+      "expired_roots_per_account": 498.0
+    },
+    "day90_compact": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2908160,
+          "index_bytes": 4014080,
+          "total_bytes": 6922240
+        },
+        "acct_heim_auto_post": {
+          "rows": 672,
+          "row_bytes": 69885,
+          "table_bytes": 73728,
+          "index_bytes": 81920,
+          "total_bytes": 155648
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 1792,
+          "row_bytes": 932176,
+          "table_bytes": 983040,
+          "index_bytes": 770048,
+          "total_bytes": 1753088
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15728640,
+          "index_bytes": 4243456,
+          "total_bytes": 19972096
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 106496,
+          "index_bytes": 90112,
+          "total_bytes": 196608
+        }
+      },
+      "total": {
+        "rows": 48912,
+        "row_bytes": 18608452,
+        "table_bytes": 19857408,
+        "index_bytes": 9232384,
+        "total_bytes": 29089792
+      },
+      "bytes_per_account": 1818112.0,
+      "bytes_per_account_month": 606037.3333333334,
+      "receipts": {
+        "generate": 23040
+      }
+    },
+    "day121_idle": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2908160,
+          "index_bytes": 4014080,
+          "total_bytes": 6922240
+        },
+        "acct_heim_auto_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 73728,
+          "index_bytes": 81920,
+          "total_bytes": 155648
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 983040,
+          "index_bytes": 770048,
+          "total_bytes": 1753088
+        },
+        "acct_heim_favorite": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15728640,
+          "index_bytes": 4243456,
+          "total_bytes": 19972096
+        },
+        "acct_heim_schedule": {
+          "rows": 96,
+          "row_bytes": 38240,
+          "table_bytes": 106496,
+          "index_bytes": 90112,
+          "total_bytes": 196608
+        }
+      },
+      "total": {
+        "rows": 46320,
+        "row_bytes": 17541527,
+        "table_bytes": 19857408,
+        "index_bytes": 9232384,
+        "total_bytes": 29089792
+      },
+      "bytes_per_account": 1818112.0,
+      "bytes_per_account_month": 450771.5702479339
+    }
+  },
+  "weekly": {
+    "before": {
+      "acct_heim_auto": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      },
+      "acct_heim_auto_call": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_heim_auto_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_cursor": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_entry": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 40960,
+        "total_bytes": 49152
+      },
+      "acct_heim_favorite": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_notice": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 32768,
+        "total_bytes": 40960
+      },
+      "acct_heim_page": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_player_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_request": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_heim_schedule": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      }
+    },
+    "day30": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 57344,
+          "index_bytes": 16384,
+          "total_bytes": 73728
+        },
+        "acct_heim_auto_call": {
+          "rows": 8496,
+          "row_bytes": 985533,
+          "table_bytes": 1097728,
+          "index_bytes": 2113536,
+          "total_bytes": 3211264
+        },
+        "acct_heim_auto_post": {
+          "rows": 736,
+          "row_bytes": 76541,
+          "table_bytes": 344064,
+          "index_bytes": 376832,
+          "total_bytes": 720896
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 2640,
+          "row_bytes": 1379664,
+          "table_bytes": 5005312,
+          "index_bytes": 4489216,
+          "total_bytes": 9494528
+        },
+        "acct_heim_favorite": {
+          "rows": 80,
+          "row_bytes": 8957,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_notice": {
+          "rows": 656,
+          "row_bytes": 196192,
+          "table_bytes": 450560,
+          "index_bytes": 491520,
+          "total_bytes": 942080
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_player_post": {
+          "rows": 80,
+          "row_bytes": 7997,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_request": {
+          "rows": 9056,
+          "row_bytes": 5654272,
+          "table_bytes": 6234112,
+          "index_bytes": 2383872,
+          "total_bytes": 8617984
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111312,
+          "table_bytes": 147456,
+          "index_bytes": 114688,
+          "total_bytes": 262144
+        }
+      },
+      "total": {
+        "rows": 22128,
+        "row_bytes": 8459438,
+        "table_bytes": 13467648,
+        "index_bytes": 10018816,
+        "total_bytes": 23486464
+      },
+      "bytes_per_account": 1467904.0,
+      "bytes_per_account_month": 1467904.0,
+      "dump_bytes_per_account": 303595.6875,
+      "likes": 22416,
+      "inline_like_cipher_bytes": 628000,
+      "expired_roots_per_account": 134.0
+    },
+    "day60": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 90112,
+          "index_bytes": 16384,
+          "total_bytes": 106496
+        },
+        "acct_heim_auto_call": {
+          "rows": 16944,
+          "row_bytes": 1965501,
+          "table_bytes": 2162688,
+          "index_bytes": 4268032,
+          "total_bytes": 6430720
+        },
+        "acct_heim_auto_post": {
+          "rows": 800,
+          "row_bytes": 83197,
+          "table_bytes": 655360,
+          "index_bytes": 745472,
+          "total_bytes": 1400832
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 2912,
+          "row_bytes": 1507952,
+          "table_bytes": 9920512,
+          "index_bytes": 8921088,
+          "total_bytes": 18841600
+        },
+        "acct_heim_favorite": {
+          "rows": 144,
+          "row_bytes": 16125,
+          "table_bytes": 49152,
+          "index_bytes": 32768,
+          "total_bytes": 81920
+        },
+        "acct_heim_notice": {
+          "rows": 736,
+          "row_bytes": 218016,
+          "table_bytes": 851968,
+          "index_bytes": 925696,
+          "total_bytes": 1777664
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 49152,
+          "index_bytes": 32768,
+          "total_bytes": 81920
+        },
+        "acct_heim_player_post": {
+          "rows": 64,
+          "row_bytes": 6397,
+          "table_bytes": 40960,
+          "index_bytes": 32768,
+          "total_bytes": 73728
+        },
+        "acct_heim_request": {
+          "rows": 18048,
+          "row_bytes": 11272128,
+          "table_bytes": 12288000,
+          "index_bytes": 4702208,
+          "total_bytes": 16990208
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111248,
+          "table_bytes": 262144,
+          "index_bytes": 172032,
+          "total_bytes": 434176
+        }
+      },
+      "total": {
+        "rows": 40032,
+        "row_bytes": 15219534,
+        "table_bytes": 26378240,
+        "index_bytes": 19857408,
+        "total_bytes": 46235648
+      },
+      "bytes_per_account": 2889728.0,
+      "bytes_per_account_month": 1444864.0,
+      "dump_bytes_per_account": 548225.1875,
+      "likes": 44688,
+      "inline_like_cipher_bytes": 1247904,
+      "expired_roots_per_account": 315.0
+    },
+    "day90_before_pruning": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 25392,
+          "row_bytes": 2945469,
+          "table_bytes": 3227648,
+          "index_bytes": 6479872,
+          "total_bytes": 9707520
+        },
+        "acct_heim_auto_post": {
+          "rows": 960,
+          "row_bytes": 99837,
+          "table_bytes": 974848,
+          "index_bytes": 1310720,
+          "total_bytes": 2285568
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 3552,
+          "row_bytes": 1829568,
+          "table_bytes": 14835712,
+          "index_bytes": 13303808,
+          "total_bytes": 28139520
+        },
+        "acct_heim_favorite": {
+          "rows": 208,
+          "row_bytes": 23293,
+          "table_bytes": 49152,
+          "index_bytes": 49152,
+          "total_bytes": 98304
+        },
+        "acct_heim_notice": {
+          "rows": 928,
+          "row_bytes": 273136,
+          "table_bytes": 1253376,
+          "index_bytes": 1630208,
+          "total_bytes": 2883584
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 64,
+          "row_bytes": 6397,
+          "table_bytes": 49152,
+          "index_bytes": 49152,
+          "total_bytes": 98304
+        },
+        "acct_heim_request": {
+          "rows": 27040,
+          "row_bytes": 16889984,
+          "table_bytes": 18432000,
+          "index_bytes": 7331840,
+          "total_bytes": 25763840
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111280,
+          "table_bytes": 376832,
+          "index_bytes": 229376,
+          "total_bytes": 606208
+        }
+      },
+      "total": {
+        "rows": 58528,
+        "row_bytes": 22217934,
+        "table_bytes": 39387136,
+        "index_bytes": 30449664,
+        "total_bytes": 69836800
+      },
+      "bytes_per_account": 4364800.0,
+      "bytes_per_account_month": 1454933.3333333333
+    },
+    "day90": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 25392,
+          "row_bytes": 2945469,
+          "table_bytes": 3227648,
+          "index_bytes": 6479872,
+          "total_bytes": 9707520
+        },
+        "acct_heim_auto_post": {
+          "rows": 864,
+          "row_bytes": 89853,
+          "table_bytes": 974848,
+          "index_bytes": 1310720,
+          "total_bytes": 2285568
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 3248,
+          "row_bytes": 1673840,
+          "table_bytes": 14835712,
+          "index_bytes": 13303808,
+          "total_bytes": 28139520
+        },
+        "acct_heim_favorite": {
+          "rows": 208,
+          "row_bytes": 23293,
+          "table_bytes": 49152,
+          "index_bytes": 49152,
+          "total_bytes": 98304
+        },
+        "acct_heim_notice": {
+          "rows": 880,
+          "row_bytes": 259520,
+          "table_bytes": 1253376,
+          "index_bytes": 1630208,
+          "total_bytes": 2883584
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 64,
+          "row_bytes": 6397,
+          "table_bytes": 49152,
+          "index_bytes": 49152,
+          "total_bytes": 98304
+        },
+        "acct_heim_request": {
+          "rows": 27040,
+          "row_bytes": 16889984,
+          "table_bytes": 18432000,
+          "index_bytes": 7331840,
+          "total_bytes": 25763840
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111280,
+          "table_bytes": 376832,
+          "index_bytes": 229376,
+          "total_bytes": 606208
+        }
+      },
+      "total": {
+        "rows": 58080,
+        "row_bytes": 22038606,
+        "table_bytes": 39387136,
+        "index_bytes": 30449664,
+        "total_bytes": 69836800
+      },
+      "bytes_per_account": 4364800.0,
+      "bytes_per_account_month": 1454933.3333333333,
+      "dump_bytes_per_account": 795048.375,
+      "likes": 66960,
+      "inline_like_cipher_bytes": 1867808,
+      "expired_roots_per_account": 495.0
+    },
+    "day90_compact": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 25392,
+          "row_bytes": 2945469,
+          "table_bytes": 3203072,
+          "index_bytes": 4440064,
+          "total_bytes": 7643136
+        },
+        "acct_heim_auto_post": {
+          "rows": 864,
+          "row_bytes": 89853,
+          "table_bytes": 98304,
+          "index_bytes": 98304,
+          "total_bytes": 196608
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 3248,
+          "row_bytes": 1673840,
+          "table_bytes": 1769472,
+          "index_bytes": 1294336,
+          "total_bytes": 3063808
+        },
+        "acct_heim_favorite": {
+          "rows": 208,
+          "row_bytes": 23293,
+          "table_bytes": 24576,
+          "index_bytes": 32768,
+          "total_bytes": 57344
+        },
+        "acct_heim_notice": {
+          "rows": 880,
+          "row_bytes": 259520,
+          "table_bytes": 278528,
+          "index_bytes": 286720,
+          "total_bytes": 565248
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 64,
+          "row_bytes": 6397,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_request": {
+          "rows": 27040,
+          "row_bytes": 16889984,
+          "table_bytes": 18333696,
+          "index_bytes": 4972544,
+          "total_bytes": 23306240
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111280,
+          "table_bytes": 122880,
+          "index_bytes": 98304,
+          "total_bytes": 221184
+        }
+      },
+      "total": {
+        "rows": 58080,
+        "row_bytes": 22038606,
+        "table_bytes": 23896064,
+        "index_bytes": 11264000,
+        "total_bytes": 35160064
+      },
+      "bytes_per_account": 2197504.0,
+      "bytes_per_account_month": 732501.3333333334,
+      "receipts": {
+        "comment": 1440,
+        "generate": 25392,
+        "post": 208
+      }
+    },
+    "day121_idle": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 25392,
+          "row_bytes": 2945469,
+          "table_bytes": 3203072,
+          "index_bytes": 4440064,
+          "total_bytes": 7643136
+        },
+        "acct_heim_auto_post": {
+          "rows": 208,
+          "row_bytes": 21629,
+          "table_bytes": 98304,
+          "index_bytes": 98304,
+          "total_bytes": 196608
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 1104,
+          "row_bytes": 544656,
+          "table_bytes": 1769472,
+          "index_bytes": 1294336,
+          "total_bytes": 3063808
+        },
+        "acct_heim_favorite": {
+          "rows": 208,
+          "row_bytes": 23293,
+          "table_bytes": 24576,
+          "index_bytes": 32768,
+          "total_bytes": 57344
+        },
+        "acct_heim_notice": {
+          "rows": 480,
+          "row_bytes": 138128,
+          "table_bytes": 278528,
+          "index_bytes": 286720,
+          "total_bytes": 565248
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_request": {
+          "rows": 27040,
+          "row_bytes": 16889984,
+          "table_bytes": 18333696,
+          "index_bytes": 4972544,
+          "total_bytes": 23306240
+        },
+        "acct_heim_schedule": {
+          "rows": 96,
+          "row_bytes": 38288,
+          "table_bytes": 122880,
+          "index_bytes": 98304,
+          "total_bytes": 221184
+        }
+      },
+      "total": {
+        "rows": 54672,
+        "row_bytes": 20640417,
+        "table_bytes": 23896064,
+        "index_bytes": 11264000,
+        "total_bytes": 35160064
+      },
+      "bytes_per_account": 2197504.0,
+      "bytes_per_account_month": 544835.7024793389
+    }
+  },
+  "active": {
+    "before": {
+      "acct_heim_auto": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      },
+      "acct_heim_auto_call": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_heim_auto_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_cursor": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_entry": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 40960,
+        "total_bytes": 49152
+      },
+      "acct_heim_favorite": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_notice": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 32768,
+        "total_bytes": 40960
+      },
+      "acct_heim_page": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_player_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_request": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_heim_schedule": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      }
+    },
+    "day30": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 57344,
+          "index_bytes": 16384,
+          "total_bytes": 73728
+        },
+        "acct_heim_auto_call": {
+          "rows": 11184,
+          "row_bytes": 1297341,
+          "table_bytes": 1441792,
+          "index_bytes": 2891776,
+          "total_bytes": 4333568
+        },
+        "acct_heim_auto_post": {
+          "rows": 1040,
+          "row_bytes": 108157,
+          "table_bytes": 344064,
+          "index_bytes": 385024,
+          "total_bytes": 729088
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 8800,
+          "row_bytes": 4525792,
+          "table_bytes": 7462912,
+          "index_bytes": 6479872,
+          "total_bytes": 13942784
+        },
+        "acct_heim_favorite": {
+          "rows": 480,
+          "row_bytes": 53757,
+          "table_bytes": 81920,
+          "index_bytes": 81920,
+          "total_bytes": 163840
+        },
+        "acct_heim_notice": {
+          "rows": 5904,
+          "row_bytes": 1743792,
+          "table_bytes": 1843200,
+          "index_bytes": 2285568,
+          "total_bytes": 4128768
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_player_post": {
+          "rows": 480,
+          "row_bytes": 47997,
+          "table_bytes": 81920,
+          "index_bytes": 81920,
+          "total_bytes": 163840
+        },
+        "acct_heim_request": {
+          "rows": 13584,
+          "row_bytes": 8035488,
+          "table_bytes": 8896512,
+          "index_bytes": 3547136,
+          "total_bytes": 12443648
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111248,
+          "table_bytes": 147456,
+          "index_bytes": 106496,
+          "total_bytes": 253952
+        }
+      },
+      "total": {
+        "rows": 41856,
+        "row_bytes": 15962542,
+        "table_bytes": 20406272,
+        "index_bytes": 15892480,
+        "total_bytes": 36298752
+      },
+      "bytes_per_account": 2268672.0,
+      "bytes_per_account_month": 2268672.0,
+      "dump_bytes_per_account": 562809.4375,
+      "likes": 28944,
+      "inline_like_cipher_bytes": 969840,
+      "expired_roots_per_account": 115.0
+    },
+    "day60": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 90112,
+          "index_bytes": 16384,
+          "total_bytes": 106496
+        },
+        "acct_heim_auto_call": {
+          "rows": 22368,
+          "row_bytes": 2594685,
+          "table_bytes": 2850816,
+          "index_bytes": 5709824,
+          "total_bytes": 8560640
+        },
+        "acct_heim_auto_post": {
+          "rows": 1520,
+          "row_bytes": 158077,
+          "table_bytes": 655360,
+          "index_bytes": 778240,
+          "total_bytes": 1433600
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 11680,
+          "row_bytes": 5935552,
+          "table_bytes": 14884864,
+          "index_bytes": 12738560,
+          "total_bytes": 27623424
+        },
+        "acct_heim_favorite": {
+          "rows": 960,
+          "row_bytes": 107517,
+          "table_bytes": 139264,
+          "index_bytes": 163840,
+          "total_bytes": 303104
+        },
+        "acct_heim_notice": {
+          "rows": 7344,
+          "row_bytes": 2152272,
+          "table_bytes": 3661824,
+          "index_bytes": 4571136,
+          "total_bytes": 8232960
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 49152,
+          "index_bytes": 32768,
+          "total_bytes": 81920
+        },
+        "acct_heim_player_post": {
+          "rows": 480,
+          "row_bytes": 47997,
+          "table_bytes": 131072,
+          "index_bytes": 155648,
+          "total_bytes": 286720
+        },
+        "acct_heim_request": {
+          "rows": 27168,
+          "row_bytes": 16070976,
+          "table_bytes": 17268736,
+          "index_bytes": 7282688,
+          "total_bytes": 24551424
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111248,
+          "table_bytes": 262144,
+          "index_bytes": 163840,
+          "total_bytes": 425984
+        }
+      },
+      "total": {
+        "rows": 71904,
+        "row_bytes": 27217294,
+        "table_bytes": 40001536,
+        "index_bytes": 31621120,
+        "total_bytes": 71622656
+      },
+      "bytes_per_account": 4476416.0,
+      "bytes_per_account_month": 2238208.0,
+      "dump_bytes_per_account": 963404.5,
+      "likes": 57888,
+      "inline_like_cipher_bytes": 1939680,
+      "expired_roots_per_account": 295.0
+    },
+    "day90_before_pruning": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 33552,
+          "row_bytes": 3892029,
+          "table_bytes": 4259840,
+          "index_bytes": 8544256,
+          "total_bytes": 12804096
+        },
+        "acct_heim_auto_post": {
+          "rows": 2080,
+          "row_bytes": 216317,
+          "table_bytes": 974848,
+          "index_bytes": 1196032,
+          "total_bytes": 2170880
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 14912,
+          "row_bytes": 7530528,
+          "table_bytes": 22421504,
+          "index_bytes": 18980864,
+          "total_bytes": 41402368
+        },
+        "acct_heim_favorite": {
+          "rows": 1440,
+          "row_bytes": 161277,
+          "table_bytes": 196608,
+          "index_bytes": 188416,
+          "total_bytes": 385024
+        },
+        "acct_heim_notice": {
+          "rows": 8928,
+          "row_bytes": 2603952,
+          "table_bytes": 5472256,
+          "index_bytes": 6938624,
+          "total_bytes": 12410880
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 496,
+          "row_bytes": 49597,
+          "table_bytes": 188416,
+          "index_bytes": 188416,
+          "total_bytes": 376832
+        },
+        "acct_heim_request": {
+          "rows": 40752,
+          "row_bytes": 24106464,
+          "table_bytes": 26124288,
+          "index_bytes": 11083776,
+          "total_bytes": 37208064
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111232,
+          "table_bytes": 376832,
+          "index_bytes": 229376,
+          "total_bytes": 606208
+        }
+      },
+      "total": {
+        "rows": 102544,
+        "row_bytes": 38710366,
+        "table_bytes": 60203008,
+        "index_bytes": 47415296,
+        "total_bytes": 107618304
+      },
+      "bytes_per_account": 6726144.0,
+      "bytes_per_account_month": 2242048.0
+    },
+    "day90": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 33552,
+          "row_bytes": 3892029,
+          "table_bytes": 4259840,
+          "index_bytes": 8544256,
+          "total_bytes": 12804096
+        },
+        "acct_heim_auto_post": {
+          "rows": 2000,
+          "row_bytes": 207997,
+          "table_bytes": 974848,
+          "index_bytes": 1196032,
+          "total_bytes": 2170880
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 14560,
+          "row_bytes": 7345312,
+          "table_bytes": 22421504,
+          "index_bytes": 18980864,
+          "total_bytes": 41402368
+        },
+        "acct_heim_favorite": {
+          "rows": 1440,
+          "row_bytes": 161277,
+          "table_bytes": 196608,
+          "index_bytes": 188416,
+          "total_bytes": 385024
+        },
+        "acct_heim_notice": {
+          "rows": 8784,
+          "row_bytes": 2560752,
+          "table_bytes": 5472256,
+          "index_bytes": 6938624,
+          "total_bytes": 12410880
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 480,
+          "row_bytes": 47997,
+          "table_bytes": 188416,
+          "index_bytes": 188416,
+          "total_bytes": 376832
+        },
+        "acct_heim_request": {
+          "rows": 40752,
+          "row_bytes": 24106464,
+          "table_bytes": 26124288,
+          "index_bytes": 11083776,
+          "total_bytes": 37208064
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111232,
+          "table_bytes": 376832,
+          "index_bytes": 229376,
+          "total_bytes": 606208
+        }
+      },
+      "total": {
+        "rows": 101952,
+        "row_bytes": 38472030,
+        "table_bytes": 60203008,
+        "index_bytes": 47415296,
+        "total_bytes": 107618304
+      },
+      "bytes_per_account": 6726144.0,
+      "bytes_per_account_month": 2242048.0,
+      "dump_bytes_per_account": 1363925.625,
+      "likes": 86832,
+      "inline_like_cipher_bytes": 2909520,
+      "expired_roots_per_account": 475.0
+    },
+    "day90_compact": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 33552,
+          "row_bytes": 3892029,
+          "table_bytes": 4235264,
+          "index_bytes": 5840896,
+          "total_bytes": 10076160
+        },
+        "acct_heim_auto_post": {
+          "rows": 2000,
+          "row_bytes": 207997,
+          "table_bytes": 221184,
+          "index_bytes": 221184,
+          "total_bytes": 442368
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 14560,
+          "row_bytes": 7345312,
+          "table_bytes": 7757824,
+          "index_bytes": 5160960,
+          "total_bytes": 12918784
+        },
+        "acct_heim_favorite": {
+          "rows": 1440,
+          "row_bytes": 161277,
+          "table_bytes": 172032,
+          "index_bytes": 163840,
+          "total_bytes": 335872
+        },
+        "acct_heim_notice": {
+          "rows": 8784,
+          "row_bytes": 2560752,
+          "table_bytes": 2662400,
+          "index_bytes": 2482176,
+          "total_bytes": 5144576
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 480,
+          "row_bytes": 47997,
+          "table_bytes": 57344,
+          "index_bytes": 65536,
+          "total_bytes": 122880
+        },
+        "acct_heim_request": {
+          "rows": 40752,
+          "row_bytes": 24106464,
+          "table_bytes": 25845760,
+          "index_bytes": 7479296,
+          "total_bytes": 33325056
+        },
+        "acct_heim_schedule": {
+          "rows": 240,
+          "row_bytes": 111232,
+          "table_bytes": 122880,
+          "index_bytes": 98304,
+          "total_bytes": 221184
+        }
+      },
+      "total": {
+        "rows": 101952,
+        "row_bytes": 38472030,
+        "table_bytes": 41132032,
+        "index_bytes": 21544960,
+        "total_bytes": 62676992
+      },
+      "bytes_per_account": 3917312.0,
+      "bytes_per_account_month": 1305770.6666666667,
+      "receipts": {
+        "comment": 5760,
+        "generate": 33552,
+        "post": 1440
+      }
+    },
+    "day121_idle": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 33552,
+          "row_bytes": 3892029,
+          "table_bytes": 4235264,
+          "index_bytes": 5840896,
+          "total_bytes": 10076160
+        },
+        "acct_heim_auto_post": {
+          "rows": 1440,
+          "row_bytes": 149757,
+          "table_bytes": 221184,
+          "index_bytes": 221184,
+          "total_bytes": 442368
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 8640,
+          "row_bytes": 4229280,
+          "table_bytes": 7757824,
+          "index_bytes": 5160960,
+          "total_bytes": 12918784
+        },
+        "acct_heim_favorite": {
+          "rows": 1440,
+          "row_bytes": 161277,
+          "table_bytes": 172032,
+          "index_bytes": 163840,
+          "total_bytes": 335872
+        },
+        "acct_heim_notice": {
+          "rows": 4320,
+          "row_bytes": 1225440,
+          "table_bytes": 2662400,
+          "index_bytes": 2482176,
+          "total_bytes": 5144576
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 57344,
+          "index_bytes": 65536,
+          "total_bytes": 122880
+        },
+        "acct_heim_request": {
+          "rows": 40752,
+          "row_bytes": 24106464,
+          "table_bytes": 25845760,
+          "index_bytes": 7479296,
+          "total_bytes": 33325056
+        },
+        "acct_heim_schedule": {
+          "rows": 144,
+          "row_bytes": 62592,
+          "table_bytes": 122880,
+          "index_bytes": 98304,
+          "total_bytes": 221184
+        }
+      },
+      "total": {
+        "rows": 90432,
+        "row_bytes": 33865809,
+        "table_bytes": 41132032,
+        "index_bytes": 21544960,
+        "total_bytes": 62676992
+      },
+      "bytes_per_account": 3917312.0,
+      "bytes_per_account_month": 971234.3801652893
+    }
+  },
+  "saved": {
+    "before": {
+      "acct_heim_auto": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      },
+      "acct_heim_auto_call": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_heim_auto_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_cursor": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_entry": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 40960,
+        "total_bytes": 49152
+      },
+      "acct_heim_favorite": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_notice": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 32768,
+        "total_bytes": 40960
+      },
+      "acct_heim_page": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_player_post": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_heim_request": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_heim_schedule": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      }
+    },
+    "day30": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 57344,
+          "index_bytes": 16384,
+          "total_bytes": 73728
+        },
+        "acct_heim_auto_call": {
+          "rows": 7680,
+          "row_bytes": 890877,
+          "table_bytes": 999424,
+          "index_bytes": 1900544,
+          "total_bytes": 2899968
+        },
+        "acct_heim_auto_post": {
+          "rows": 2880,
+          "row_bytes": 299517,
+          "table_bytes": 344064,
+          "index_bytes": 409600,
+          "total_bytes": 753664
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 7680,
+          "row_bytes": 3995040,
+          "table_bytes": 4218880,
+          "index_bytes": 4096000,
+          "total_bytes": 8314880
+        },
+        "acct_heim_favorite": {
+          "rows": 2880,
+          "row_bytes": 322557,
+          "table_bytes": 368640,
+          "index_bytes": 409600,
+          "total_bytes": 778240
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 7680,
+          "row_bytes": 4930560,
+          "table_bytes": 5267456,
+          "index_bytes": 2056192,
+          "total_bytes": 7323648
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103136,
+          "table_bytes": 131072,
+          "index_bytes": 90112,
+          "total_bytes": 221184
+        }
+      },
+      "total": {
+        "rows": 29168,
+        "row_bytes": 10580657,
+        "table_bytes": 11436032,
+        "index_bytes": 8994816,
+        "total_bytes": 20430848
+      },
+      "bytes_per_account": 1276928.0,
+      "bytes_per_account_month": 1276928.0,
+      "dump_bytes_per_account": 369162.1875,
+      "likes": 20640,
+      "inline_like_cipher_bytes": 539040,
+      "expired_roots_per_account": 0.0
+    },
+    "day60": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 90112,
+          "index_bytes": 16384,
+          "total_bytes": 106496
+        },
+        "acct_heim_auto_call": {
+          "rows": 15360,
+          "row_bytes": 1781757,
+          "table_bytes": 1966080,
+          "index_bytes": 3883008,
+          "total_bytes": 5849088
+        },
+        "acct_heim_auto_post": {
+          "rows": 5760,
+          "row_bytes": 599037,
+          "table_bytes": 655360,
+          "index_bytes": 770048,
+          "total_bytes": 1425408
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 15360,
+          "row_bytes": 7990080,
+          "table_bytes": 8413184,
+          "index_bytes": 8208384,
+          "total_bytes": 16621568
+        },
+        "acct_heim_favorite": {
+          "rows": 5760,
+          "row_bytes": 645117,
+          "table_bytes": 704512,
+          "index_bytes": 770048,
+          "total_bytes": 1474560
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 49152,
+          "index_bytes": 32768,
+          "total_bytes": 81920
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 15360,
+          "row_bytes": 9861120,
+          "table_bytes": 10510336,
+          "index_bytes": 4136960,
+          "total_bytes": 14647296
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103120,
+          "table_bytes": 237568,
+          "index_bytes": 147456,
+          "total_bytes": 385024
+        }
+      },
+      "total": {
+        "rows": 57968,
+        "row_bytes": 21019201,
+        "table_bytes": 22634496,
+        "index_bytes": 17973248,
+        "total_bytes": 40607744
+      },
+      "bytes_per_account": 2537984.0,
+      "bytes_per_account_month": 1268992.0,
+      "dump_bytes_per_account": 733279.4375,
+      "likes": 41280,
+      "inline_like_cipher_bytes": 1078080,
+      "expired_roots_per_account": 0.0
+    },
+    "day90_before_pruning": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2932736,
+          "index_bytes": 5898240,
+          "total_bytes": 8830976
+        },
+        "acct_heim_auto_post": {
+          "rows": 8640,
+          "row_bytes": 898557,
+          "table_bytes": 974848,
+          "index_bytes": 1179648,
+          "total_bytes": 2154496
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 23040,
+          "row_bytes": 11985120,
+          "table_bytes": 12607488,
+          "index_bytes": 12623872,
+          "total_bytes": 25231360
+        },
+        "acct_heim_favorite": {
+          "rows": 8640,
+          "row_bytes": 967677,
+          "table_bytes": 1040384,
+          "index_bytes": 1179648,
+          "total_bytes": 2220032
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15753216,
+          "index_bytes": 6283264,
+          "total_bytes": 22036480
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 344064,
+          "index_bytes": 237568,
+          "total_bytes": 581632
+        }
+      },
+      "total": {
+        "rows": 86768,
+        "row_bytes": 31457745,
+        "table_bytes": 33841152,
+        "index_bytes": 27467776,
+        "total_bytes": 61308928
+      },
+      "bytes_per_account": 3831808.0,
+      "bytes_per_account_month": 1277269.3333333333
+    },
+    "day90": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 122880,
+          "index_bytes": 16384,
+          "total_bytes": 139264
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2932736,
+          "index_bytes": 5898240,
+          "total_bytes": 8830976
+        },
+        "acct_heim_auto_post": {
+          "rows": 8640,
+          "row_bytes": 898557,
+          "table_bytes": 974848,
+          "index_bytes": 1179648,
+          "total_bytes": 2154496
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 23040,
+          "row_bytes": 11985120,
+          "table_bytes": 12607488,
+          "index_bytes": 12623872,
+          "total_bytes": 25231360
+        },
+        "acct_heim_favorite": {
+          "rows": 8640,
+          "row_bytes": 967677,
+          "table_bytes": 1040384,
+          "index_bytes": 1179648,
+          "total_bytes": 2220032
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 57344,
+          "index_bytes": 40960,
+          "total_bytes": 98304
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15753216,
+          "index_bytes": 6283264,
+          "total_bytes": 22036480
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 344064,
+          "index_bytes": 237568,
+          "total_bytes": 581632
+        }
+      },
+      "total": {
+        "rows": 86768,
+        "row_bytes": 31457745,
+        "table_bytes": 33841152,
+        "index_bytes": 27467776,
+        "total_bytes": 61308928
+      },
+      "bytes_per_account": 3831808.0,
+      "bytes_per_account_month": 1277269.3333333333,
+      "dump_bytes_per_account": 1097402.4375,
+      "likes": 61920,
+      "inline_like_cipher_bytes": 1617120,
+      "expired_roots_per_account": 0.0
+    },
+    "day90_compact": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2908160,
+          "index_bytes": 4014080,
+          "total_bytes": 6922240
+        },
+        "acct_heim_auto_post": {
+          "rows": 8640,
+          "row_bytes": 898557,
+          "table_bytes": 950272,
+          "index_bytes": 925696,
+          "total_bytes": 1875968
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 23040,
+          "row_bytes": 11985120,
+          "table_bytes": 12582912,
+          "index_bytes": 9289728,
+          "total_bytes": 21872640
+        },
+        "acct_heim_favorite": {
+          "rows": 8640,
+          "row_bytes": 967677,
+          "table_bytes": 1015808,
+          "index_bytes": 925696,
+          "total_bytes": 1941504
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15728640,
+          "index_bytes": 4243456,
+          "total_bytes": 19972096
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 106496,
+          "index_bytes": 90112,
+          "total_bytes": 196608
+        }
+      },
+      "total": {
+        "rows": 86768,
+        "row_bytes": 31457745,
+        "table_bytes": 33349632,
+        "index_bytes": 19521536,
+        "total_bytes": 52871168
+      },
+      "bytes_per_account": 3304448.0,
+      "bytes_per_account_month": 1101482.6666666667,
+      "receipts": {
+        "generate": 23040
+      }
+    },
+    "day121_idle": {
+      "tables": {
+        "acct_heim_auto": {
+          "rows": 16,
+          "row_bytes": 27968,
+          "table_bytes": 32768,
+          "index_bytes": 16384,
+          "total_bytes": 49152
+        },
+        "acct_heim_auto_call": {
+          "rows": 23040,
+          "row_bytes": 2672637,
+          "table_bytes": 2908160,
+          "index_bytes": 4014080,
+          "total_bytes": 6922240
+        },
+        "acct_heim_auto_post": {
+          "rows": 8640,
+          "row_bytes": 898557,
+          "table_bytes": 950272,
+          "index_bytes": 925696,
+          "total_bytes": 1875968
+        },
+        "acct_heim_cursor": {
+          "rows": 16,
+          "row_bytes": 1149,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_heim_entry": {
+          "rows": 23040,
+          "row_bytes": 11985120,
+          "table_bytes": 12582912,
+          "index_bytes": 9289728,
+          "total_bytes": 21872640
+        },
+        "acct_heim_favorite": {
+          "rows": 8640,
+          "row_bytes": 967677,
+          "table_bytes": 1015808,
+          "index_bytes": 925696,
+          "total_bytes": 1941504
+        },
+        "acct_heim_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_page": {
+          "rows": 112,
+          "row_bytes": 9853,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        },
+        "acct_heim_player_post": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_heim_request": {
+          "rows": 23040,
+          "row_bytes": 14791680,
+          "table_bytes": 15728640,
+          "index_bytes": 4243456,
+          "total_bytes": 19972096
+        },
+        "acct_heim_schedule": {
+          "rows": 224,
+          "row_bytes": 103104,
+          "table_bytes": 106496,
+          "index_bytes": 90112,
+          "total_bytes": 196608
+        }
+      },
+      "total": {
+        "rows": 86768,
+        "row_bytes": 31457745,
+        "table_bytes": 33349632,
+        "index_bytes": 19521536,
+        "total_bytes": 52871168
+      },
+      "bytes_per_account": 3304448.0,
+      "bytes_per_account_month": 819284.6280991735
+    }
+  },
+  "world": {
+    "before": {
+      "acct_world_acceptance": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_world_action": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_world_block": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 24576,
+        "total_bytes": 24576
+      },
+      "acct_world_case": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 32768,
+        "total_bytes": 40960
+      },
+      "acct_world_category": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 8192,
+        "total_bytes": 16384
+      },
+      "acct_world_cursor": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 8192,
+        "total_bytes": 8192
+      },
+      "acct_world_email_outbox": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_world_entry": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 57344,
+        "total_bytes": 65536
+      },
+      "acct_world_like": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_world_notice": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 40960,
+        "total_bytes": 40960
+      },
+      "acct_world_path": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 0,
+        "index_bytes": 16384,
+        "total_bytes": 16384
+      },
+      "acct_world_penalty": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 24576,
+        "total_bytes": 32768
+      },
+      "acct_world_player": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_world_report": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 16384,
+        "total_bytes": 24576
+      },
+      "acct_world_report_category": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 8192,
+        "total_bytes": 16384
+      },
+      "acct_world_title": {
+        "rows": 0,
+        "row_bytes": 0,
+        "table_bytes": 8192,
+        "index_bytes": 8192,
+        "total_bytes": 16384
+      }
+    },
+    "day30_queued": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 437,
+          "row_bytes": 129205,
+          "table_bytes": 212992,
+          "index_bytes": 147456,
+          "total_bytes": 360448
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 4,
+          "row_bytes": 2931,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 3,
+          "row_bytes": 354,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 5,
+          "row_bytes": 397,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_entry": {
+          "rows": 384,
+          "row_bytes": 239616,
+          "table_bytes": 278528,
+          "index_bytes": 196608,
+          "total_bytes": 475136
+        },
+        "acct_world_like": {
+          "rows": 640,
+          "row_bytes": 48637,
+          "table_bytes": 81920,
+          "index_bytes": 81920,
+          "total_bytes": 163840
+        },
+        "acct_world_notice": {
+          "rows": 960,
+          "row_bytes": 145920,
+          "table_bytes": 180224,
+          "index_bytes": 262144,
+          "total_bytes": 442368
+        },
+        "acct_world_path": {
+          "rows": 832,
+          "row_bytes": 79869,
+          "table_bytes": 114688,
+          "index_bytes": 172032,
+          "total_bytes": 286720
+        },
+        "acct_world_penalty": {
+          "rows": 2,
+          "row_bytes": 2065,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 4,
+          "row_bytes": 2208,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 3,
+          "row_bytes": 405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 64,
+          "row_bytes": 12224,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        }
+      },
+      "total": {
+        "rows": 3371,
+        "row_bytes": 667673,
+        "table_bytes": 983040,
+        "index_bytes": 1007616,
+        "total_bytes": 1990656
+      },
+      "bytes_per_account": 124416.0,
+      "bytes_per_account_month": 124416.0
+    },
+    "day30": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 437,
+          "row_bytes": 129205,
+          "table_bytes": 212992,
+          "index_bytes": 147456,
+          "total_bytes": 360448
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 4,
+          "row_bytes": 2931,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 3,
+          "row_bytes": 354,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_entry": {
+          "rows": 384,
+          "row_bytes": 239616,
+          "table_bytes": 278528,
+          "index_bytes": 196608,
+          "total_bytes": 475136
+        },
+        "acct_world_like": {
+          "rows": 640,
+          "row_bytes": 48637,
+          "table_bytes": 81920,
+          "index_bytes": 81920,
+          "total_bytes": 163840
+        },
+        "acct_world_notice": {
+          "rows": 960,
+          "row_bytes": 145920,
+          "table_bytes": 180224,
+          "index_bytes": 262144,
+          "total_bytes": 442368
+        },
+        "acct_world_path": {
+          "rows": 832,
+          "row_bytes": 79869,
+          "table_bytes": 114688,
+          "index_bytes": 172032,
+          "total_bytes": 286720
+        },
+        "acct_world_penalty": {
+          "rows": 2,
+          "row_bytes": 2065,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 4,
+          "row_bytes": 2208,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 3,
+          "row_bytes": 405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 64,
+          "row_bytes": 12224,
+          "table_bytes": 40960,
+          "index_bytes": 8192,
+          "total_bytes": 49152
+        }
+      },
+      "total": {
+        "rows": 3366,
+        "row_bytes": 667276,
+        "table_bytes": 983040,
+        "index_bytes": 1007616,
+        "total_bytes": 1990656
+      },
+      "bytes_per_account": 124416.0,
+      "bytes_per_account_month": 124416.0,
+      "dump_bytes_per_account": 18860.625
+    },
+    "day60": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 821,
+          "row_bytes": 253621,
+          "table_bytes": 368640,
+          "index_bytes": 253952,
+          "total_bytes": 622592
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 4,
+          "row_bytes": 2931,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 3,
+          "row_bytes": 354,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_entry": {
+          "rows": 384,
+          "row_bytes": 239616,
+          "table_bytes": 524288,
+          "index_bytes": 344064,
+          "total_bytes": 868352
+        },
+        "acct_world_like": {
+          "rows": 640,
+          "row_bytes": 48637,
+          "table_bytes": 131072,
+          "index_bytes": 172032,
+          "total_bytes": 303104
+        },
+        "acct_world_notice": {
+          "rows": 960,
+          "row_bytes": 145920,
+          "table_bytes": 327680,
+          "index_bytes": 532480,
+          "total_bytes": 860160
+        },
+        "acct_world_path": {
+          "rows": 832,
+          "row_bytes": 79869,
+          "table_bytes": 196608,
+          "index_bytes": 278528,
+          "total_bytes": 475136
+        },
+        "acct_world_penalty": {
+          "rows": 4,
+          "row_bytes": 4130,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 4,
+          "row_bytes": 2208,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 3,
+          "row_bytes": 405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 64,
+          "row_bytes": 12224,
+          "table_bytes": 57344,
+          "index_bytes": 8192,
+          "total_bytes": 65536
+        }
+      },
+      "total": {
+        "rows": 3752,
+        "row_bytes": 793757,
+        "table_bytes": 1679360,
+        "index_bytes": 1728512,
+        "total_bytes": 3407872
+      },
+      "bytes_per_account": 212992.0,
+      "bytes_per_account_month": 106496.0,
+      "dump_bytes_per_account": 23617.5625
+    },
+    "day90": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 1205,
+          "row_bytes": 378037,
+          "table_bytes": 516096,
+          "index_bytes": 393216,
+          "total_bytes": 909312
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 4,
+          "row_bytes": 2931,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 3,
+          "row_bytes": 354,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_entry": {
+          "rows": 384,
+          "row_bytes": 239616,
+          "table_bytes": 770048,
+          "index_bytes": 565248,
+          "total_bytes": 1335296
+        },
+        "acct_world_like": {
+          "rows": 640,
+          "row_bytes": 48637,
+          "table_bytes": 180224,
+          "index_bytes": 237568,
+          "total_bytes": 417792
+        },
+        "acct_world_notice": {
+          "rows": 960,
+          "row_bytes": 145920,
+          "table_bytes": 475136,
+          "index_bytes": 761856,
+          "total_bytes": 1236992
+        },
+        "acct_world_path": {
+          "rows": 832,
+          "row_bytes": 79869,
+          "table_bytes": 278528,
+          "index_bytes": 434176,
+          "total_bytes": 712704
+        },
+        "acct_world_penalty": {
+          "rows": 6,
+          "row_bytes": 6195,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 4,
+          "row_bytes": 2208,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 3,
+          "row_bytes": 405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 64,
+          "row_bytes": 12224,
+          "table_bytes": 65536,
+          "index_bytes": 32768,
+          "total_bytes": 98304
+        }
+      },
+      "total": {
+        "rows": 4138,
+        "row_bytes": 920238,
+        "table_bytes": 2359296,
+        "index_bytes": 2564096,
+        "total_bytes": 4923392
+      },
+      "bytes_per_account": 307712.0,
+      "bytes_per_account_month": 102570.66666666667,
+      "dump_bytes_per_account": 28372.875
+    },
+    "day90_compact": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 1205,
+          "row_bytes": 378037,
+          "table_bytes": 401408,
+          "index_bytes": 180224,
+          "total_bytes": 581632
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 4,
+          "row_bytes": 2931,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 3,
+          "row_bytes": 354,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_entry": {
+          "rows": 384,
+          "row_bytes": 239616,
+          "table_bytes": 253952,
+          "index_bytes": 196608,
+          "total_bytes": 450560
+        },
+        "acct_world_like": {
+          "rows": 640,
+          "row_bytes": 48637,
+          "table_bytes": 57344,
+          "index_bytes": 65536,
+          "total_bytes": 122880
+        },
+        "acct_world_notice": {
+          "rows": 960,
+          "row_bytes": 145920,
+          "table_bytes": 155648,
+          "index_bytes": 221184,
+          "total_bytes": 376832
+        },
+        "acct_world_path": {
+          "rows": 832,
+          "row_bytes": 79869,
+          "table_bytes": 90112,
+          "index_bytes": 131072,
+          "total_bytes": 221184
+        },
+        "acct_world_penalty": {
+          "rows": 6,
+          "row_bytes": 6195,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 4,
+          "row_bytes": 2208,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 3,
+          "row_bytes": 405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 64,
+          "row_bytes": 12224,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        }
+      },
+      "total": {
+        "rows": 4138,
+        "row_bytes": 920238,
+        "table_bytes": 1040384,
+        "index_bytes": 925696,
+        "total_bytes": 1966080
+      },
+      "bytes_per_account": 122880.0,
+      "bytes_per_account_month": 40960.0
+    },
+    "day121_idle": {
+      "tables": {
+        "acct_world_acceptance": {
+          "rows": 16,
+          "row_bytes": 1405,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_action": {
+          "rows": 1205,
+          "row_bytes": 378037,
+          "table_bytes": 401408,
+          "index_bytes": 180224,
+          "total_bytes": 581632
+        },
+        "acct_world_block": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_case": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 32768,
+          "total_bytes": 40960
+        },
+        "acct_world_category": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_cursor": {
+          "rows": 1,
+          "row_bytes": 37,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_email_outbox": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 0,
+          "index_bytes": 0,
+          "total_bytes": 0
+        },
+        "acct_world_entry": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 253952,
+          "index_bytes": 196608,
+          "total_bytes": 450560
+        },
+        "acct_world_like": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 57344,
+          "index_bytes": 65536,
+          "total_bytes": 122880
+        },
+        "acct_world_notice": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 155648,
+          "index_bytes": 221184,
+          "total_bytes": 376832
+        },
+        "acct_world_path": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 90112,
+          "index_bytes": 131072,
+          "total_bytes": 221184
+        },
+        "acct_world_penalty": {
+          "rows": 6,
+          "row_bytes": 6195,
+          "table_bytes": 8192,
+          "index_bytes": 24576,
+          "total_bytes": 32768
+        },
+        "acct_world_player": {
+          "rows": 16,
+          "row_bytes": 2400,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 16384,
+          "total_bytes": 24576
+        },
+        "acct_world_report_category": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 8192,
+          "index_bytes": 8192,
+          "total_bytes": 16384
+        },
+        "acct_world_title": {
+          "rows": 0,
+          "row_bytes": 0,
+          "table_bytes": 16384,
+          "index_bytes": 8192,
+          "total_bytes": 24576
+        }
+      },
+      "total": {
+        "rows": 1244,
+        "row_bytes": 388074,
+        "table_bytes": 1040384,
+        "index_bytes": 925696,
+        "total_bytes": 1966080
+      },
+      "bytes_per_account": 122880.0,
+      "bytes_per_account_month": 30466.11570247934
+    }
+  }
+}

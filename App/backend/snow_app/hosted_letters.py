@@ -33,6 +33,10 @@ _CHALLENGE = b"project-snow-phone-letter-confirm-1\x00"
 _TICKET = b"project-snow-phone-letter-permit-1\x00"
 _VERSION = "phone_revision_v1"
 _LEASE = "phone_letter_v1"
+# A missing revision historically signs as datetime.min. Store an ordinary
+# UTC date for that sentinel: PostgreSQL sessions west of UTC would render
+# the minimum timestamp as 1 BC, which Python cannot read.
+_EMPTY_REVISION = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def config(settings):
@@ -83,14 +87,18 @@ def _put(db, key, purpose, issued, expires):
 
 def _revision(db, key):
     row = _read(db, key, _VERSION)
-    return _utc(row.verified_at) if row else datetime.min.replace(tzinfo=UTC)
+    if row and (stamp := _utc(row.verified_at)) != _EMPTY_REVISION:
+        return stamp
+    return datetime.min.replace(tzinfo=UTC)
 
 
 def _advance(db, key, now):
     # Caller holds the account/line lock. A revoke and grant at the same clock
     # tick must never produce the same binding.
-    stamp = max(now, _revision(db, key) + timedelta(microseconds=1))
-    _put(db, key, _VERSION, stamp, stamp + timedelta(hours=3))
+    previous = _read(db, key, _VERSION)
+    stamp = max(now, _utc(previous.verified_at) + timedelta(microseconds=1)) if previous else now
+    until = stamp + timedelta(hours=3)
+    _put(db, key, _VERSION, stamp, max(until, _utc(previous.expires_at)) if previous else until)
     return stamp
 
 
@@ -122,14 +130,14 @@ def revoke(accounts, session):
         _advance(db, _hash("session", session.account_id, session.session_id), accounts.now())
 
 
-def _session(request, settings):
+def _session(request, settings, *, phone=True):
     session = getattr(request.state, "account", None)
     if not session:
         _fail("sign_in_required", 401)
     origin = request.headers.get("origin")
     # Same-origin GET often omits Origin. Cross-origin browsers cannot send the
     # dedicated header without preflight; it is deliberately not in the CORS list.
-    if (request.headers.get("X-Snow-Phone-Letters") != "1"
+    if ((phone and request.headers.get("X-Snow-Phone-Letters") != "1")
             or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
             or (origin is not None and (origin not in settings.allowed_origins
                 or urlsplit(origin).netloc.casefold() != request.headers.get("host", "").casefold()))):
@@ -265,6 +273,11 @@ def install(app, settings, async_store):
     gate = app.state.account_gate
     if gate is None:
         return
+    from .accounts import device_letters
+    from .accounts import hosted_letters as background
+
+    background.install(app, settings, gate, async_store)
+    device_letters.install(app, settings, gate, async_store)
 
     @app.get(PATH)
     async def hosted_status(request: Request):

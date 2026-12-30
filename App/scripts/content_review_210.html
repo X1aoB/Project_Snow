@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>小吉终端 · 2.1.0 内容核对</title>
+<style>
+:root{color-scheme:light;--ink:#162b43;--quiet:#536b82;--line:#dbe5eb;--blue:#235cd1;--tint:#eaf2ff;--mint:#006b58;--paper:#fff;--base:#f2f6f9}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--base);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button,select,input,textarea{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:8px 14px;min-width:0}
+button:hover,select:hover{border-color:#7199dd}
+:focus-visible{outline:3px solid #ec9827;outline-offset:3px}
+button:disabled{opacity:.42;cursor:default}
+button[aria-pressed=true],.primary{background:var(--blue);color:white;border-color:var(--blue)}
+h1,h2,h3,p,dl,dd{margin:0}
+h1{font-size:21px;letter-spacing:.06em}h2{font-size:29px;letter-spacing:.05em;line-height:1.3}h3{font-size:19px}
+small,.muted{color:var(--quiet);font-size:13px}
+button{font-weight:600}
+strong{font-weight:650}
+[hidden]{display:none!important}
+header{color:white;background:#112944}
+.shell{max-width:1340px;margin:auto;padding:0 32px}
+.bar,.inline,.row,.actions,#tabs,.filters,.nav,.facts,#person,#themes,.notes{display:flex;gap:10px;align-items:center}
+.bar,.row{justify-content:space-between}
+.bar{padding:17px 0;flex-wrap:wrap}
+.mark{display:grid;place-items:center;width:40px;height:40px;background:#c4f4ea;color:#173d50;border-radius:13px;font-weight:800;font-size:22px}
+header .muted{color:#b7cfeb;font-size:12px;letter-spacing:.13em}
+header button{background:transparent;border-color:#62819f;color:white;font-size:14px}
+header .primary{background:#d7edff;border-color:#d7edff;color:#123d74}
+#status{max-width:310px;color:#d6e5f7;font-size:13px}
+#status[data-alert=true]{color:#ffdc8a}
+#tabs{gap:25px;border-bottom:1px solid var(--line);margin:13px 0 20px}
+#tabs button{padding:12px 0;background:none;color:var(--quiet);border:0;border-bottom:3px solid transparent;border-radius:0;font-size:16px}
+#tabs button[aria-pressed=true]{color:var(--blue);border-bottom-color:var(--blue)}
+#tabs .muted{margin-left:auto}
+.layout{display:grid;grid-template-columns:245px minmax(0,1fr);gap:22px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:18px}
+aside{padding:17px;align-self:start;position:sticky;top:12px}
+progress{accent-color:var(--mint);width:100%;height:7px;display:block;border:0;margin:10px 0}
+progress::-webkit-progress-bar{background:#e8eff4;border-radius:50px}
+progress::-webkit-progress-value{background:#168976;border-radius:50px}
+.filters{flex-direction:column;margin:17px 0 11px;gap:7px}
+.filters>*{width:100%}
+#people{max-height:clamp(250px,calc(100vh - 395px),720px);overflow:auto;padding:3px;scrollbar-width:thin}
+#people button{width:100%;display:flex;align-items:center;gap:9px;padding:9px 10px;background:transparent;border-color:transparent;text-align:left;font-size:14px}
+#people button:hover{border-color:var(--line)}
+#people button[aria-pressed=true]{color:#174bad;background:var(--tint)}
+#people small{margin-left:auto;font-weight:500;font-variant-numeric:tabular-nums}
+#people .index{font-size:11px;color:var(--quiet);font-weight:400;font-variant-numeric:tabular-nums}
+#mobilePerson{display:none}
+#card{padding:24px}
+#person{justify-content:space-between;flex-wrap:wrap}
+#number{font-size:12px;letter-spacing:.12em;color:var(--blue);font-weight:650}
+#full{color:var(--quiet);font-size:14px;margin-top:4px}
+.nav button{font-size:14px}
+#quickNav{display:none}
+#themes{gap:6px;flex-wrap:wrap;margin:20px 0}
+#themes button{font-size:14px;font-weight:500;padding:5px 10px}
+.reading{display:grid;grid-template-columns:minmax(190px,.85fr) minmax(320px,1.15fr);gap:25px;margin-top:20px}
+.art{background:radial-gradient(ellipse at 48% 33%,#fcfefe,#e3eff7 85%);border-radius:14px;height:100%;display:flex;flex-direction:column;position:relative;min-height:360px;overflow:hidden}
+.art::before{content:"";position:absolute;inset:0;background:linear-gradient(145deg,transparent 33%,#ffffff80 33%,transparent 58%);pointer-events:none}
+#portrait{display:block;object-fit:contain;position:absolute;inset:0;width:100%;height:100%;padding:20px 5px 40px}
+#zoom{position:absolute;bottom:10px;right:10px;color:#2d526a;background:#ffffffec;font-size:12px;padding:5px 10px}
+#lightbox{position:fixed;inset:0;z-index:10;background:#112944ed;overflow:auto;display:flex;justify-content:center;align-items:flex-start}
+#lightbox img{width:auto;height:auto;max-width:100%;min-height:70%;object-fit:contain}
+#closeZoom{position:fixed;right:18px;top:18px}
+.facts{flex-wrap:wrap;gap:7px;font-size:13px;color:#2e5d73}
+.badge{background:#e7f7f3;color:var(--mint);border-radius:6px;padding:4px 9px;font-size:13px}
+.draft{background:#fff0dd;color:#874709}
+dt{font-size:13px;color:var(--quiet);margin-top:14px}
+dd{font-size:17px;line-height:1.75;margin-top:2px;font-weight:500}
+.hint{margin-top:16px;border-left:3px solid #acc7ea;padding-left:12px;color:var(--quiet);font-size:14px}
+.notes{align-items:flex-start;flex-direction:column;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+.choices{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.choices button{font-size:14px;padding:7px 13px}
+.choices button[data-value=ok][aria-pressed=true]{background:#087563;border-color:#087563}
+.choices button[data-value=revise][aria-pressed=true]{background:#a14b05;border-color:#a14b05}
+textarea{min-height:87px;width:100%;resize:vertical;font-size:14px}
+details{margin-top:16px;color:var(--quiet);font-size:13px;overflow-wrap:anywhere}
+summary{cursor:pointer}
+footer{font-size:13px;color:var(--quiet);padding:20px 0 30px;text-align:center}
+#calendar{padding:26px}
+#calendar h3{font-size:16px;margin:23px 0 8px}
+#calendar .row{padding:3px 0;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
+.grid .row{display:flex;gap:9px;background:var(--base);padding:12px 13px!important;border-radius:10px}
+time{font-size:14px;color:var(--quiet);font-variant-numeric:tabular-nums}
+#festivals .row{background:#e9f6f3;color:#126054}
+#empty{padding:28px}
+@media(max-width:950px){
+ .shell{padding:0 18px}.layout{grid-template-columns:205px minmax(0,1fr);gap:12px}aside{padding:12px}
+ .reading{gap:14px;grid-template-columns:minmax(160px,.8fr) minmax(270px,1.1fr)}#card{padding:16px}
+ #tabs .muted{display:none}.bar{gap:10px}#status{font-size:12px}
+}
+@media(max-width:735px){
+ .layout{display:block}aside{position:static;margin-bottom:12px}
+ #people{display:none}#mobilePerson{display:block;width:100%}
+ .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:10px 0 7px}
+ .filters>*{padding:6px 9px}.shell{padding:0 12px}
+ #tabs{gap:20px;margin:6px 0 12px}#tabs button{font-size:15px;padding:10px 0}
+ .reading{display:flex;flex-direction:column;margin-top:14px}.art{min-height:0;height:clamp(190px,35vh,350px)}
+ #desk[data-view=stories] .art{display:none}
+ #portrait{padding:6px}h2{font-size:23px}h1{font-size:18px}.bar{padding:12px 0}
+ .actions{width:100%;flex-wrap:wrap;gap:8px}.actions button{padding:6px 10px}
+ #status{flex:1 1 100%;max-width:none}.nav button{padding:6px 9px}
+ #quickNav{display:flex;justify-content:space-between;width:100%}
+ #themes{margin:12px 0}#calendar{padding:14px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #person{align-items:flex-end}.choices button{padding:6px 9px}dd{font-size:16px}
+ .panel{border-radius:13px}#card{padding:14px}#calendar h2{font-size:20px}
+}
+</style>
+</head>
+<body>
+<header><div class="shell"><div class="bar">
+ <div class="inline"><span class="mark" aria-hidden="true">吉</span><div><h1>小吉终端 · 内容核对</h1><div class="muted">2.1.0　/　离线评阅</div></div></div>
+ <div class="actions">
+  <span id="status" role="status">仅保存在当前浏览器，换设备前请导出。</span>
+  <input id="file" hidden type="file" accept=".json,application/json">
+  <button id="import">导入笔记</button><button class="primary" id="export">导出笔记</button>
+ </div>
+</div></div></header>
+<main class="shell">
+<nav id="tabs" aria-label="核对内容"><button data-tab="appearance" aria-pressed="true">角色自述</button><button data-tab="stories" aria-pressed="false">节日短剧</button><button data-tab="calendar" aria-pressed="false">节日与节气</button><small class="muted">仅作复核记录，标记不会发布内容</small></nav>
+<div id="desk" class="layout">
+ <aside class="panel">
+  <div class="row"><strong>核对进度</strong><small id="progressText"></small></div>
+  <progress id="progress" value="0" aria-label="已核对"></progress>
+  <small id="counts"></small>
+  <div class="filters"><input id="search" type="search" placeholder="搜索角色" aria-label="搜索角色">
+  <select id="filter" aria-label="筛选条目"><option value="all">全部条目</option><option value="open">待核对</option><option value="revise">需要修改</option><option value="ok">已认可</option><option value="note">有备注</option></select></div>
+  <div id="people" aria-label="角色"></div><select id="mobilePerson" aria-label="选择角色"></select>
+ </aside>
+ <section class="panel" id="card">
+  <div id="person">
+    <div><div id="number"></div><h2 id="name"></h2><p id="full"></p></div>
+    <div class="nav"><button id="prev">上一条</button><button id="next">下一条</button></div>
+  </div>
+  <div id="themes" hidden aria-label="节日"></div>
+  <div class="reading">
+   <div class="art"><img id="portrait" alt=""><button id="zoom" aria-expanded="false">查看大图</button></div>
+   <div>
+    <div class="facts"><span class="badge" id="context"></span><span class="badge draft" id="state"></span></div>
+    <dl id="lines"></dl><p class="hint" id="hint"></p>
+    <div class="notes">
+     <div class="choices" role="group" aria-label="本条意见"><button data-value="open">待核对</button><button data-value="ok">认可</button><button data-value="revise">需要修改</button></div>
+     <label for="note" class="muted">备注 · 可以写下需要修改的原句和建议</label>
+     <textarea id="note" maxlength="2000" placeholder="只记录这一个条目的意见"></textarea>
+     <div class="nav" id="quickNav"><button id="back">上一条</button><button class="primary" id="forward">下一条</button></div>
+    </div>
+   </div>
+  </div>
+  <details><summary>核对依据与文件指纹</summary><div id="source"></div></details>
+ </section>
+ <div class="panel" id="empty" hidden><h3>没有符合条件的条目</h3><p>换个角色名或筛选条件试试。</p><button id="reset">显示全部</button></div>
+</div>
+<section class="panel" id="calendar" hidden>
+ <div class="row"><h2>节日与二十四节气</h2><select aria-label="年份" id="year"></select></div>
+ <p class="muted">按北京时间列出。星祈节在 12 月 25 日。清明节与清明节气同日，各自列出。</p>
+ <h3>节日</h3><div id="festivals" class="grid"></div><h3>二十四节气</h3><div id="terms" class="grid"></div>
+ <details><summary>历法来源</summary><p id="annualSource"></p></details>
+</section>
+<footer>笔记保存在本机浏览器中。请定期导出备份，勿填密钥或私聊内容。人工发布审核须另行登记。</footer>
+</main>
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="原始图像" hidden><img id="large" alt=""><button id="closeZoom">关闭大图</button></div>
+<script type="application/json" id="payload">__CONTENT_JSON__</script>
+<script>
+"use strict";
+(() => {
+  const $ = id => document.getElementById(id);
+  const {people,photos,years,terms,themes,edition,media} = JSON.parse($("payload").textContent);
+  $("payload").remove();
+  const key = "snow:offline-notes:210:" + edition;
+  const stateNames = {draft:"待审草稿", approved:"来源已核准", rejected:"来源已退回"};
+  const buttons = [...document.querySelectorAll("[data-value]")];
+  const tabs = [...document.querySelectorAll("[data-tab]")];
+  const make = (tag, text) => {const el = document.createElement(tag); el.textContent = text; return el;};
+  const ids = new Set(people.flatMap(p => [p.appearance,...p.stories].map(entry=>entry.digest)));
+  const ident = entry => entry.digest;
+  let notes = new Map(), section="appearance", index=0, topic=0;
+  const entryFor = (i=index,j=topic) => section==="stories" ? people[i].stories[j] : people[i].appearance;
+  const entryNotes = entry => notes.get(ident(entry)) || {status:"open",note:""};
+  function inform(message,warning=false) {
+    $("status").textContent=message;
+    $("status").dataset.alert=String(warning);
+  }
+  function restore(source) {
+    const value=JSON.parse(source);
+    if (value.format!=="snow-content-notes-1" || value.edition!==edition ||
+        !Array.isArray(value.notes) || value.notes.length>ids.size) throw Error("版本或格式不符");
+    const pending = new Map();
+    for (const {digest,status,note} of value.notes) {
+      if (!ids.has(digest) || pending.has(digest) || !["open","ok","revise"].includes(status)
+          || typeof note!=="string" || note.length>2000) throw Error("条目或笔记无效");
+      pending.set(digest,{status,note});
+    }
+    return pending;
+  }
+  function serialize() {
+    const rows = [];
+    for (const person of people) {
+      for (const entry of [person.appearance,...person.stories]) {
+        if (!notes.has(ident(entry))) continue;
+        rows.push({person:person.display_name,theme:entry.theme||"角色自述",digest:entry.digest,...entryNotes(entry)});
+      }
+    }
+    return JSON.stringify({format:"snow-content-notes-1",edition,notes:rows}, null, 2);
+  }
+  function save() {
+    try {
+      localStorage.setItem(key,serialize());
+      inform("笔记已保存在本机，换设备前请导出。");
+    } catch { inform("浏览器暂时不能保存，关闭前请导出笔记。",true); }
+  }
+  try {
+    const draft=localStorage.getItem(key);
+    if (draft) { notes=restore(draft); inform("已恢复这份核对稿的本机笔记。"); }
+  } catch { inform("本机笔记未能读取，关闭前请导出。",true); }
+  $("export").onclick = () => {
+    const a=make("a","");
+    a.download="小吉终端-2.1.0-内容笔记-"+edition.slice(0,8)+".json";
+    const url=URL.createObjectURL(new Blob([serialize()],{type:"application/json"}));
+    a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+  };
+  $("import").onclick = () => $("file").click();
+  $("file").onchange = async () => {
+    const file=$("file").files[0];$("file").value="";
+    if(!file) return;
+    try {
+      if (file.size>4000000) throw Error("文件过大");
+      const incoming=restore(await file.text());
+      let conflicts=0;
+      for (const [id,item] of incoming) {
+        const old=notes.get(id);
+        if (old && (old.status!==item.status||old.note!==item.note)) conflicts++;
+      }
+      if (conflicts && !confirm("有 "+conflicts+" 条笔记与本机不同，是否用导入内容替换这几条？")) return;
+      for (const [id,item] of incoming) notes.set(id,item);
+      save();render();
+      if ($("status").dataset.alert!=="true") inform("已合并 "+incoming.size+" 条同版笔记。");
+    } catch { inform("导入失败。请使用同版核对稿导出的 JSON，本机笔记未更改。",true); }
+  };
+  function progress() {
+    let ok=0,revise=0;
+    for (const item of notes.values()) {
+      if(item.status==="ok") ok++;
+      if(item.status==="revise") revise++;
+    }
+    $("progress").max=ids.size; $("progress").value=ok+revise;
+    $("progressText").textContent=(ok+revise)+" / "+ids.size;
+    $("counts").textContent="认可 "+ok+"　需改 "+revise+"　待核 "+(ids.size-ok-revise);
+  }
+  const filters = {
+    all:()=>true,note:e=>Boolean(entryNotes(e).note.trim()),
+    open:e=>entryNotes(e).status==="open",
+    ok:e=>entryNotes(e).status==="ok",
+    revise:e=>entryNotes(e).status==="revise"
+  };
+  function choices() {
+    const query=$("search").value.trim().toLowerCase();
+    const matches=filters[$("filter").value];
+    return people.flatMap((person,i) => {
+      if (!(person.display_name+" "+person.full_name).toLowerCase().includes(query)) return [];
+      return (section==="stories" ? person.stories : [person.appearance])
+        .flatMap((row,j)=>matches(row)? [{i,j}] : []);
+    });
+  }
+  function go(i,j) {index=i;topic=j;render();}
+  function pickPerson(i,options) {
+    const selected=options.find(v=>v.i===i && v.j===topic) || options.find(v=>v.i===i);
+    if (selected) go(i,selected.j);
+  }
+  function drawList(options) {
+    const scroll=$("people").scrollTop;
+    $("people").replaceChildren(); $("mobilePerson").replaceChildren();
+    people.forEach((person,i) => {
+      if(!options.some(v=>v.i===i))return;
+      const list=section==="stories"? person.stories : [person.appearance];
+      const count=list.filter(row=>entryNotes(row).status!=="open").length;
+      const control=make("button","");
+      control.append(make("span",String(i+1).padStart(2,"0")),make("span",person.display_name),
+                     make("small",count+"/"+list.length));
+      control.firstChild.className="index";control.setAttribute("aria-pressed",String(i===index));
+      control.onclick=()=>pickPerson(i,choices());
+      $("people").append(control);
+      $("mobilePerson").add(new Option(person.display_name+"　"+count+"/"+list.length,i,false,i===index));
+    });
+    $("people").scrollTop=scroll;
+    const selected=$("people").querySelector('[aria-pressed="true"]');
+    if (selected) {
+      const bounds=$("people").getBoundingClientRect(),item=selected.getBoundingClientRect();
+      if (item.top<bounds.top) $("people").scrollTop+=item.top-bounds.top;
+      if (item.bottom>bounds.bottom) $("people").scrollTop+=item.bottom-bounds.bottom;
+    }
+    $("mobilePerson").disabled=!options.length;
+  }
+  function drawThemes(options) {
+    $("themes").hidden=section!=="stories";$("themes").replaceChildren();
+    if(section!=="stories") return;
+    themes.forEach((name,j) => {
+      const state=entryNotes(people[index].stories[j]).status;
+      const control=make("button",name+(state==="ok"?" ✓":state==="revise"?" · 改":""));
+      control.disabled=!options.some(v=>v.i===index&&v.j===j);
+      control.setAttribute("aria-pressed",String(j===topic));
+      control.onclick=()=>go(index,j);
+      $("themes").append(control);
+    });
+  }
+  function paintNotes() {
+    const choice=entryNotes(entryFor());
+    for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.value===choice.status));
+    if ($("note").value!==choice.note) $("note").value=choice.note;
+  }
+  function update(patch) {
+    const entry=entryFor(), changed={...entryNotes(entry),...patch};
+    if (changed.status==="open"&&!changed.note) notes.delete(entry.digest);
+    else notes.set(entry.digest,changed);
+    save();progress();paintNotes();
+    const current=choices();
+    drawList(current); drawThemes(current);navigation(current);
+  }
+  buttons.forEach(button=>button.onclick=()=>update({status:button.dataset.value}));
+  $("note").oninput=()=>update({note:$("note").value});
+  $("mobilePerson").onchange=()=>pickPerson(Number($("mobilePerson").value),choices());
+  function navigation(options) {
+    const order=v=>v.i*themes.length+v.j;
+    const place=order({i:index,j:topic});
+    const previous=options.filter(v=>order(v)<place).pop(),next=options.find(v=>order(v)>place);
+    for(const [button,target] of [[$("prev"),previous],[$("next"),next],[$("back"),previous],[$("forward"),next]]) {
+      button.disabled=!target;
+      button.onclick=()=>{
+        if (target) {
+          go(target.i,target.j);
+          if (matchMedia("(max-width:735px)").matches) $("person").scrollIntoView({block:"start"});
+        }
+      };
+    }
+  }
+  function calendar() {
+    const year=$("year").value, annual=years[year];
+    for (const [id,labels,dates] of [["festivals",themes.slice(0,-1),annual.festivals],["terms",terms,annual.solar_terms]]) {
+      $(id).replaceChildren(...labels.map(label=>{
+        const element=make("div","");element.className="row";
+        const time=make("time",dates[label].slice(5));time.dateTime=dates[label];
+        element.append(make("strong",label),time);
+        return element;
+      }));
+    }
+    $("annualSource").textContent="香港天文台 · "+annual.source_url+"　SHA-256 "+annual.source_sha256;
+  }
+  for(const year of Object.keys(years)) $("year").add(new Option(year+" 年",year));
+  $("year").onchange=calendar;
+  function render() {
+    progress();$("desk").dataset.view=section;
+    for (const tab of tabs) tab.setAttribute("aria-pressed",String(section===tab.dataset.tab));
+    $("desk").hidden=section==="calendar"; $("calendar").hidden=section!=="calendar";
+    if(section==="calendar") return calendar();
+    const options=choices(), current=options.find(v=>v.i===index && v.j===topic) ||
+      options.find(v=>v.i===index) || options[0];
+    $("empty").hidden=!!current;$("card").hidden=!current;
+    if(!current) return drawList(options);
+    index=current.i;topic=current.j;
+    const person=people[index], entry=entryFor(), appearance=person.appearance;
+    drawList(options);drawThemes(options);navigation(options);paintNotes();
+    $("number").textContent="角色 "+String(index+1).padStart(2,"0")+"  /  "+people.length;
+    $("name").textContent=person.display_name;
+    $("full").textContent=person.full_name+"　·　生日 "+person.birthday;
+    if ($("portrait").dataset.person!==person.character_id) {
+      $("portrait").src=photos[index];$("portrait").dataset.person=person.character_id;
+    }
+    $("portrait").alt=person.display_name+"的中性立绘";
+    $("state").textContent=stateNames[entry.review_status];
+    $("lines").replaceChildren();
+    const line = (title,body)=>$("lines").append(make("dt",title),make("dd",body));
+    if(section==="appearance") {
+      $("context").textContent="外观自述";
+      line("身高 · 已有档案",person.self_description);
+      line("头发",entry.hair);line("姿势",entry.pose);line("服饰",entry.outfit);
+      $("hint").textContent="请对照立绘核实。姿势和服饰只限这张立绘，不能据此推断长期体型或当前穿着。";
+    } else {
+      $("context").textContent=entry.theme+" · "+(entry.theme==="生日"?person.birthday:
+        years[$("year").value].festivals[entry.theme]);
+      line("场景",entry.scene);line("示例台词",entry.line);
+      $("hint").textContent="请核对人设、语气和节日称谓。示例供生成时参考，角色无需逐字复述。日期可在「节日与节气」切换。";
+    }
+    const reference = section==="appearance" ? "character_appearance.v1.json" : "occasion_stories.v1.json";
+    $("source").replaceChildren(make("p",reference+"　"+entry.digest),
+      make("p",media+" / "+appearance.stage_asset_path),make("p","图片 SHA-256 "+appearance.stage_asset_sha256));
+  }
+  function zoom(visible) {
+    $("lightbox").hidden=!visible;
+    $("zoom").setAttribute("aria-expanded",String(visible));
+    document.querySelector("main").inert=visible;
+    document.querySelector("header").inert=visible;
+    if(visible) {
+      $("large").src=photos[index];$("large").alt=$("portrait").alt;
+      $("lightbox").scrollTop=0;$("closeZoom").focus();
+    } else { $("large").removeAttribute("src");$("zoom").focus(); }
+  }
+  $("zoom").onclick=()=>zoom(true);$("closeZoom").onclick=()=>zoom(false);
+  $("lightbox").onclick=e=>{if(e.target===$("lightbox"))zoom(false);};
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("lightbox").hidden)zoom(false);});
+  $("reset").onclick=()=>{$("search").value="";$("filter").value="all";render();};
+  $("search").oninput=render;$("filter").onchange=render;
+  for(const tab of tabs) tab.onclick=()=>{section=tab.dataset.tab;topic=0;render();};
+  render();
+})();
+</script>
+</body>
+</html>

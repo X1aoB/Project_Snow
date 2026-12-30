@@ -76,7 +76,7 @@ def test_first_face_after_opening_messages_is_one_visible_visit(visitor, model, 
     p = me.page
     home(me)
     if entry == "messages":
-        p.locator(".home-tiles").get_by_text("消息", exact=True).click()
+        p.locator(".tabs [data-tab=list]").click()
         p.locator(f'#contact-panel [data-character="{FENNI}"]').first.click()
     else:
         p.locator(".spotlight .spot-do .primary").click()
@@ -261,7 +261,7 @@ def test_only_the_last_actual_visit_can_resume_from_the_contact_list(visitor, mo
         communicator(me)
         assert me.run("return host.state.selected === value", actor)
 
-    p.locator(".home-tiles").get_by_text("消息", exact=True).click()
+    p.locator(".tabs [data-tab=list]").click()
     pick(FENNI)
     p.locator("#go-in-person").click()
     assert_greeted(me, model, 1)

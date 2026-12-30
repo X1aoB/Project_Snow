@@ -1,4 +1,5 @@
 // Browsing a view never moves anybody, changes the clock or starts a conversation.
+import { setImage } from "/modules/native-ios.mjs";
 import { h, icon, menu, sheet, loadStyles, loadOptionalModule, segmented } from "/ui/dom.js";
 import { artFor } from "/ui/scene.js";
 
@@ -30,7 +31,7 @@ function scenery(host, keys, start, places, person, initialPeriod) {
       frame.replaceChildren(h("span", { role: "alert" }, "风景图没能加载。"), h("button.btn.sm", { onclick: show }, "重新加载"));
     };
     frame.replaceChildren(image);
-    image.src = picture.src;
+    void setImage(image, picture.src);
   }
   function paint() {
     const key = keys[index];
@@ -109,6 +110,7 @@ export async function openMap(host, start = "", at = "") {
   const first = keys.includes(start) ? "art" : "people";
   const tabs = keys.length ? segmented("地图内容", [["people", "找她们"], ["art", "看风景"]], first, switchTo) : null;
   const box = sheet({ title: "基地地图", note, className: "wide map-sheet", body: [tabs, plan], onclose: plan.dispose });
+  box.dialog.toggleAttribute("data-event", Boolean(plan.querySelector(".zone-open")));
   host.bindAvatarImages(plan);
   switchTo(first, start);
 }

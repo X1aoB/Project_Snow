@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#d5e9fb">
+  <title>小吉终端 · 当前离线</title>
+  <style>
+    * { box-sizing: border-box; }
+    html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    body {
+      display: flex; min-height: 100%; margin: 0; color: #14243a;
+      font: 16px/1.7 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      background: radial-gradient(60% 28% at 14% 16%, #ffffffb3, #ffffff00 72%), radial-gradient(56% 24% at 88% 30%, #ffffffa6, #ffffff00 72%), linear-gradient(#bcdcfb, #e6f2fd 46%, #fdf6ea);
+    }
+    main {
+      width: 100%; max-width: 420px; margin: auto; text-align: center;
+      padding: calc(24px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+    }
+    .card { padding: 34px 26px 28px; border-radius: 30px; background: #ffffffeb; box-shadow: 0 1px 2px #17375a14, 0 18px 44px #17375a24; }
+    img { display: block; width: 92px; height: 92px; margin: 0 auto 18px; border-radius: 50%; clip-path: circle(46%); }
+    h1 { margin: 0; font-size: 23px; line-height: 1.4; }
+    p { margin: 10px 0 0; color: #44566c; text-wrap: balance; }
+    a { display: block; margin-top: 24px; padding: 13px 24px; border-radius: 999px; background: #176bb6; color: #fff; font-weight: 700; text-decoration: none; }
+    a:focus-visible { outline: 3px solid #6db3f2; outline-offset: 3px; }
+    small { display: block; margin-top: 18px; color: #5d7087; font-size: 13px; }
+    @media (max-height: 430px) {
+      main { max-width: 560px; padding-top: calc(12px + env(safe-area-inset-top, 0px)); padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+      .card { padding: 16px 24px; border-radius: 24px; } img { width: 48px; height: 48px; margin-bottom: 6px; }
+      h1 { font-size: 20px; } p { margin-top: 4px; font-size: 15px; } a { margin-top: 12px; padding: 10px 24px; } small { margin-top: 8px; }
+    }
+    @media (prefers-color-scheme: dark) {
+      body { color: #eaf2fa; background: linear-gradient(#0a1322, #14243a 60%, #1c2c40); }
+      .card { background: #1a2838f2; box-shadow: 0 18px 44px #00000059; }
+      p { color: #bdcbda; }
+      a { background: #2378c6; }
+      small { color: #9db0c4; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <img src="__SNOW_ICON_URL__" alt="" width="92" height="92">
+      <h1>当前离线</h1>
+      <p>连不上小吉终端，请检查网络。记录还在这台设备上，联网后就能接着聊。</p>
+      <a href="/">重新连接</a>
+      <small>断网前刚发出的消息，请先看看有没有收到回复，再决定要不要重发。</small>
+    </div>
+  </main>
+</body>
+</html>

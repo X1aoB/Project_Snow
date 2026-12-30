@@ -11,12 +11,13 @@ import secrets
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
+from .chat_images import echoes_image
 from .config import PublicSettings, Settings
 from .dialogue_core import DialogueContext, DialogueEngine, GenerationBudget, GenerationGate, WorldState
 from .dialogue_core import GenerationBusy as GenerationBusy
@@ -702,6 +703,9 @@ class PublicChatService:
             conversation_database_path=ephemeral_database,
             conversation_store=StatelessConversationStore(),
         )
+        # The same locally authored cues used by the preview must reach the
+        # real communicator. No model-specific rewrite or second call.
+        self.mvp.local_conversation_style = True
         if provider_client is not None and getattr(provider_client, "subscription_broker", None) is not None:
             self.mvp._model_http_client = SubscriptionSyncClient(
                 provider_client.subscription_broker, self.mvp._model_http_client,
@@ -1421,12 +1425,15 @@ class PublicChatService:
         })
         return next_state, event, diagnostics
 
-    def _default_state(self, subject_hash: str) -> dict[str, Any]:
+    def _default_state(self, subject_hash: str, *, schedule_day: date | None = None) -> dict[str, Any]:
         # Every anonymous subject gets a deterministic, independent schedule
         # for one Hong Kong calendar day.  Including the subject in the HMAC
         # seed prevents one visitor's scene from becoming a global schedule.
         hong_kong_now = datetime.now(ZoneInfo("Asia/Hong_Kong"))
         schedule_start = hong_kong_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if schedule_day is not None:  # Replay the plan's day with the same per-subject schedule seed.
+            schedule_start = schedule_start.replace(
+                year=schedule_day.year, month=schedule_day.month, day=schedule_day.day)
         schedule_date = schedule_start.date().isoformat()
         schedule_expires = schedule_start + timedelta(days=1)
         schedule_key = self.public_settings.state_hmac_key or b"project-snow-public-schedule-dev"
@@ -1939,6 +1946,7 @@ class PublicChatService:
                         remember_session=False,
                         presence_arrival=True,
                         **({"system_arrival": True} if typed_arrival else {}),
+                        **({"worn_look": prepared["worn_look"]} if typed_arrival and prepared.get("worn_look") else {}),
                         **({"improvise_encounter": True} if typed_arrival and request.arrival_mode == "encounter" else {}),
                         allow_dialogue_channel_transition=False,
                     )
@@ -1963,7 +1971,7 @@ class PublicChatService:
                     prepared,
                     exc.code,
                     model_called=True,
-                    usage={"provider_calls": budget.provider_calls},
+                    usage={**exc.counts, "provider_calls": budget.provider_calls},
                     diagnostics=self._diagnostics(
                         total_started,
                         generation_class="rejected",
@@ -2170,6 +2178,7 @@ class PublicChatService:
         *,
         gate_reserved: bool = False,
         v2_context: dict[str, Any] | None = None,
+        image=None,
     ) -> dict[str, Any]:
         observer = current_generation_observer()
         original_publish = observer.on_verified_blocks if observer else None
@@ -2190,6 +2199,9 @@ class PublicChatService:
                 return original_publish(blocks)
             observer.on_verified_blocks = checked_publish
         async def generate():
+            if image is not None:
+                return await asyncio.to_thread(self._chat_sync, request, subject_hash, provider, api_key,
+                                               v2_context=v2_context, image=image)
             if v2_context is None:
                 return await asyncio.to_thread(self._chat_sync, request, subject_hash, provider, api_key)
             return await asyncio.to_thread(self._chat_sync, request, subject_hash, provider, api_key, v2_context=v2_context)
@@ -2272,6 +2284,7 @@ class PublicChatService:
         api_key: str,
         *,
         v2_context: dict[str, Any] | None = None,
+        image=None,
     ) -> dict[str, Any]:
         if request.character_id not in self.mvp._views():
             raise CharacterUnavailable(request.character_id)
@@ -2305,12 +2318,12 @@ class PublicChatService:
                 recent_history=request.recent_history,
                 diagnostics=sticker_diagnostics,
             )
-            if request.communication_channel == "text" and not voice_message
+            if request.communication_channel == "text" and not voice_message and image is None
             else []
         )
         with self._request_state(request, subject_hash) as (session_id, world_id, prior_state):
             movement_intent = (
-                None if v2_context is not None else self._movement_intent_for_request(request, prior_state)
+                None if v2_context is not None or image is not None else self._movement_intent_for_request(request, prior_state)
             )
             movement_catalog: list[dict[str, Any]] = []
             if v2_context is not None:
@@ -2334,7 +2347,7 @@ class PublicChatService:
                     })
             try:
                 context = DialogueContext(request.character_id, model_message, request.communication_channel, WorldState(prior_state))
-                budget = GenerationBudget(self.public_settings.max_provider_calls_per_action)
+                budget = GenerationBudget(1 if image is not None else self.public_settings.max_provider_calls_per_action)
                 def generate(dialogue: DialogueContext, budget: GenerationBudget) -> dict[str, Any]:
                     return self.mvp.chat(
                         dialogue.character_id,
@@ -2345,18 +2358,19 @@ class PublicChatService:
                         analyst_content_blocks=canonical_blocks,
                         client_message_id=None,
                         model_settings=(provider.base_url, api_key, request.model),
+                        **({"image_inputs": [image.part(provider.provider_id)]} if image is not None else {}),
                         model_info={
                             "provider_id": provider.provider_id,
                             "model_name": request.model,
                             "reason": "public_byok",
                         },
-                        thinking_decision=_public_immersive_thinking_decision(
+                        thinking_decision={**_public_immersive_thinking_decision(
                             provider, budget.max_provider_calls, request.reasoning_effort, model=request.model,
                             latency_v2=self.public_settings.chat_latency_v2,
                             verified_stream=self.public_settings.verified_block_stream
                             and current_generation_observer() is not None
                             and current_generation_observer().on_verified_blocks is not None,
-                        ),
+                        ), **({"public_image_input": True, "verified_block_stream": False} if image is not None else {})},
                         max_tokens_override=1600,
                         persist_exchange=False,
                         remember_session=False,
@@ -2370,6 +2384,7 @@ class PublicChatService:
                         public_state_update_catalog=movement_catalog,
                         **({
                             "turn_frame": v2_context.get("turn_frame"),
+                            **({"worn_look": v2_context["worn_look"]} if v2_context.get("worn_look") else {}),
                             "domain_routing": v2_context.get("domain_routing", True),
                             "session_experiences": v2_context.get("session_experiences") or [],
                         } if v2_context is not None else {}),
@@ -2401,8 +2416,12 @@ class PublicChatService:
                     total_started,
                     code=exc.code,
                     error_stage="provider",
+                    result={"usage": exc.counts},
                 )
             adjustments = list(result.get("response_adjustments") or [])
+            if image is not None and "empty_model_output_guard" in adjustments:
+                return self._terminal_result(request, provider, total_started,
+                    code="upstream_invalid_response", error_stage="generation_validation", result=result)
             if result.get("content_block_guard_rejected"):
                 return self._terminal_result(
                     request,
@@ -2448,6 +2467,9 @@ class PublicChatService:
                 sticker_diagnostics=sticker_diagnostics,
                 response_adjustments=adjustments,
             )
+            if image is not None and echoes_image("".join(block.get("text", "") for block in content_blocks)):
+                return self._terminal_result(request, provider, total_started, code="upstream_invalid_response",
+                                             error_stage="generation_validation", result=result)
             observer = current_generation_observer()
             if observer is not None and observer.published_blocks:
                 published = observer.published_blocks
@@ -2482,7 +2504,7 @@ class PublicChatService:
                 world_snapshot=world_snapshot,
             )
             try:
-                if v2_context is None:
+                if v2_context is None and image is None:
                     next_state, movement_event, state_update_diagnostics = self._apply_joint_movement(
                         next_state, request, {**result, "answer": answer},
                     )
@@ -2822,6 +2844,9 @@ class PublicChatService:
         if rejected_adjustments:
             diagnostics["rejected_adjustments"] = rejected_adjustments
         request_health = self.repository.request_health()
+        error = _public_error_payload(request.request_id, code, error_stage)
+        if provider.kind == "relay" and code == "provider_invalid_response":
+            error["retryable"] = False
         return {
             "request_id": str(request.request_id),
             "character_id": request.character_id,
@@ -2845,11 +2870,7 @@ class PublicChatService:
             "movement_status": {"status": "state_unchanged"},
             "response_adjustments": response_adjustments or [],
             "terminal_error": code,
-            "error": _public_error_payload(
-                request.request_id,
-                code,
-                error_stage,
-            ),
+            "error": error,
             "diagnostics": diagnostics,
         }
 

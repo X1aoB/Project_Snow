@@ -1,12 +1,12 @@
 /* B 区与外区共用同一套比例。房间按钮和矢量建筑使用同一组坐标。 */
-dialog.sheet.wide.map-sheet { width: min(1070px, calc(100vw - 42px)); max-height: min(92dvh, 940px); }
+dialog.sheet.wide.map-sheet { width: min(1070px, calc(100vw - 42px)); max-height: min(92vh, 940px); max-height: min(92dvh, 940px); }
 dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw - 42px)); }
 .map-sheet .sheet-body { padding-top: 10px; }
 .campus { display: grid; grid-template-columns: minmax(0, 1fr) clamp(238px, 24vw, 288px); gap: 14px 18px; }
 .plan-nav, .floor-tabs, .floor-tabs button, .base-legend, .base-legend span, .base-inspector header, .room-landscape { display: flex; align-items: center; }
-.plan-nav { grid-column: 1/-1; justify-content: space-between; gap: 8px; }
+.plan-nav { grid-column: 1/-1; align-self: flex-start; justify-content: space-between; gap: 8px; }
 .floor-tabs { gap: 6px; }
-.floor-tabs button { gap: 8px; height: 38px; padding: 0 14px; border-radius: 11px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
+.floor-tabs button { gap: 8px; height: 40px; padding: 0 14px; border-radius: 11px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
 .floor-tabs button span { font: 600 12px/1.4 ui-monospace, monospace; }
 .floor-tabs [aria-pressed="true"] { color: var(--sky-ink); }
 .floor-tabs [aria-pressed="true"]::before { background: var(--sky-soft); border: 1px solid var(--sky-line); box-shadow: none; }
@@ -117,7 +117,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 .vacant-summary .detail { opacity: .82; }
 .vacant-times { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .vacant-times small { grid-column: 1/-1; font-size: 12px; }
-.vacant-times button { font-size: 13px; min-height: 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--sky-ink); }
+.vacant-times button { font-size: 13px; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--sky-ink); }
 .vacant-times button:is(:hover,:focus-visible) { background: var(--sky-soft); border-color: var(--sky-ink); }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-motion-level=auto] .vacant-summary .detail { animation: room-detail .31s ease-out; transform-origin: center; }
@@ -152,7 +152,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 @media (max-width: 820px) {
   dialog.sheet.wide.map-sheet, dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: 100%; }
   /* Keep the floor under the user's finger when the room has a shorter visitor list. */
-  dialog.sheet.wide.map-sheet[data-map-mode="people"] { height: min(92dvh, 940px); }
+  dialog.sheet.wide.map-sheet[data-map-mode="people"] { height: min(92vh, 940px); height: min(92dvh, 940px); }
   .map-sheet .sheet-body { gap: 10px; padding: 8px 14px 18px; }
   .map-sheet[data-map-mode=people] .sheet-body { gap: 8px; padding-block: 4px 10px; }
   .map-sheet .campus { flex: 1 0 auto; grid-template-rows: auto auto 1fr; }
@@ -169,7 +169,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
   .base-legend { margin-top: 6px; }
   .base-visitors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
   .vacant-room { gap: 8px; overflow: visible; }
-  .vacant-summary { flex-direction: row; justify-content: start; gap: 10px; }
+  .vacant-summary { flex-direction: row; justify-content: flex-start; gap: 10px; }
   .vacant-summary svg { width: 58px; }
   .vacant-times { grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); }
   .vacant-times small { display: none; }
@@ -194,42 +194,47 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 
 /* Keep the chosen room and its first visitor together, even on a short phone. */
 @media (max-width: 559px), (min-height: 601px) and (orientation: portrait) and (max-width: 820px) {
-  .base-inspector:has(.room-landscape) {
+  .base-inspector[data-links] {
     display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto 1fr; padding-top: 6px; gap: 3px;
   }
-  .base-inspector:has(.room-landscape) :is(.base-visitors, .vacant-room) { grid-column: 1/-1; }
+  .base-inspector[data-links] :is(.base-visitors, .vacant-room) { grid-column: 1/-1; }
   .base-inspector .room-landscape { border: 0; padding-block: 0; }
   .base-inspector header { justify-content: flex-start; gap: 10px; }
 }
 @media (max-width: 374px) {
   .room-landscape { gap: 8px; padding-inline: 2px; }
-  .room-landscape:has(.link + .link) .i { display: none; }
+  .base-inspector:is([data-links="2"], [data-links="3"]) .room-landscape .i { display: none; }
   .base-inspector header { gap: 6px; }
   .base-inspector header span { font-size: 12px; }
 }
 @media (max-width: 820px) and (max-height: 780px), (max-height: 600px) {
-  dialog.sheet.wide.map-sheet[data-map-mode=people] { height: 97dvh; max-height: 97dvh; }
+  dialog.sheet.wide.map-sheet[data-map-mode=people] { height: 97vh; height: 97dvh; max-height: 97vh; max-height: 97dvh; }
   .map-sheet[data-map-mode=people] .sheet-head { padding: 7px 12px 0 16px; align-items: center; }
   .map-sheet[data-map-mode=people] .sheet-head p { display: none; }
   .map-sheet[data-map-mode=people] .sheet-head h2 { font-size: 18px; }
 }
 @media (max-width: 559px) and (max-height: 700px) {
   .map-sheet[data-map-mode=people] .sheet-body, .map-sheet .campus { gap: 6px; }
-  .base-plan { aspect-ratio: 1.18; min-height: 250px; max-height: max(275px, 97dvh - 320px); }
+  .base-plan { aspect-ratio: 1.18; min-height: 250px; max-height: max(275px, 97vh - 320px); max-height: max(275px, 97dvh - 320px); }
   .base-plan[data-floor=annex] { aspect-ratio: 1.1; min-height: 292px; }
   .base-legend { margin-top: 3px; }
   .base-visitors .person { padding-block: 6px; min-height: 52px; }
 }
+/* The oldest engine widens a box when its minimum height asks for more than its shape allows. Name the height there. */
+@media (max-width: 349px) and (max-height: 700px) {
+  .base-plan { aspect-ratio: auto; height: max(250px, calc((100vw - 28px) / 1.18)); }
+  .base-plan[data-floor=annex] { aspect-ratio: auto; height: 292px; }
+}
 /* The encounter card shares this sheet with the first visitor on short phones. */
 @media (max-width: 559px) and (max-height: 620px) {
-  dialog.sheet.wide.map-sheet[data-map-mode=people]:has(.zone-open) {
-    height: 100dvh; max-height: 100dvh; border-radius: 0;
+  dialog.sheet.wide.map-sheet[data-map-mode=people][data-event] {
+    height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; border-radius: 0;
     padding-top: env(safe-area-inset-top, 0px);
   }
-  .map-sheet[data-map-mode=people]:has(.zone-open) .sheet-head { padding-top: 3px; }
-  .campus:has(.zone-open) .base-plan[data-floor=main] {
+  .map-sheet[data-map-mode=people][data-event] .sheet-head { padding-top: 3px; }
+  .map-sheet[data-event] .base-plan[data-floor=main] {
     min-height: 226px;
-    max-height: clamp(226px, 100dvh - 328px - var(--safe-b, 0px), 275px);
+    max-height: clamp(226px, 100 * var(--viewport-unit, 1vh) - 328px - var(--safe-b, 0px), 275px);
   }
 }
 /* Landscape phones use the split view, with an independently scrollable roster. */
@@ -238,8 +243,8 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
   .map-sheet[data-map-mode=people] .sheet-body { padding: 4px 14px 10px; gap: 8px; }
   .map-sheet[data-map-mode=people] .sheet-body > .seg { width: 156px; }
   .map-sheet[data-map-mode=people] .sheet-body > .seg button { padding-inline: 8px; flex: 1; }
-  .map-sheet .seg + .campus .plan-nav { margin: -44px 0 0 169px; }
-  .map-sheet .campus { flex: 0 0 auto; gap: 8px 12px; grid-template-columns: clamp(292px, 144dvh - 178px - var(--safe-b) * 1.44, 61%) minmax(0,1fr); grid-template-rows: auto 1fr; }
+  .map-sheet .seg + .campus .plan-nav { margin: -48px 0 0 169px; }
+  .map-sheet .campus { flex: 0 0 auto; gap: 8px 12px; grid-template-columns: clamp(292px, 144 * var(--viewport-unit, 1vh) - 178px - var(--safe-b) * 1.44, 61%) minmax(0,1fr); grid-template-rows: auto 1fr; }
   .floor-tabs button { gap: 5px; padding-inline: 8px; }
   .plan-nav .field { width: min(43%, 288px); }
   .base-plan { min-height: 246px; }
@@ -254,10 +259,10 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
   .vacant-room { overflow: auto; }
 }
 @media (min-width: 560px) and (max-height: 450px) {
-  dialog.sheet.wide.map-sheet[data-map-mode=people] { width: min(100%, 1040px); height: 100dvh; max-height: 100dvh; padding-bottom: var(--safe-b); border-radius: 0; }
+  dialog.sheet.wide.map-sheet[data-map-mode=people] { width: min(100%, 1040px); height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; padding-bottom: var(--safe-b); border-radius: 0; }
   .map-sheet[data-map-mode=people] .sheet-head { padding-top: 2px; }
   .base-plan, .base-plan[data-floor=annex] {
-    min-height: 200px; max-height: calc(100dvh - 126px - var(--safe-b));
+    min-height: 200px; max-height: calc(100 * var(--viewport-unit, 1vh) - 126px - var(--safe-b));
   }
   .map-sheet[data-map-mode=people] .sheet-body { padding-block: 1px 5px; }
   .map-sheet[data-map-mode=people] .sheet-head, .map-sheet[data-map-mode=people] .sheet-body {
@@ -265,7 +270,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
   }
 }
 @media (min-width: 821px) and (min-height: 601px) and (max-height: 774px) {
-  dialog.sheet.wide.map-sheet[data-map-mode=people] { width: min(1070px, 100vw - 42px, 132dvh + 70px); }
+  dialog.sheet.wide.map-sheet[data-map-mode=people] { width: min(1070px, 100vw - 42px, 132vh + 70px); width: min(1070px, 100vw - 42px, 132dvh + 70px); }
 }
 @media (max-height: 700px) {
   @container (max-width: 550px) {
@@ -314,9 +319,11 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 .room-tint.ready { opacity:1; }
 .room-tint img { object-fit:cover; transition:transform .4s cubic-bezier(.17,.8,.2,1); }
 .room-tint::after { content:""; background:linear-gradient(110deg,rgba(12,33,55,.9),rgba(13,42,68,.52) 52%,rgba(22,61,94,.06)); }
-.base-zone:has(.room-tint.ready) .room-name { color:white; text-shadow:0 1px 4px #07192cba; }
+.room-tint.ready~.room-name { color:white; text-shadow:0 1px 4px #07192cba; }
 .base-zone .room-tint.ready~.room-name small { color:#c6eaff; }
 .base-zone[aria-pressed=true] .room-tint.ready~.room-name small { color:#ffe095; }
+/* The photo is dark in both tones, so the faces and the count on it keep their light rim. */
+.room-tint.ready~.room-faces { --surface:#f3f8fd; --sky-ink:#155fa6; --rdv-ink:#8a5200; }
 .base-zone[aria-pressed=true] .room-tint.ready::after { box-shadow:inset 0 0 0 3px #ffce66; }
 .base-zone[aria-pressed=true] .room-tint { clip-path:none; border-radius:6px; }
 .base-legend .i.solid { width:14px; height:14px; color:var(--rdv-ink); }
@@ -325,7 +332,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 .plan-nav .map-locate { justify-content:flex-start; color:var(--ink-2); padding-left:12px; }
 .map-locate span { max-width:80%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
 .map-locate::after { margin-left:auto; }
-.map-lookup .sheet-body { max-height:78dvh; }
+.map-lookup .sheet-body { max-height:78vh; max-height:78dvh; scroll-padding-top:60px; }
 .map-lookup .field { flex:none; position:sticky; top:0; z-index:2; background:var(--surface); }
 .map-roster { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr)); gap:6px; }
 .map-roster .person { display:flex; padding:9px 12px; text-align:left; align-items:center; gap:10px; border-radius:13px; background:var(--surface-2); }
@@ -356,7 +363,7 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
   .base-zone[aria-pressed=true] .room-tint.ready::after { box-shadow:inset 0 0 0 2px #ffce66; }
 }
 @media (max-width:820px) {
-  .base-inspector:has(.zone-open) { grid-template-rows:auto auto 1fr; }
+  .base-inspector[data-event] { grid-template-rows:auto auto 1fr; }
   .base-legend { gap:10px; }
   .map-visitor .ib { width:40px; height:40px; }
 }
@@ -369,13 +376,36 @@ dialog.sheet.wide.map-sheet[data-map-mode="art"] { width: min(740px, calc(100vw 
 .room-landscape .map-date { color:var(--rdv-ink); }
 .map-lookup .sheet-head h2 { overflow-wrap:anywhere; }
 @media (max-width: 480px) {
-  .room-landscape:has(.map-date) { gap:9px; padding-inline:2px; }
-  .room-landscape:has(.link:nth-child(3)) .i { display:none; }
-  .base-inspector:has(.room-landscape .link:nth-child(3)) header span { display:none; }
+  .base-inspector[data-date] .room-landscape { gap:9px; padding-inline:2px; }
+  .base-inspector[data-links="3"] .room-landscape .i { display:none; }
+  .base-inspector[data-links="3"] header span { display:none; }
 }
 @media (max-width: 374px) {
-  .base-inspector:has(.map-date) header { padding:0; gap:4px; }
-  .base-inspector:has(.map-date) header h3 { font-size:14px; }
-  .room-landscape:has(.map-date) { padding-inline:0; gap:8px; }
-  .base-inspector:has(.map-date) header small { display:none; }
+  .base-inspector[data-date] header { padding:0; gap:4px; }
+  .base-inspector[data-date] header h3 { font-size:14px; }
+  .base-inspector[data-date] .room-landscape { padding-inline:0; gap:8px; }
+  .base-inspector[data-date] header small { display:none; }
+}
+
+@supports not (color: color-mix(in srgb, black, white)) {
+  .base-plan { --wall: var(--sky-line); --quiet: var(--line-2); --panel: var(--surface); --room-top: var(--sky-soft); --room-edge: var(--line-2); }
+}
+/* WebView 91 has no container units. Keep labels and the first visitor
+   within the room, including in a compact landscape map. */
+@supports not (width: 1cqw) {
+  .base-zone { align-items:center; justify-content:center; padding:0; gap:3px; }
+  .base-zone .room-name { align-items:center; gap:2px; }
+  .base-zone .room-name b { font-size:clamp(11px, 3.25vw, 14px); }
+  .room-name small, .base-inspector header small { font:600 10px/1.2 ui-monospace, monospace; }
+  .room-count { margin-left:3px; font:700 11px/1.5 ui-monospace, monospace; }
+  .room-pin .portrait { width:clamp(20px, min(6.5vw, 7vh), 30px); }
+  .room-pin:not(:first-child) { display:none; }
+  .base-zone[data-room=corridor] { gap:4px; }
+  @media (max-width:460px), (max-height:480px) {
+    .base-zone .room-name small, [data-room="generic"] .room-pin { display:none; }
+    .base-zone[data-room=lounge] { flex-direction:row; }
+    .base-zone .zone-event { width:12px; height:12px; top:2px; right:2px; box-shadow:none; }
+    .base-zone .zone-event .i { width:10px; height:10px; }
+    .base-zone[data-room=generic] .room-name b { font-size:12px; }
+  }
 }

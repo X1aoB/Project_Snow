@@ -1,4 +1,5 @@
 // 接通线路背后的请求：换凭证、拿型号、断开。界面在 connect.js 和 pages.js。
+import { h, sheet } from "/ui/dom.js";
 import { humanToken } from "/ui/turnstile.js";
 import { revokeBeforeIssue, revokeCredential } from "/modules/credential-retention.js";
 
@@ -8,31 +9,67 @@ export const KEEP = [["tab", "只这一次"], ["2h", "2 小时"], ["24h", "1 天
 export const initialTerm = (policy, signedIn) => signedIn && policy?.options.includes("30d") ? "30d" : policy?.options.includes("7d") ? "7d" : "tab";
 export const providerName = (host, id) => NAMES[id] || host.state.config?.providers?.find(item => item.provider_id === id)?.display_name || id;
 
+// Help with an existing key inside the app. No navigation, credentials or
+// dismissal of a form underneath the guide, including an unsaved relay draft.
+export function lineHelp(host, id, mode = "chat") {
+  const provider = providerName(host, id) || "服务商";
+  const quota = mode === "quota", voice = mode === "voice";
+  const guide = sheet({
+    title: quota ? "检查线路额度" : "找到已有的 API Key",
+    note: quota ? "已停止这次发送。小吉终端不会自动重发。" : provider,
+    body: (quota ? [
+      "在服务商账号里查看可用额度和所选模型的用量限制。有多个项目时，请核对这条线路使用的 Key 属于哪个项目。",
+      "恢复额度后再手动重试。也可以返回对话，选择「换一条线路」。"
+    ] : [
+      "在" + provider + "的控制台里找到「API Key」或「密钥管理」。部分服务商只在创建时显示完整密钥，这时请使用自己保存的副本。",
+      voice ? "请用已开通合成服务的北京地域 Key。返回后粘贴到「百炼 API Key」栏，选择保存时间。"
+        : "把这个服务商的密钥粘贴到「API Key」栏，接通后选择聊天模型。中转站提供的 Key 需改用中转站入口。",
+      "请勿把密钥发到聊天、动态或反馈里。"
+    ]).map(text => h("p", {}, text)),
+    foot: [h("button.btn.primary", { onclick: () => guide.close() }, quota ? "返回对话" : "返回填写")]
+  });
+}
+
 export function phoneLetters(host) {
   const config = host.state.config;
   return host.phoneLetters && window.top === window && window.SnowPhone?.letterWorker !== true &&
     config?.accounts?.enabled && config.proactive_messages?.enabled && config.proactive_messages.letters?.enabled &&
     !config.offline_preview && !config.local_connected && !config.simulated_review;
 }
+export function localPhone(host) {
+  return phoneLetters(host) && window.SnowPhone?.accountLetters === true &&
+    window.SnowPhone.localLetterConsent === true;
+}
+export function localPhoneReady(host) {
+  return localPhone(host) && host.state.config.proactive_messages.letters.local_notice_version === "phone-local-cost-1";
+}
 export function hostedPhone(host) {
   const feature = host.state.config?.proactive_messages?.letters?.hosted;
-  return phoneLetters(host) && feature?.enabled === true && feature.notice_version === "phone-letter-cost-1" && feature.duration === "2h";
+  return !host.background && phoneLetters(host) && window.SnowPhone?.accountLetters !== true && feature?.enabled === true && feature.notice_version === "phone-letter-cost-1" && feature.duration === "2h";
 }
+
+// Match the server recommendation rule, including older servers that may
+// return an online variant as the default or sort it first.
+export const mayUseSearch = name => /(?:^|[-_./:+])(?:online|web[-_]?search|search|deep[-_]?research|sonar)(?=$|[-_./:+\d])|联网|搜索/i.test(name);
 
 /** The model list of the line in use. Nothing here is billed. */
 export async function listModels(host, signal) {
   const { provider, credential } = host.state;
   const found = await host.api("/byok/models", { method: "POST", signal, timeoutMs: 30000, body: JSON.stringify({ provider, credential, request_id: host.newId() }) });
-  if (credential !== host.state.credential) throw Error("credential_invalid");
+  if (credential !== host.state.credential || provider !== host.state.provider) throw Error("credential_invalid");
   const offered = found.chat_models || found.model_details?.filter(d => d.kind === "chat").map(d => d.id) || found.models || [];
   const models = offered.filter(validChatModel);
   const suggested = found.recommended_chat ?? found.default_model;
-  return { ...found, models, default_model: models.includes(suggested) ? suggested : models[0] || "" };
+  const verified = Array.isArray(found.image_input_models) ? new Set(found.image_input_models) : new Set();
+  host.state.listedModels = models;
+  host.state.imageInputModels = models.filter(name => verified.has(name));
+  return { ...found, models, image_input_models: host.state.imageInputModels,
+    default_model: models.includes(suggested) && !mayUseSearch(suggested) ? suggested : models.find(name => !mayUseSearch(name)) || "" };
 }
 
 // Protect manual relay input and servers that predate chat_models.
 export function validChatModel(name) {
-  return typeof name === "string" && name.trim().length > 0 && name.length <= 200 && !/[\u0000-\u001f\u007f]/.test(name) &&
+  return typeof name === "string" && name.trim().length > 0 && name.length <= 400 && Array.from(name).length <= 200 && !/[\u0000-\u001f\u007f]/.test(name) &&
     !/(?:embedding|rerank|whisper|transcri|speech|realtime|audio|image|dall-e|moderation|cosyvoice|paraformer|vocoder|cogview|cogvideo|(?:^|[-_./:])(?:tts|asr|stt|voice|speaker|funasr|ocr|video|imagen|veo|sora|wanx?|flux|mt|translate|translation|math|guard(?:rail)?|computer-use|music|search|code|coder|codex|safety|deep-?research|avatar|lip-sync|i2v|t2v|t2i|i2i|robotics|vidu|ranker|moderator|livetranslate|canvas|midjourney|imagine)(?=$|[-_./:\d]|flash|turbo|plus|instruct|lite|pro))/i.test(name);
 }
 
@@ -40,6 +77,13 @@ export function validChatModel(name) {
 export async function openLine(host, { provider, key, base = "", retention = "tab", account = false, hosting = "" }, { signal, container }) {
   const { state } = host, replacing = state.credentialRetention !== "tab" && !account, policy = host.retentionPolicy();
   const keep = policy?.options.includes(retention) ? retention : "tab";
+  if (!account && state.credential.startsWith(host.constants.ACCOUNT_LINE) && host.background) {
+    const previous = state.credential, session = state.account?.session_id;
+    signal.throwIfAborted();
+    try { await host.background.set(false); } catch { throw Error("hosted_stop_failed"); }
+    signal.throwIfAborted();
+    if (session !== state.account?.session_id || previous !== state.credential) throw Error("record_session_changed");
+  }
   if (!account && state.credential.startsWith(host.constants.ACCOUNT_LINE) && hostedPhone(host)) {
     const session = state.account?.session_id, previous = state.credential;
     const { stopHosted } = await import("/modules/hosted-phone.mjs");
@@ -72,6 +116,7 @@ export async function useModel(host, model) {
   if (!validChatModel(model)) throw Error("model_not_chat");
   const { state } = host;
   if (state.credential.startsWith(host.constants.ACCOUNT_LINE)) {
+    if (Array.from(model).length > 160) throw Error("hosted_model_too_long");
     const { line } = await host.v2("/account/line", { method: "POST", body: JSON.stringify({ action: "model", model }) });
     state.account = { ...state.account, line };
   }

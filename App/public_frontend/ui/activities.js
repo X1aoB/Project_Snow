@@ -1,5 +1,5 @@
 import { h, icon, sheet, loadStyles, toast, ask, dayLabel, clock } from "/ui/dom.js";
-import { saveFile } from "/ui/parts.js";
+import { empty, saveFile } from "/ui/parts.js";
 import { active, ensureBook, session, writeBook } from "/modules/activity-journal.js";
 import { action, back, landscape, lineNodes, nameOf, nearby, person, quiet, slot } from "/ui/activity-parts.js";
 import { gameMessage } from "/ui/activity-chat.js";
@@ -120,7 +120,7 @@ function notebook(ctx, filter) {
       rows.length ? h("div.play-shelf", {}, visible.map(item => h("button.play-row", { onclick: () => card(ctx, item, filter) },
         icon(stories ? "book" : item.place ? "pin" : "users"), h("span", {}, h("b", {}, item.title),
           h("small", {}, dayLabel(item.at) + " · " + item.people.map(ctx.name).join("、"))), icon("chev")))) :
-        quiet(stories ? "一起接完故事，就可以在这里翻阅。" : "这里还没有记录。"),
+        stories ? empty("book", "还没有故事", "一起接完故事，就可以在这里翻阅。") : empty("book", "这里还没有记录", "一起逛过、玩过的事会收在这里。"),
       rows.length > 3 && h("button.btn.soft", { "aria-expanded": String(expanded), onclick: () => {
         ctx.openShelf = expanded ? "" : filter;
         notebook(ctx, filter);

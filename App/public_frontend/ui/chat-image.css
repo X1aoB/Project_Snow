@@ -1,0 +1,32 @@
+/* 待发送的图片。只有线路支持识图时才加载。 */
+.photo-preview { display:flex; background:var(--surface-2); border:1px solid var(--line);
+  padding:6px 8px; border-radius:16px; align-items:center; gap:10px; margin:0 0 6px; min-width:0; }
+.photo-preview>div { display:grid; flex:auto; font-size:13px; gap:2px; text-align:left; min-width:0; }
+.photo-preview small { color:var(--ink-2); font-size:12px; line-height:1.4; }
+.photo-expand { flex:none; padding:0; width:48px; height:48px; background:var(--surface);
+  border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.photo-expand img, .picture-sheet .sheet-body img { display:block; width:100%; object-fit:contain; }
+.photo-expand img { height:100%; }
+.picture-sheet .sheet-body img { max-height:60vh; max-height:60dvh; }
+.photo-preview .ib { flex:none; min-width:40px; min-height:40px; }
+.photo-input { color:var(--ink-2); }
+.photo-input img { display:none; }
+/* Keep an attached picture accessible without taking another line from the stage. */
+.app[data-keyboard="open"] .photo-preview { display:none; }
+.app[data-keyboard="open"] .photo-input.has-picture {
+  border-color:var(--sky-a); border-radius:12px; padding:2px; background:var(--sky-soft);
+}
+.app[data-keyboard="open"] .photo-input.has-picture .i { display:none; }
+.app[data-keyboard="open"] .photo-input.has-picture img {
+  display:block; object-fit:contain; width:100%; height:100%; border-radius:9px;
+}
+@media (max-width:420px) {
+  .composer.photos-available .composer-row { gap:4px; }
+  .photos-available #toggle-voice-ask { width:40px; padding:0; }
+  .photos-available #toggle-voice-ask span { display:block; width:2em; white-space:normal; line-height:1.25; }
+  .photos-available #toggle-voice-ask .i { display:none; }
+  .photos-available #message-input { min-width:0; padding-inline:8px; }
+  .photos-available #send-message { width:40px; padding-inline:0; }
+  .photos-available #send-message span { display:none; }
+  .photos-available #send-message .i { display:block; }
+}

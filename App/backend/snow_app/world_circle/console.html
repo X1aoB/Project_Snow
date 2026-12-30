@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>世界圈审核 · 小吉终端私有管理</title>
+  <link rel="stylesheet" href="console.css">
+  <script src="console.js" defer></script>
+</head>
+<body>
+  <main class="world-review">
+    <header class="review-head">
+      <div>
+        <h1>世界圈审核</h1>
+        <p>小吉终端 · 私有管理 <span id="left"></span></p>
+      </div>
+      <nav class="review-tools" hidden aria-label="案件">
+        <label><span>审核队列</span>
+          <select id="state">
+            <option value="pending">待处理的举报</option>
+            <option value="appealing">待处理的申诉</option>
+            <option value="removed">已下架</option>
+            <option value="upheld">维持原处理</option>
+            <option value="restored">申诉成功</option>
+            <option value="dismissed">已保留</option>
+          </select>
+        </label>
+        <button id="refresh" type="button">刷新</button>
+        <button id="leave" type="button">退出审核</button>
+      </nav>
+    </header>
+    <form class="review-login" autocomplete="off">
+      <label><span id="credential-name">管理令牌</span> <input id="token" type="password" required autocomplete="off" spellcheck="false" maxlength="512"></label>
+      <button data-weight="main">打开审核队列</button>
+      <p id="instructions">令牌只在本页使用。离开时请退出审核。</p>
+    </form>
+    <p id="note" role="status" aria-live="polite"></p>
+    <section class="review-list" aria-label="案件列表"></section>
+    <button id="more" type="button" hidden>下一页</button>
+  </main>
+</body>
+</html>

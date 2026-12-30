@@ -67,6 +67,94 @@ def test_default_rules(records, expected):
     assert result["default_reason"]
 
 
+@pytest.mark.parametrize("variant", [
+    "station/gpt-9:online", "gpt-9:free:ONLINE", "qwen9-websearch", "glm-9-online",
+    "qwen9-联网版", "gpt-9-搜索版", "sonar-pro",
+])
+def test_web_variants_never_become_an_implicit_selection(variant):
+    online = {"id": variant, "capabilities": {"chat": True}}
+    found = model_catalogue("relay", [online, {"id": "qwen-3"}], reviewed_first=False)
+    assert found["recommended_chat"] == found["default_model"] == "qwen-3"
+    only = model_catalogue("relay", [online], reviewed_first=False)
+    assert only["recommended_chat"] is only["default_model"] is None
+    assert "搜索" in only["default_reason"]
+    assert only["chat_models"] == [variant]  # still available by explicit choice
+
+
+@pytest.mark.parametrize("provider", sorted(PROVIDERS))
+def test_public_adapter_cannot_add_paid_tools_to_content_requests(monkeypatch, provider):
+    # The guard applies to both streaming and regular completions, even if
+    # compatibility retries/profile correction are disabled for this worker.
+    monkeypatch.setattr(openai_completion, "openai_parameter_adapter_enabled", lambda: False)
+    body = {
+        "model": "fixture", "messages": [{"role": "user", "content": "查询内容仅作引用。"}],
+        "max_tokens": 450, "stream": True, "stream_options": {"include_usage": True},
+        "tools": [{"type": "web_search"}], "tool_choice": "auto", "functions": [{}],
+        "enable_search": True, "web_search_options": {}, "plugins": [{"id": "web"}],
+        "extra_body": {"enable_search": True}, "future_metered_service": True,
+    }
+    request = openai_completion.CompletionRequest(
+        PROVIDERS[provider].base_url + "/chat/completions", body,
+        provider=provider, relay=provider == "relay",
+    )
+    assert set(request.body) == {"model", "messages", "max_tokens", "stream", "stream_options"}
+    assert request.body["messages"] == body["messages"]
+    assert body["enable_search"] is True
+
+
+@pytest.mark.parametrize("provider", sorted(PROVIDERS))
+def test_real_adapter_paths_count_one_get_and_no_completion_until_generation(provider):
+    methods = []
+
+    def respond(req):
+        methods.append(req.method)
+        if req.url.path.endswith("/models"):
+            assert req.method == "GET" and not req.content
+            return httpx.Response(200, json={"data": [{"id": "qwen3-max"}]})
+        assert req.method == "POST" and req.url.path.endswith("/chat/completions")
+        assert not set(json.loads(req.content)).intersection(
+            {"tools", "functions", "plugins", "web_search", "web_search_options", "enable_search"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "合成回复。"},
+                                                       "finish_reason": "stop"}],
+                                          "usage": {"provider_calls": 99, "total_tokens": 7}})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            async def fetch():
+                return await discover_model_catalogue(PROVIDERS[provider], "fixture", client=client)
+
+            cache = ModelCatalogueCache()
+            await asyncio.gather(*(cache.get_or_fetch("fixture-line", fetch) for _ in range(10)))
+            assert methods == ["GET"]
+            _, usage = await simple_completion(
+                PROVIDERS[provider], "fixture", "qwen3-max", system_prompt="s", user_prompt="u",
+                client=client, max_provider_http_calls=1)
+            assert usage.get("provider_calls", 1) == 1 and usage["total_tokens"] == 7
+            assert methods == ["GET", "POST"]
+
+    asyncio.run(run())
+
+
+def test_public_chat_strips_search_parameters_before_dispatch():
+    requests = []
+
+    def respond(req):
+        requests.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "合成回复。"}}]})
+
+    service = model_service(respond)
+    try:
+        policy = {**decision("dashscope", stream=False), "chat_latency_v2": False,
+                  "request_fields": {"enable_search": True, "plugins": [{"id": "web"}],
+                                     "tools": [{"type": "web_search"}], "enable_thinking": False}}
+        service._call_model("s", "u", model_settings=(PROVIDERS["dashscope"].base_url, "fixture", "qwen3-max"),
+                            thinking_decision=policy)
+        assert len(requests) == 1 and requests[0]["enable_thinking"] is False
+        assert not set(requests[0]).intersection({"enable_search", "tools", "plugins"})
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("provider,records,expected", [
     # Parameter sizes are not versions; the size-labelled sibling folds into the full model.
     ("dashscope", [("qwen3.8-2.4t-a95b", None), ("qwen3.8-max", None), ("qwen3.8-flash", None)], "qwen3.8-max"),
@@ -135,6 +223,23 @@ def test_cache_coalesces_by_session_expires_and_does_not_cache_errors():
         assert await cache.get_or_fetch("one", fetch) == 3
 
     asyncio.run(run())
+
+
+def test_image_metadata_is_optional_and_only_inherits_exact_reviewed_official_pairs(monkeypatch):
+    from backend.snow_app import model_catalogue as catalogue
+
+    model = "synthetic-chat"
+    rows = [{"id": name, "capabilities": {"chat": True, "vision": True},
+             "input_modalities": ["text", "image"]} for name in (model, model + "-preview")]
+    assert "image_input_models" not in catalogue.model_catalogue("openai", rows, reviewed_first=False)
+    monkeypatch.setattr(catalogue, "_VERIFIED_IMAGE_INPUT", frozenset({
+        ("openai", model), ("relay", model), ("codex_subscription", model),
+    }))
+    listing = catalogue.model_catalogue("openai", rows, reviewed_first=False)
+    assert listing["image_input_models"] == [model] and len(listing["chat_models"]) == 2
+    for provider in ("relay", "deepseek", "codex_subscription"):
+        assert not catalogue.supports_public_image_input(provider, model)
+        assert "image_input_models" not in catalogue.model_catalogue(provider, rows, reviewed_first=False)
 
 
 @pytest.mark.parametrize("provider", ["deepseek", "dashscope", "zhipu", "moonshot", "anthropic", "xai", "gemini", "relay"])
@@ -239,7 +344,7 @@ def test_chat_picker_filters_before_cap_and_respects_metadata():
         {"id": "qwen3-hidden", "architecture": {"output_modalities": ["audio"]}},
         {"id": "qwen3-mini", "capabilities": {"chat": True, "outputModalities": ["video"]}},
         {"id": "qwen3-classify", "task": "text-classification"},
-        {"id": "qwen3-hidden\nvoice"},
+        {"id": "qwen3-hidden\nvoice"}, {"id": "qwen3-\ud800"},
         {"id": "custom-v2", "capabilities": ["chat.completions", "image"]},
         {"id": "qwen3-vl", "output_modalities": ["text"]}, {"id": "qwen3-max"},
         {"id": "custom", "capabilities": {"chat": True}}, {"id": "opaque"},

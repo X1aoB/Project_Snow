@@ -83,12 +83,18 @@ def gateway(root, sticker=FIXTURE, *, handoff=None, rendered=None, responses=Non
             if handoff and self.path.startswith("/_owner/"):
                 handoff(self)
                 return
+            body = (responses or {}).get(self.path, b'{"status":"ok","version":"2.0.0"}')
+            if callable(body):
+                body(self)
+                return
             self.send_response(404 if self.path.startswith("/missing.") else 200)
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write((responses or {}).get(self.path, b'{"status":"ok","version":"2.0.0"}'))
+            if self.command != "HEAD":
+                self.wfile.write(body)
 
+        do_HEAD = do_GET
         do_POST = do_GET
 
     with socket() as sock:
@@ -157,11 +163,14 @@ compose() { printf '%s' "$*"; return "$fail"; }
                           cwd=tmp_path, text=True, capture_output=True, timeout=10)
 
 
-@pytest.mark.parametrize("formal", [False, True])
+@pytest.mark.parametrize("formal,installers_210", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("audience", list(release_access.Audience))
-def test_overlay_promotion_checks_the_actual_audience(tmp_path, monkeypatch, formal, audience):
+def test_overlay_promotion_checks_the_actual_audience(
+    tmp_path, monkeypatch, formal, installers_210, audience
+):
     monkeypatch.setattr(owner_access, "STICKER_DIGEST", sha256(FIXTURE).hexdigest())
-    files = release_access.render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=formal)
+    files = release_access.render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=formal,
+                                  installers_210=installers_210)
     mode = smoke_audience.identify(files)
     assert mode == audience.value
     result = smoke_arguments(tmp_path, mode, mode, legacy=1)

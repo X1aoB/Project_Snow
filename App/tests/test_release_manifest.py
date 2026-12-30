@@ -16,7 +16,7 @@ class ReleaseManifestTests(TestCase):
         for filename in ("public.env.example", "public_frontend_release.json"):
             def changed(path, *args, **kwargs):
                 text = read(path, *args, **kwargs)
-                return text.replace("2.0.0", "2.0.1") if path.name == filename else text
+                return text.replace("2.1.0", "2.1.1") if path.name == filename else text
             with patch.object(Path, "read_text", changed), self.assertRaisesRegex(ValueError, "frozen"):
                 read_public_versions(Path(__file__).resolve().parents[1])
 
@@ -37,7 +37,7 @@ class ReleaseManifestTests(TestCase):
         binding.assert_called_once_with(app_root, commit_sha="a" * 40, frontend_bundle=None)
         self.assertEqual(manifest["frontend"], frontend)
         self.assertEqual(manifest["schema_version"], "project-snow-release-1")
-        self.assertEqual(manifest["app_version"], "2.0.0")
+        self.assertEqual(manifest["app_version"], "2.1.0")
         self.assertEqual(manifest["data_version"], "2026.12.01.1")
         self.assertEqual(manifest["media_version"], "2026.10.18.character.webp92.2")
         self.assertEqual(manifest["sticker_version"], "2026.08.19.sticker.1")
@@ -58,7 +58,7 @@ class ReleaseManifestTests(TestCase):
             self.assertRegex(artifact["manifest_sha256"], r"^[0-9a-f]{64}$", kind)
             if kind != "data":
                 self.assertRegex(artifact["checksums_sha256"], r"^[0-9a-f]{64}$", kind)
-        self.assertEqual(manifest["migration_heads"], ["20261216_0020"])
+        self.assertEqual(manifest["migration_heads"], ["20261230_0030"])
         self.assertTrue(manifest["runtime_capabilities"]["request_blocks"])
         self.assertEqual(manifest["application"]["digest"], "sha256:" + "b" * 64)
         self.assertEqual(

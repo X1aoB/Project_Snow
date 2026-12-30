@@ -16,6 +16,7 @@ pytestmark = pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="TEST
 
 @pytest.mark.parametrize("case_name", [
     "test_join_is_zero_model_and_repeat_or_recovery_only_replays",
+    "test_worn_look_is_validated_before_arrival_and_bound_to_recovery",
     "test_concurrent_duplicate_does_not_start_a_second_generation",
     "test_lost_commit_ack_preserves_original_paid_result",
     "test_post_provider_failure_is_terminal_and_never_releases_claim",

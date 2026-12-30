@@ -1,10 +1,37 @@
-/* 面对面和小聚：背景铺满窗口，人站在前面，对白框和输入栏浮在下面。 */
-/* 面对面时的通讯器：消息列表从左边滑出来，点外面或「收起」回到她身边。 */
+/* 面对面和小聚。画面铺满窗口，人站在前面；她的话和输入栏连成底下一块，高度跟着内容走，画面尽量不被挡住。 */
+.app[data-channel="in_person"] {
+  --stage-x: 50%; --stage-w: min(820px, calc(100% - 32px)); --stage-b: calc(16px + var(--safe-b)); --stage-r: 24px;
+  /* 输入栏的真实高度由 app.js 量出来写进 --composer-height，这里只是量到之前的估计。 */
+  --talk-h: 62px;
+  --speech-font: 18px; --speech-lead: 1.65; --speech-lines: 3;
+}
+
+/* ---------- 面对面时的通讯器：消息列表从左边滑出来，点外面或「收起」回到她身边 ---------- */
 .app[data-channel="in_person"].communicator-open > .list { display: flex; position: absolute; z-index: 40; left: 12px; top: 12px; bottom: 12px; width: min(340px, calc(100% - 24px)); border-radius: var(--r-xl); box-shadow: var(--shadow-2); animation: communicator-in .26s cubic-bezier(.2,.7,.2,1) both; }
 .communicator-scrim { position: absolute; inset: 0; z-index: 39; background: rgba(6, 12, 24, .42); animation: scrim-in .2s ease both; } .communicator-scrim[hidden] { display: none; } .app:not([data-channel="in_person"]) .communicator-scrim { display: none; }
 @keyframes communicator-in { from { opacity: 0; transform: translateX(-20px); } } @keyframes scrim-in { from { opacity: 0; } }
 @media (max-width: 820px) { .app[data-channel="in_person"].communicator-open > .list { inset: 0; width: auto; border-radius: 0; padding-top: var(--safe-t); background: var(--surface); } }
-.app[data-channel="in_person"] { --stage-w: min(820px, calc(100% - 32px)); --box-h: clamp(164px, 25dvh, 214px); --talk-h: 62px; --stage-b: calc(18px + var(--safe-b)); }
+
+/* ---------- 夜里的玻璃 ----------
+   傍晚以后画面是暗的。界面用浅色时，浮在画面上的东西也换成深色玻璃，白底会晃眼，也抢了她的光。 */
+:root:is([data-time="dusk"], [data-time="night"], [data-time="late"]) .app[data-channel="in_person"] > :is(.chat-panel, .banners, .afloat) {
+  --bg: #0d1520; --surface: #16212e; --surface-2: #1c2938; --surface-3: #243345; --line: #27374a; --line-2: #3a4f67;
+  --ink: #e8f1fa; --ink-2: #b7c6d6; --muted: #93a5b8; --sky-ink: #6bb7f7; --sky-soft: #1d3550; --sky-line: #2f5d87;
+  --btn-a: #1a67b3; --btn-b: #1d70c1; --danger: #f07f8a; --danger-soft: #3a2229; --ok: #5fd39b;
+  --rdv-ink: #f2c879; --rdv-bg: #33291a; --rdv-line: #5a4522;
+  --glass: rgba(14, 21, 32, .78); --glass-line: rgba(255, 255, 255, .1);
+  --char-ink: color-mix(in oklab, var(--char) 60%, #ffffff); --char-soft: color-mix(in oklab, var(--char) 22%, var(--surface));
+  color: var(--ink); color-scheme: dark;
+}
+@supports not (color: color-mix(in srgb, black, white)) {
+  .arriving { background: var(--bg); }
+  :root:is([data-time="dusk"], [data-time="night"], [data-time="late"]) .app[data-channel="in_person"] > :is(.chat-panel, .banners, .afloat),
+  :root:is([data-time="dusk"], [data-time="night"], [data-time="late"]) .app[data-channel="in_person"] > .chat-panel [data-snow-character] {
+    --char-ink: #6bb7f7; --char-soft: #1d3550; --char-plate: #1a67b3;
+  }
+}
+
+/* ---------- 画面 ---------- */
 .scene-stage { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(180deg, var(--sky-1), var(--sky-2) 60%, var(--sky-3)); }
 .backdrop, .backdrop > img, .backdrop > i, .scene-fade { position: absolute; inset: 0; width: 100%; height: 100%; } .backdrop > img { object-fit: cover; }
 /* 只有一张白天的图时，用颜色把时段调出来 */
@@ -14,8 +41,8 @@
 .tint[data-period="night"] { background: linear-gradient(180deg, rgba(38, 58, 116, .86), rgba(44, 52, 92, .74)); mix-blend-mode: multiply; }
 .tint[data-period="late"] { background: linear-gradient(180deg, rgba(16, 26, 62, .93), rgba(20, 24, 52, .88)); mix-blend-mode: multiply; }
 .tint[data-period="dim"] { background: rgba(6, 12, 30, .42); }
-.scene-fade { z-index: 5; pointer-events: none; background: linear-gradient(180deg, transparent 56%, color-mix(in oklab, var(--bg) 46%, transparent)); }
-.scene-stage { --actor-inset: calc(var(--safe-t) + min(36px, 5dvh)); }
+.scene-fade { z-index: 5; pointer-events: none; background: linear-gradient(180deg, transparent 58%, color-mix(in oklab, var(--bg) 42%, transparent)); }
+.scene-stage { --actor-inset: calc(var(--safe-t) + min(36px, calc(5 * var(--viewport-unit, 1vh)))); }
 .stage-character-art, .stage-character-art-outgoing {
   position: absolute; z-index: 3; left: 50%; width: auto; max-width: none;
   top: calc(var(--actor-inset) + (100% - var(--actor-inset)) * var(--actor-top, 0));
@@ -24,6 +51,8 @@
   transform-origin: calc(100% * var(--actor-anchor-x, .5)) 100%;
   pointer-events: none; user-select: none;
 }
+/* 旧安卓 WebView 没有单独的 translate 属性；动作动画是叠加上去的，不会冲掉这里的位置。 */
+@supports not (translate: 1px) { .stage-character-art, .stage-character-art-outgoing { transform: translateX(calc(-100% * var(--actor-anchor-x, .5))); } }
 .stage-character-art[data-stage-art-transition="incoming"] { z-index: 4; }
 .scene-stage .single-spine { top: var(--actor-inset); }
 :root[data-motion-level="auto"]:not([data-page-hidden="true"]) .stage-character-art { animation: breathe 5.6s ease-in-out infinite; } @keyframes breathe { 50% { scale: 1.006 1.009; } }
@@ -31,44 +60,131 @@
 .arriving { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: blur(10px); text-align: center; } .arriving strong { font-size: 30px; letter-spacing: .06em; } .arriving span { color: var(--ink-2); font-size: 15px; }
 .stage-presence-status { position: absolute; z-index: 9; left: 50%; top: 78px; transform: translateX(-50%); padding: 7px 16px; border-radius: 999px; font-size: 13px; }
 
+/* ---------- 顶上：她是谁、在哪，和几个去处 ---------- */
 .scene-hud { position: absolute; z-index: 10; left: 18px; right: 18px; top: calc(16px + var(--safe-t)); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; } .scene-hud > * { pointer-events: auto; } .hud-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .hud-group:last-child { justify-content: flex-end; flex-wrap: nowrap; }
-.pill { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 15px; border-radius: 999px; font-weight: 600; font-size: 13.5px; text-align: left; white-space: nowrap; } .pill .i { width: 17px; height: 17px; } .pill:has(.portrait) { padding-left: 5px; gap: 9px; } .pill .portrait { width: 32px; height: 32px; } .pill strong, .pill small { display: block; line-height: 1.3; } .pill small { color: var(--ink-2); font-weight: 500; font-size: 12px; } .scene-hud .ib.glass { width: 42px; height: 42px; background: var(--glass); color: var(--ink); } .pill:hover, .scene-hud .ib.glass:hover { background: var(--surface); }
-/* 回看已经在对白框右下角，顶上不再放一个。 */
+.pill { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 15px; border-radius: 999px; font-weight: 600; font-size: 13.5px; text-align: left; white-space: nowrap; } .pill .i { width: 17px; height: 17px; flex: none; } .pill:has(.portrait) { padding-left: 5px; gap: 9px; } .pill .portrait { width: 32px; height: 32px; } .pill strong, .pill small { display: block; line-height: 1.3; } .pill small { color: var(--ink-2); font-weight: 500; font-size: 12px; } .scene-hud .ib.glass { width: 40px; height: 40px; background: var(--glass); color: var(--ink); } .pill:hover, .scene-hud .ib.glass:hover { background: var(--surface); }
+/* 回看在对白的工具里，顶上不再放一个。 */
 .scene-hud #open-transcript { display: none; }
 .scene-invitation-anchor { display: contents; } .scene-hud .current-rendezvous { margin: 0; flex: 0 1 auto; border-radius: 21px; box-shadow: var(--shadow-2); } .joint-movement-notice { padding: 10px 16px; border-radius: 999px; font-size: 13px; }
+@media (max-width: 930px) { .scene-hud #stage-wardrobe { display: none; } }
 
-.stage-dialogue { position: absolute; z-index: 10; left: 50%; transform: translateX(-50%); bottom: calc(var(--stage-b) + var(--talk-h) + 10px); width: var(--stage-w); height: var(--box-h); border-radius: var(--r-xl); padding: 15px 22px 12px; outline-offset: -3px; }
-.stage-dialogue-copy { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; min-width: 0; }
-/* 行号写死：没有旁白时，台词也要占满剩下的高度 */
-.stage-narration { grid-row: 2; } .stage-speech { grid-row: 3; }
-.stage-speaker-line .plate {
-  flex: 0 0 auto;
-  height: auto;
-  min-height: 30px;
-  padding: 4px clamp(10px, 3vw, 16px);
-  font-size: calc(15px * var(--fs));
-  line-height: 1.38;
-  white-space: nowrap;
+/* ---------- 她的话 ----------
+   一行名字和工具，一行动作，再是台词，长台词才有翻页的一行。框贴着输入栏往上长：
+   短句只占两三行，长句最多 --speech-lines 行，再长就分页。 */
+#stage-dialogue {
+  --speech-line: calc(var(--speech-font) * var(--speech-lead) * var(--fs));
+  --speech-max: calc(var(--speech-lines) * var(--speech-line));
+  position: absolute; z-index: 10; left: var(--stage-x); transform: translateX(-50%); width: var(--stage-w);
+  bottom: calc(var(--stage-b) + var(--composer-height, var(--talk-h)) - 1px);
+  padding: 12px 20px 14px; border-bottom: 0; border-radius: var(--stage-r) var(--stage-r) 0 0;
+  box-shadow: inset 0 1px .5px rgba(255, 255, 255, .3); outline-offset: -3px;
 }
-.stage-speaker-line .round-meter { min-width: 0; text-align: right; line-height: 1.4; }
-.stage-speaker-line { grid-row: 1; display: flex; align-items: center; gap: 10px; min-height: 30px; } .stage-narration { max-height: 48px; overflow: hidden; margin-top: 7px; color: var(--ink-2); font-size: calc(14.5px * var(--fs)); line-height: 24px; } .stage-narration:empty { display: none; }
-.speaking-now { display: inline-flex; align-items: center; gap: 2px; height: 16px; color: var(--char-ink); font-size: 12px; font-weight: 600; } .speaking-now i { width: 3px; height: 8px; border-radius: 2px; background: currentColor; animation: sound .7s ease-in-out infinite alternate; } .speaking-now i:nth-child(2) { height: 14px; animation-delay: -.35s; } .speaking-now i:nth-child(3) { margin-right: 5px; }
-.stage-speech { min-height: 0; margin-top: 7px; overflow-y: auto; font-size: calc(18px * var(--fs)); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; } .stage-speech p { margin: 0; } .stage-speech.is-typing { display: flex; align-items: center; } .stage-speech .typing-dots { background: none; border: 0; padding: 4px 0; }
-.stage-speech.snow-paged { overflow: hidden; } .stage-speech.snow-paged > .snow-page { height: 100%; margin: 0; overflow: hidden; } .snow-reserve-spacer { float: right; width: 0; height: 0; } .snow-reserve { float: right; clear: right; width: 0; height: 0; }
-.stage-speech.is-revealing:not(.snow-paged)::after, .snow-page.is-revealing::after { content: ""; display: inline-block; width: 1.5px; height: 1.05em; margin: 0 -3px 0 2px; vertical-align: -.12em; background: currentColor; animation: caret .76s steps(1, end) infinite; } @keyframes caret { 50% { opacity: 0; } }
-.snow-page.is-lead { color: var(--ink-2); font-size: calc(14.5px * var(--fs)); line-height: 1.65; } .stage-dialogue.snow-page-rest .stage-narration { display: none; }
-.stage-quick-menu { position: absolute; right: 14px; bottom: 9px; display: flex; gap: 2px; } .stage-quick-menu button { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); } .stage-quick-menu button:hover:not(:disabled) { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink); } .stage-quick-menu button:disabled { opacity: .45; } .stage-quick-menu .i { width: 15px; height: 15px; } .stage-quick-menu [data-stage-quick="auto"][aria-pressed="true"] { background: var(--char-soft); color: var(--char-ink); }
-.stage-advance { position: absolute; right: calc(var(--snow-menu-w, 0px) + 22px); bottom: 14px; color: var(--char-ink); opacity: 0; } .stage-advance.is-ready { opacity: 1; animation: bob 1.15s ease-in-out infinite; } @keyframes bob { 50% { transform: translateY(4px); } } .stage-dialogue:has(.snow-paged):has(.stage-advance.is-ready) { cursor: pointer; }
-.snow-page-meter { position: absolute; right: calc(var(--snow-menu-w, 0px) + 46px); bottom: 15px; display: inline-flex; align-items: center; gap: 2px; color: var(--ink-2); font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; pointer-events: none; } .snow-page-meter.is-single { display: none; } .snow-page-prev, .snow-page-next { display: grid; place-items: center; width: 26px; height: 26px; margin: -3px 0; border-radius: 50%; color: var(--char-ink); pointer-events: auto; } .snow-page-next { position: absolute; left: 100%; transform: rotate(180deg); } .snow-page-prev:hover, .snow-page-next:hover { background: var(--char-soft); } .snow-page-prev:disabled, .snow-page-next:disabled { visibility: hidden; } .stage-dialogue:has(.snow-page-next:enabled) .stage-advance { visibility: hidden; }
-.snow-auto-progress { position: absolute; left: 28px; right: 28px; bottom: 3px; height: 2px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--char) 18%, transparent); } .snow-auto-progress > i { display: block; height: 100%; background: var(--char); transform: scaleX(var(--snow-auto, 0)); transform-origin: 0 50%; transition: transform .1s linear; }
+#stage-dialogue:is(.has-pages, .can-advance) { cursor: pointer; }
+#stage-dialogue.has-pages { padding-bottom: 2px; }
+.stage-dialogue-copy { position: relative; min-width: 0; }
+.stage-dialogue-copy:not(.play-chat-stage) {
+  display: grid; align-items: center; align-content: flex-start; min-height: calc(36px + 2 * var(--speech-line));
+  grid-template-columns: minmax(0, auto) auto minmax(0, auto) minmax(0, 1fr) auto minmax(0, auto);
+  grid-template-areas:
+    "name voice round . acts tools"
+    "act act act act act act"
+    "line line line line line line"
+    "page page page page page page";
+}
+.stage-dialogue-copy:not(.play-chat-stage) > .stage-speaker-line { display: contents; }
+.play-chat-stage > .stage-speaker-line { display: flex; align-items: center; min-height: 34px; margin-bottom: 4px; }
+.stage-speaker-line .plate {
+  grid-area: name; display: block; height: auto; min-height: 28px; min-width: 0; margin-right: 8px; padding: 3px 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(14.5px * var(--fs)); line-height: 1.5;
+}
+.speaking-now { grid-area: voice; display: inline-flex; align-items: center; gap: 2px; height: 16px; margin-right: 8px; color: var(--char-ink); font-size: 12px; font-weight: 600; white-space: nowrap; } .speaking-now i { width: 3px; height: 8px; border-radius: 2px; background: currentColor; animation: sound .7s ease-in-out infinite alternate; } .speaking-now i:nth-child(2) { height: 14px; animation-delay: -.35s; } .speaking-now i:nth-child(3) { margin-right: 5px; }
+.round-meter { grid-area: round; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: 12px; font-weight: 600; }
 
-.app[data-channel="in_person"] .composer { position: absolute; z-index: 11; left: 50%; bottom: var(--stage-b); transform: translateX(-50%); width: var(--stage-w); padding: 8px; border: 1px solid var(--glass-line); border-radius: 26px; background: var(--glass); backdrop-filter: blur(16px); box-shadow: var(--shadow-2); }
-.app[data-channel="in_person"] .request-status-row { position: absolute; right: 18px; bottom: calc(100% + var(--box-h) + 18px); margin: 0; padding: 5px 6px 5px 14px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(16px); box-shadow: var(--shadow-1); } .app[data-channel="in_person"] .input-count { bottom: 14px; }
-.app[data-channel="in_person"] .banners { left: 50%; top: calc(74px + var(--safe-t)); }
-.app.ui-hidden[data-channel="in_person"] :is(.scene-hud, .stage-dialogue, .composer, .banners) { display: none; } .app.ui-hidden[data-channel="in_person"] :is(.scene-fade,.round.in-scene,.round-meter) { display: none; } .app.ui-hidden[data-channel="in_person"] :is(.stage-character-art, .single-spine) { bottom: 0; } .restore-stage-ui { position: absolute; inset: 0; z-index: 9; cursor: default; } .restore-stage-ui:focus-visible { outline-offset: -8px; }
+/* 工具：活动、声音、自动、跳过、回看，一个样式。 */
+#stage-activities { grid-area: acts; }
+.stage-quick-menu { grid-area: tools; display: flex; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } .stage-quick-menu::-webkit-scrollbar { display: none; }
+#stage-activities, .stage-quick-menu button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; height: 36px; padding: 0 10px; border-radius: 999px;
+  color: var(--ink-2); font-size: 13px; font-weight: 600; white-space: nowrap; outline-offset: -2px;
+}
+#stage-activities .i, .stage-quick-menu .i { width: 17px; height: 17px; }
+:is(#stage-activities, .stage-quick-menu button):hover:not(:disabled) { background: color-mix(in oklab, var(--ink) 9%, transparent); color: var(--ink); }
+.stage-quick-menu button:disabled { opacity: .45; }
+.stage-quick-menu [data-stage-quick="auto"][aria-pressed="true"] { color: var(--char-ink); }
+.stage-quick-menu [data-stage-quick="auto"][aria-pressed="true"] > .i { fill: currentColor; }
+.stage-quick-menu .speech-replay { width: 38px; padding: 0; margin-inline: 2px; background: var(--sky-ink); color: var(--surface); }
+.stage-quick-menu .speech-text-now { color: var(--sky-ink); background: var(--sky-soft); }
+
+/* 动作和神态一直看得到，太长时展开看全文。 */
+.stage-direction { grid-area: act; display: flex; align-items: center; min-width: 0; gap: 5px; }
+.stage-direction .stage-narration {
+  min-width: 0; flex: 1; margin-top: 3px; color: var(--ink-2); font-size: calc(14px * var(--fs));
+  line-height: 1.55; max-height: 3.1em; overflow-y: auto; overflow-wrap: anywhere;
+  touch-action: pan-y; overscroll-behavior: contain; scrollbar-width: thin; cursor: text;
+}
+.stage-narration:empty { display: none; }
+#stage-action-more { flex: none; align-self: stretch; min-height: 28px; padding: 0 9px; font-size: 13px; font-weight: 600; color: var(--char-ink); border-radius: 12px; background: var(--char-soft); }
+.stage-action-copy { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+
+.stage-speech {
+  grid-area: line; min-width: 0; margin-top: 4px; max-height: var(--speech-max); overflow-y: auto; scrollbar-width: thin;
+  font-size: calc(var(--speech-font) * var(--fs)); line-height: var(--speech-line); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.stage-speech p { margin: 0; }
+.stage-speech.is-typing { display: flex; align-items: center; min-height: var(--speech-line); } .stage-speech .typing-dots { background: none; border: 0; padding: 4px 0; }
+/* 分页器把这一页的全文放在 data-page 里：先占好位置，逐字显示时框的高度不变，字也不会换行跳动。 */
+.stage-speech.snow-paged { display: grid; align-content: flex-start; overflow: hidden; }
+.stage-speech.snow-paged > .snow-page, .stage-speech[data-page]::before { grid-area: 1 / 1; min-width: 0; }
+.stage-speech[data-page]::before { content: attr(data-page); visibility: hidden; }
+.has-pages .stage-speech.snow-paged { height: min(calc(var(--page-rows, 9) * var(--speech-line)), var(--speech-max)); }
+.stage-speech.snow-measure { display: block; max-height: none; margin: 0; }
+/* 一页最多能有多高。分页器只量它，所以换字号、开键盘、转屏都会重新分页。 */
+.snow-capacity { position: absolute; left: 0; top: 0; width: 1px; height: var(--speech-max); visibility: hidden; pointer-events: none; }
+.stage-speech.is-revealing:not(.snow-paged)::after, .snow-page.is-revealing::after { content: ""; display: inline-block; width: 1.5px; height: 1.05em; margin: 0 -3px 0 2px; vertical-align: -.12em; background: currentColor; animation: caret .76s steps(1, end) infinite; } @keyframes caret { 50% { opacity: 0; } }
+
+.snow-page-meter {
+  grid-area: page; justify-self: start; display: flex; align-items: center; margin-left: -13px;
+  color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default;
+}
+.snow-page-meter.is-single { display: none; }
+.snow-page-count { min-width: 42px; text-align: center; }
+.snow-page-prev, .snow-page-next { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--char-ink); touch-action: manipulation; }
+.snow-page-next svg { transform: rotate(180deg); }
+.snow-page-prev:hover:not(:disabled), .snow-page-next:hover:not(:disabled) { background: var(--char-soft); }
+.snow-page-prev:disabled, .snow-page-next:disabled { opacity: .3; cursor: default; }
+@media (min-width: 821px) { .snow-page-meter.read-before .snow-page-count::after { content: " · 已读"; } }
+/* 下一位在等着说话时才有这个箭头；自动翻页的进度就走在对白和输入栏之间的线上。 */
+.stage-advance { display: none; position: absolute; left: 50%; bottom: 0; margin-left: -8px; color: var(--char-ink); } .stage-advance .i { display: block; width: 16px; height: 14px; }
+.can-advance:not(.has-pages) .stage-advance { display: block; animation: bob 1.15s ease-in-out infinite; } @keyframes bob { 50% { transform: translateY(-3px); } }
+.snow-auto-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; } .snow-auto-progress > i { display: block; height: 100%; background: var(--char); transform: scaleX(var(--snow-auto, 0)); transform-origin: 0 50%; transition: transform .1s linear; }
+
+/* ---------- 输入栏：接在她的话下面 ---------- */
+.app[data-channel="in_person"] .composer {
+  position: absolute; z-index: 11; left: var(--stage-x); bottom: var(--stage-b); transform: translateX(-50%); width: var(--stage-w); padding: 8px 10px 10px;
+  border: 1px solid var(--glass-line); border-radius: 0 0 var(--stage-r) var(--stage-r); background: var(--glass);
+  -webkit-backdrop-filter: blur(18px) saturate(155%); backdrop-filter: blur(18px) saturate(155%); box-shadow: 0 16px 30px -12px rgba(10, 28, 56, .3);
+}
+.app[data-channel="in_person"] .request-status-row, .round.in-scene { position: absolute; z-index: 11; right: 12px; margin: 0; padding: 5px 6px 5px 14px; border: 1px solid var(--glass-line); border-radius: 999px; background: var(--glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.app[data-channel="in_person"] .request-status-row { bottom: calc(100% + var(--dialogue-height, 116px) + 9px); }
+.round.in-scene { right: calc(50% - var(--stage-w) / 2 + 12px); max-width: calc(var(--stage-w) - 24px); bottom: calc(var(--stage-b) + var(--composer-height, var(--talk-h)) + var(--dialogue-height, 116px) + 9px); }
+.app[data-channel="in_person"] .input-count { bottom: 14px; }
+.app[data-channel="in_person"] > .afloat { left: 50%; top: calc(74px + var(--safe-t)); }
+.app[data-channel="in_person"] > .banners { gap: 0; padding: var(--safe-t) 0 0; background: var(--sky-soft); }
+.app[data-channel="in_person"] .banners > .banner { justify-content: center; width: 100%; min-height: 36px; padding-block: 2px; border-radius: 0; background: none; box-shadow: none; }
+.app[data-channel="in_person"] .banners > .banner > span { flex: 0 1 auto; }
+@media (prefers-reduced-transparency: reduce) { .app[data-channel="in_person"] .composer { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+/* ---------- 只看她 ---------- */
+.app.ui-hidden[data-channel="in_person"] :is(.scene-hud, .stage-dialogue, .composer, .banners, .afloat, .scene-fade, .round.in-scene) { display: none; } .app.ui-hidden[data-channel="in_person"] :is(.stage-character-art, .single-spine) { bottom: 0; } .restore-stage-ui { position: absolute; inset: 0; z-index: 9; cursor: default; } .restore-stage-ui:focus-visible { outline-offset: -8px; }
 .talk[data-group="true"] > :is(.text-surface, .in-person-surface, .composer) { display: none; }
+/* 一闪而过的提示放在上面，不挡翻页键，也不盖台词。 */
+#chat-app[data-view="chat"][data-channel="in_person"] ~ #toast { bottom: auto; top: calc(66px + var(--safe-t)); overflow-wrap: anywhere; }
+
+/* ---------- 手机：对白和输入栏铺满底边 ---------- */
 @media (max-width: 820px) {
-  .app[data-channel="in_person"] { --stage-w: calc(100% - 20px); --box-h: clamp(170px, 27dvh, 220px); --talk-h: 60px; --stage-b: calc(10px + var(--safe-b)); }
+  .app[data-channel="in_person"] { --stage-w: 100%; --stage-b: 0px; --stage-r: 22px; --speech-font: 17px; --speech-lead: 1.6; --talk-h: calc(60px + var(--safe-b)); }
+  .app[data-channel="in_person"] .composer { padding: 8px 10px calc(8px + var(--safe-b)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
+  #stage-dialogue { padding: 9px 16px 12px; border-inline: 0; }
   /* 给左右四个按钮和间距留位，资料卡不另起一行挡住角色。 */
   #open-stage-contacts { max-width: calc(100vw - 218px); gap: 6px; padding-right: 10px; }
   #open-stage-contacts > span:last-child { min-width: 0; }
@@ -76,55 +192,92 @@
   #stage-character-name, #stage-location { overflow: hidden; text-overflow: ellipsis; }
   #stage-time { flex: none; white-space: pre; }
   .scene-hud { left: 10px; right: 10px; top: calc(10px + var(--safe-t)); } .hud-group { gap: 6px; flex-wrap: nowrap; } .hud-group:first-child { flex-wrap: wrap; } #stage-go-together > span, #open-communicator > span { display: none; } #stage-go-together, #open-communicator { width: 42px; padding: 0; justify-content: center; } #toggle-stage-ui { display: none; }
-  .stage-dialogue { padding: 13px 16px 10px; } .stage-speech { font-size: calc(17px * var(--fs)); line-height: 1.7; } .stage-quick-menu { right: 8px; } .stage-quick-menu button { width: 36px; padding: 0; justify-content: center; } .stage-quick-menu button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .arriving strong { font-size: 24px; }
+  .arriving strong { font-size: 24px; }
+  .stage-quick-menu { margin-right: -8px; }
+  .stage-quick-menu button { min-width: 38px; padding: 0; } #stage-activities { padding-inline: 8px; }
+  /* 图标按钮只留图标，名字留给读屏；自动和跳过用文字更好认。 */
+  .stage-quick-menu button:not([data-stage-quick="auto"]):not([data-stage-quick="skip"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stage-quick-menu :is([data-stage-quick="auto"], [data-stage-quick="skip"]) { padding-inline: 8px; }
   .stage-quick-menu :is([data-stage-quick="auto"], [data-stage-quick="skip"]) > svg { display: none; }
-  .stage-quick-menu :is([data-stage-quick="auto"], [data-stage-quick="skip"]) > span {
-    position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap;
-  }
+  .stage-quick-menu [data-stage-quick="auto"][aria-pressed="true"] { background: var(--char-soft); }
+  .stage-quick-menu .speech-text-now { padding-inline: 10px; }
 }
 @media (max-width: 370px) {
   .scene-hud:not(.gathering-hud) { left: 6px; right: 6px; gap: 6px; }
   .scene-hud:not(.gathering-hud) .hud-group { gap: 4px; }
   #open-stage-contacts { padding-inline: 8px; max-width: calc(100vw - 198px); }
   #stage-header-avatar { display: none; }
-}
-@media (max-height: 560px) { .app[data-channel="in_person"] { --box-h: 132px; } .stage-narration { max-height: 24px; } }
-
-@media (max-width: 930px) { .scene-hud #stage-wardrobe { display: none; } }
-
-.stage-quick-menu .speech-text-now { width:auto; min-width:68px; padding:5px 10px; border-radius:18px; color:var(--sky-ink); background:var(--sky-soft); white-space:nowrap; }
-/* 给翻页、声音和回看留出独立的一行，字号放大时按行高给对白补足空间。 */
-.app[data-channel="in_person"] .talk:not([data-group="text"]) {
-  --box-h: calc(clamp(193px, 27dvh, 224px) + (var(--fs) - 1) * 130px);
-}
-#stage-dialogue { padding-bottom: 43px; bottom:calc(var(--stage-b) + max(var(--talk-h), var(--composer-height, 0px)) + 10px); }
-.stage-dialogue-copy { grid-template-columns: minmax(0, 1fr); }
-.stage-dialogue .stage-narration { line-height: 1.65; max-height: 3.3em; overflow-wrap: anywhere; }
-#stage-speech { min-width: 0; }
-#stage-activities { margin-inline-start: auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  background: var(--sky-soft); color: var(--sky-ink); border: 1px solid var(--sky-line); border-radius: 20px;
-  padding: 0 12px; min-height: 34px; font-size: 14px; font-weight: 600; flex: none; }
-#stage-activities .i { width: 16px; height: 16px; }
-#stage-activities:hover, #stage-activities:focus-visible { background: var(--surface); }
-@media (max-width: 820px) {
-  #stage-dialogue { padding-inline: 14px; padding-top: 10px; }
-  #stage-activities { min-height: 38px; }
-}
-@media (max-width: 370px) {
-  #stage-dialogue .stage-quick-menu { gap: 0; }
-  #stage-dialogue .stage-quick-menu button { width: 32px; }
-  .snow-page-meter { right: calc(var(--snow-menu-w, 0px) + 35px); font-size: 11px; }
+  #stage-dialogue { padding-inline: 12px; }
+  .stage-speaker-line .plate { padding-inline: 10px; }
+  .snow-page-meter { margin-left: -12px; }
+  #stage-activities { width: 36px; padding: 0; gap: 0; font-size: 0; }
 }
 @media (max-height: 560px) {
-  .app[data-channel="in_person"] .talk:not([data-group="text"]) { --box-h: calc(155px + (var(--fs) - 1) * 66px); }
-  #stage-dialogue { padding-block: 6px 41px; }
-  .stage-dialogue .stage-narration { max-height: 1.65em; }
-  #stage-speech { line-height: 1.55; margin-top: 3px; }
+  .app[data-channel="in_person"] { --speech-lines: 2; --speech-lead: 1.5; }
+  .stage-dialogue-copy:not(.play-chat-stage) { min-height: calc(36px + var(--speech-line)); }
+  .stage-direction .stage-narration { max-height: 1.55em; }
 }
-/* 手机横放时为角色留出左侧空间，单人台词与偶遇共用右侧，输入框仍横跨底部。 */
+
+/* ---------- 键盘打开 ----------
+   画面不缩放，只把她的话和输入栏挪到键盘上面。名字和动作并成一行，台词最多两行，好让她的脸露出来。 */
+.app[data-keyboard="open"] .scene-stage { height: var(--actor-height); bottom: auto; --actor-inset: calc(var(--safe-t) + min(36px, var(--actor-height) * .05)); }
+/* 小屏幕上顶栏收起来了，画面往上挪一点，嘴不会被对白挡住。 */
+.app[data-tight-stage] #talk:not([data-group]) .scene-stage { transform: translateY(-26px); }
+.app[data-keyboard="open"] .gathering-actors { bottom: auto; top: var(--seats-top, 64px); height: var(--seats-height, calc(100% - 64px)); }
+.app[data-keyboard="open"][data-channel="in_person"] { --stage-b: 0px; --speech-lead: 1.45; }
+.app[data-keyboard="open"][data-channel="in_person"] .composer { padding-block: 5px; }
+.app[data-keyboard="open"] #stage-dialogue {
+  padding-top: 5px; padding-bottom: 7px;
+  --speech-max: clamp(var(--speech-line), calc(var(--visible-height) - var(--composer-height, 56px) - var(--safe-t) - 122px - (var(--fs) - 1) * 40px), calc(2 * var(--speech-line)));
+}
+.app[data-keyboard="open"] #stage-dialogue.has-pages { padding-bottom: 0; }
+.app[data-keyboard="open"] .stage-dialogue-copy:not(.play-chat-stage) {
+  min-height: 0;
+  grid-template-areas: "name voice act act act tools" "line line line line line line";
+}
+.app[data-keyboard="open"] .has-pages .stage-dialogue-copy:not(.play-chat-stage) {
+  grid-template-areas: "name voice act act act act" "line line line line line line" "page page page page round tools";
+}
+.app[data-keyboard="open"] :is(#stage-activities, #stage-dialogue:not(.has-pages) .round-meter, .speaking-now i) { display: none; }
+.app[data-keyboard="open"] .round-meter { max-width: 7em; margin-right: 8px; }
+.app[data-keyboard="open"] .stage-speaker-line .plate { max-width: min(30vw, 7em); padding-inline: 9px; font-size: calc(14px * var(--fs)); }
+.app[data-keyboard="open"] .stage-direction { min-height: 34px; }
+.app[data-keyboard="open"] .stage-direction .stage-narration { margin-top: 0; max-height: 1.55em; }
+.app[data-keyboard="open"] #stage-speech { margin-top: 1px; }
+.app[data-keyboard="open"] .scene-hud { top: calc(var(--safe-t) + 3px); }
+.app[data-keyboard="open"] .gathering-hud .hud-faces, .app[data-keyboard="open"][data-tight-stage="true"] .scene-hud { display: none; }
+#chat-app[data-view="chat"][data-channel="in_person"][data-keyboard="open"] ~ #toast { top: calc(var(--safe-t) + 1px); padding: 3px 10px; line-height: 18px; max-height: 25px; overflow: auto; pointer-events: auto; scrollbar-width: thin; }
+
+/* 地方太小时，动作草稿和台词并成一行，关掉动作就恢复原来的工具。 */
+.app[data-short-stage] .group-composer.in-scene .composer-row,
+.app[data-tight-stage] .composer .action-composer:not([hidden]) ~ .composer-row { flex-wrap: nowrap; }
+.app[data-short-stage] .group-composer.in-scene .composer-row > textarea,
+.app[data-tight-stage] .composer .action-composer:not([hidden]) ~ .composer-row > textarea { flex: 1 1 0; }
+.app[data-short-stage] .group-composer.in-scene .composer-row .wide:not(.audience-button),
+.app[data-short-stage] .group-composer.in-scene .draft-chips { display: none; }
+.app[data-tight-stage] .group-composer.in-scene .draft-chips { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 4px; }
+.app[data-tight-stage] .group-composer.in-scene .draft-chips .chip { flex: none; }
+.app[data-tight-stage] .composer .action-composer {
+  --editor-lines: 1;
+  position: absolute; left: 7px; bottom: 5px; width: calc(44% - 8px);
+  grid-template-columns: minmax(0,1fr) auto; gap: 2px; padding: 0; margin: 0; border: 0;
+}
+.app[data-tight-stage] .action-composer label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.app[data-tight-stage] .composer .action-composer > textarea {
+  grid-area: 1 / 1; padding-inline: 5px; min-height: max(44px, calc(1.5em + 20px));
+  background: var(--sky-soft); border-block-color: var(--sky-soft);
+}
+.app[data-tight-stage] .composer .action-composer > button { grid-area: 1 / 2; width: 38px; height: 40px; }
+.app[data-tight-stage] .composer .action-composer:not([hidden]) ~ .composer-row { margin-left: 45%; }
+.app[data-tight-stage] .composer .action-composer:not([hidden]) ~ .composer-row > .cbtn:not(.has-picture) { display: none; }
+
+/* ---------- 手机横放：她站在左边，对白和输入栏在右边一列 ---------- */
 @media (min-width: 600px) and (max-height: 540px) and (orientation: landscape) {
-  .app:not(.ui-hidden) #talk:not([data-group]) :is(.stage-character-art,.stage-character-art-outgoing) { left:16%; }
-  .app:not(.ui-hidden) #talk:not([data-group]) .single-spine { translate:-34% 0; }
-  #talk:not([data-group]) :is(#stage-dialogue,.encounter-panel) { left:calc(66% - 5px); width:calc(68% - 14px); }
-  #talk:not([data-group]) .request-status-row { max-width:65%; }
+  #talk:not([data-group]) { --stage-w: calc(64% - 12px - var(--safe-r)); --stage-x: calc(68% - 6px - var(--safe-r) / 2); --stage-b: calc(8px + var(--safe-b)); --stage-r: 20px; --talk-h: 58px; }
+  .app[data-keyboard="open"] #talk:not([data-group]) { --stage-b: 0px; }
+  .app[data-channel="in_person"] #talk:not([data-group]) .composer { border-width: 1px; border-radius: 0 0 var(--stage-r) var(--stage-r); padding-bottom: 8px; }
+  .app:not(.ui-hidden) #talk:not([data-group]) :is(.stage-character-art,.stage-character-art-outgoing) { left: 18%; }
+  .app:not(.ui-hidden) #talk:not([data-group]) .single-spine { transform: translateX(-32%); }
+  .app[data-short-stage] #talk[data-group] { --stage-w: calc(68% - 14px); --stage-x: calc(66% - 5px); }
+  #chat-app[data-view="chat"][data-channel="in_person"] ~ #toast { left: 16%; max-width: calc(32vw - 16px); padding: 9px 12px; }
 }

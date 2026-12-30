@@ -25,7 +25,7 @@ def builder():
 
 
 def build(builder, *, source=BASE_SETTINGS, override=None, commit=SHA, existing="", file_kind="file",
-          file_metadata="0:0:600", directory_metadata="0:0:700", override_sha=SHA):
+          file_metadata="0:0:600", directory_metadata="0:0:700", override_sha=SHA, release="1.0.0"):
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
         source_file = root / "source.env"
@@ -59,7 +59,7 @@ def build(builder, *, source=BASE_SETTINGS, override=None, commit=SHA, existing=
         script = root / "contract.sh"
         script.write_text("""set -u
 test_root=$1
-candidate_app_version=1.0.0
+candidate_app_version=""" + shlex.quote(release) + """
 candidate_data_version=fixture-data
 candidate_media_version=fixture-media
 candidate_media_root=/fixture/media

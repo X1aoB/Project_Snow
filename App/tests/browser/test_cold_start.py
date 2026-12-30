@@ -71,6 +71,9 @@ def test_slow_wardrobe_does_not_lock_home_or_repeat_fetch(visitor, site, phone, 
             p.wait_for_timeout(25)
     else:
         button.click()
+        # News or a new scene may draw the home again while the wardrobe is on its way. The press still counts.
+        me.run("host.state.update = { ...host.state.update, id: 'later' }; host.renderHome(); await wait(80);")
+        assert button.is_enabled()  # Another button than the one that was pressed.
     assert len(assets) == 1 + int(damage)
     assets[-1].fulfill(content_type="application/json", body=raw)
     p.locator(".outfit-roster").wait_for()

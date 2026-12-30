@@ -478,6 +478,25 @@ def test_a_hosted_key_works_for_its_own_account_only_and_never_comes_back(site, 
     assert phone.get()["line"] is None
 
 
+def test_hosted_model_length_preserves_the_selected_name_and_saved_line(site):
+    """This also runs under the PostgreSQL API role via test_accounts_sync_postgres."""
+    browser = site.browser()
+    browser.sign_in()
+    browser.post("/public/v1/byok/session", provider="deepseek", api_key="synthetic-fixture",
+                 accepted_transit_notice=True, accepted_cost_notice=True, accepted_local_history_notice=True,
+                 turnstile_token="development-bypass", store="account", accepted_key_hosting=DOCUMENTS["key_hosting"])
+    model = "chat-" + "雪" * 154 + "🌨"
+    assert len(model) == 160
+    current = browser.post(PREFIX + "/line", action="model", model=model)["line"]
+    assert current["model"] == model
+    for length in (161, 200):
+        name = model + "x" * (length - len(model))
+        error = browser.post(PREFIX + "/line", 422, action="model", model=name)
+        assert error == "hosted_model_too_long"
+        assert browser.get()["line"] == current
+    assert browser.post(PREFIX + "/line", 422, action="model", model="abc\x00def") == "invalid_request"
+
+
 class Authenticator:
     """A software passkey that signs whatever page asks, so the server has to notice."""
 
@@ -690,7 +709,7 @@ def test_the_switch_is_off_by_default(tmp_path):
 
 
 def test_new_terms_do_not_auto_accept_or_end_an_existing_session(site, monkeypatch):
-    old = {"terms": "2026-12-10", "privacy": "2026-12-10"}
+    old = {"terms": "2026-12-20", "privacy": "2026-12-20"}
     device, later = site.browser(), site.browser()
     with monkeypatch.context() as previous:
         for key, value in old.items():
@@ -702,8 +721,8 @@ def test_new_terms_do_not_auto_accept_or_end_an_existing_session(site, monkeypat
     current = device.get()
     assert current["signed_in"] and current["session_id"] == before["session_id"]
     assert current["accepted"] == {"terms": False, "privacy": False, "key_hosting": False}
-    assert current["documents"]["privacy"] == current["documents"]["terms"] == "2026-12-20"
-    assert current["documents"]["key_hosting"] == "2026-12-08"
+    assert current["documents"]["privacy"] == current["documents"]["terms"] == "2026-12-30"
+    assert current["documents"]["key_hosting"] == "2026-12-30"
     code = later.code("existing@example.test")
     proof = dict(method="code", challenge_id=code["challenge_id"], code=code["preview_code"])
     assert later.post(PREFIX + "/sign-in", 422, **proof, accepted=old) == "agreement_required"

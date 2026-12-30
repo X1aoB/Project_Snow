@@ -166,7 +166,7 @@ function common(group, context, requestId) {
     ...(context.reasoning_effort!=null?{reasoning_effort:context.reasoning_effort}:{}),members:[...group.members],former_members:[...group.formerMembers],
     history_summary:group.summary,summary_through_seq:group.summaryThroughSeq};
 }
-export function chatSnapshot(group, rounds, context, input) {
+export function chatSnapshot(group, rounds, context, input, wornLook) {
   const {blocks, gathering=null, requestId=uuid(), quote=null, trigger='user'} = input;
   const v2=context.v2===true;
   const channel=gathering?'in_person':'text', allowed=gathering?['speech','action']:v2?['message','sticker']:['message'];
@@ -189,6 +189,14 @@ export function chatSnapshot(group, rounds, context, input) {
     ...(gathering?{gathering_id:gathering.id,participants:[...scope]}:{})};
   if(v2) {
     Object.assign(chat,{mentions:[...mentions],trigger});
+    if (wornLook) {
+      const entries = [];
+      for (const id of scope) {
+        const look = wornLook(id)?.look_id;
+        if (typeof look === 'string' && /^look-[a-z0-9-]{1,36}$/.test(look)) entries.push([id, look]);
+      }
+      if (entries.length) chat.worn_looks = Object.fromEntries(entries);
+    }
     if (context.natural && trigger!=="proactive") chat.turn_style="natural";
     if(quote)chat.quote=clone(quote);
     if(input.topic)chat.topic=input.topic;
@@ -225,7 +233,7 @@ export function errorPhase(code) {
     'credential_invalid','credential_revoked','provider_not_enabled','reasoning_effort_not_supported',
     'subject_generation_busy','generation_queue_full','rate_limit_exceeded','service_draining',
     'provider_quota_exhausted','provider_model_unavailable','provider_parameter_rejected','provider_region_unavailable',
-    'provider_credential_rejected','provider_rate_limited','provider_redirect_rejected',
+    'provider_credential_rejected','provider_rate_limited','provider_redirect_rejected','provider_endpoint_unavailable',
     'subscription_disabled','subscription_not_connected','subscription_model_unavailable',
     'subscription_effort_unavailable','subscription_busy','subscription_protocol_error','subscription_request_too_large'].includes(code))return 'failed';
   return 'recovering';

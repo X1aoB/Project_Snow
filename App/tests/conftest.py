@@ -4,11 +4,21 @@ Some browser tests serve files from ThreadingHTTPServer. socketserver's default 
 its modules and data in parallel can overflow it when several browser workers run at once (pytest-xdist). Windows then
 refuses the connection outright and Linux drops the SYN and retries after about a second; either way a test fails or waits
 for reasons unrelated to the code under test. A deeper backlog is a test-only setting and changes no product behaviour.
+
+Two more test-only settings save more than half of the time of the backend tests:
+- unittest runs every async test in asyncio's debug mode, which keeps the call stack of each callback and asks the disk
+  about every file in it. Those files do not change during a run.
+- A password hash of production strength takes up to half a second. test_accounts_store.py checks the real strength.
 """
+import linecache
 import os
 import socketserver
 
+from backend.snow_app.accounts import keys
+
 socketserver.TCPServer.request_queue_size = 128
+linecache.checkcache = lambda filename=None: None
+keys._SCRYPT = (4, 8, 1)
 
 
 if os.name == "nt":

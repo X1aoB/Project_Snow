@@ -507,9 +507,9 @@ def test_new_privacy_date_clears_old_login_checkmark_without_enabling_hosting(vi
     target.wait_for()
     assert not target.is_checked()
     assert me.run("""return !host.state.account.signed_in &&
-        host.state.account.documents.privacy === '2026-12-20' &&
+        host.state.account.documents.privacy === '2026-12-30' &&
         host.state.config.privacy_policy.effective_at === host.state.account.documents.privacy &&
-        host.state.account.documents.key_hosting === '2026-12-08'""")
+        host.state.account.documents.key_hosting === '2026-12-30'""")
     me.page.keyboard.press("Escape")
     me.page.locator("dialog[open]").wait_for(state="hidden")
     assert me.run("""return host.localPreferences.getItem('project-snow-public:agreed-documents')""") == "2026-12-10|2026-12-10"

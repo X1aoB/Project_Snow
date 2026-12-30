@@ -8,7 +8,9 @@ from unittest import TestCase
 from scripts.compare_embedding_vectors import (
     DEFAULT_MIN_COSINE,
     EXPECTED_DIMENSION,
+    RETRIEVAL_TEXTS,
     SAMPLE_TEXTS,
+    check_retrieval,
     compare,
     payload,
 )
@@ -26,6 +28,22 @@ def _base_vectors(count: int = 3) -> list[list[float]]:
 
 
 class ComparePayloadTests(TestCase):
+    def test_retrieval_requires_normalized_finite_vectors_and_correct_rankings(self) -> None:
+        books = [1.0, 0.0] + [0.0] * (EXPECTED_DIMENSION - 2)
+        snow = [0.0, 1.0] + [0.0] * (EXPECTED_DIMENSION - 2)
+        self.assertEqual(len(RETRIEVAL_TEXTS), 4)
+        check_retrieval([books, snow, books, snow])
+        for invalid, reason in (
+            ([books, snow, books], "count"),
+            ([books, snow, snow, books], "ranking"),
+            ([books, snow, books, books], "ranking"),
+            ([books, snow, books[:-1], snow], "512"),
+            ([books, snow, [float("nan"), *books[1:]], snow], "finite"),
+            ([books, snow, [2.0, *books[1:]], snow], "normalized"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                check_retrieval(invalid)
+
     def test_payload_is_stable_and_non_empty(self) -> None:
         first = payload()
         second = payload()

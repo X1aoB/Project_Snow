@@ -1,0 +1,44 @@
+// Isolated browser contract fixture. Never read by the shipping app.
+"use strict";
+const RELEASE = "__SNOW_RELEASE__";
+const OFFLINE = "__SNOW_OFFLINE__";
+const POLICY = "__SNOW_OFFLINE_CSP__";
+
+function home(address) {
+  const url = new URL(address);
+  return url.origin === self.location.origin && !url.search &&
+    (url.pathname === "/" || url.pathname === "/index.html");
+}
+
+// No skipWaiting during installation. A new worker can wait while a conversation continues.
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+self.addEventListener("message", event => {
+  const sender = event.source;
+  if (!sender || sender.type !== "window" || !home(sender.url) ||
+      event.origin !== self.location.origin || !event.data) return;
+  if (event.data.type === "SNOW_VERSION" && event.ports[0]) {
+    event.ports[0].postMessage({ type: "SNOW_VERSION", release: RELEASE });
+  } else if (event.data.type === "SNOW_ACTIVATE" && event.data.release === RELEASE) {
+    event.waitUntil(self.skipWaiting());
+  }
+});
+
+// Never observe the body of a request or persist any responses. Returning here
+// without respondWith leaves the entire request to the normal browser network stack.
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  if (request.mode !== "navigate" || request.method !== "GET" || !home(request.url) ||
+      request.headers.has("authorization") || request.headers.has("range")) return;
+  event.respondWith(fetch(request, { cache: "no-store" }).catch(() => new Response(OFFLINE, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": POLICY,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex",
+      "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
+    }
+  })));
+});

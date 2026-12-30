@@ -11,10 +11,13 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import speech_time
+from .chat_images import ImageError
+from .image_access import authorize_image, upload_binding
 from .dialogue_core import GenerationBudget, GenerationBusy
 from .group_contracts import GROUP_V2_MAX_BYTES, GroupError, request_hash, validate_envelope
+from .wardrobe_release import UnknownLook, resolve as resolve_look
 from .group_delivery import (GroupGenerationBudget, GroupProgress, GroupDeliveryJournal, GroupRoundStopped,
-                             durable_document, empty_group_document, packet, public_result)
+                             durable_document, empty_group_document, packet, public_result, receipt)
 from .group_generation import GroupService, usage_receipt
 from .group_conversation import greeting
 from .group_memory import attach_group_memories, prepare_group_memories, private_echo
@@ -54,6 +57,58 @@ def throw(document):
     raise HTTPException(document.get("_http_status", 409), detail=detail, headers={"Retry-After": str(retry)} if retry else None)
 
 
+# Only a read of the completed, subject- and snapshot-bound entry can attest
+# that there is no reply left to deliver. Billing may still be unknown.
+_FAILED_PROVIDER_STATUS = {
+    "provider_request_failed": 502, "provider_unavailable": 503, "provider_timeout": 504,
+    "provider_network_error": 502, "provider_response_too_large": 502,
+    "provider_invalid_response": 502, "provider_stream_incomplete": 502,
+}
+
+
+def _valid_failure_calls(usage, chat):
+    calls, members = usage.get("calls"), chat.get("participants") or chat["members"]
+    if not isinstance(calls, list) or len(calls) != usage["provider_calls"]:
+        return False
+    counters = ("input_tokens", "output_tokens", "total_tokens")
+    for index, call in enumerate(calls):
+        if (not isinstance(call, dict) or type(call.get("call_index")) is not int or call["call_index"] != index
+                or call.get("purpose") not in ("director", "speaker", "repair")
+                or "character_id" not in call or call["character_id"] is not None and call["character_id"] not in members
+                or call.get("accounting_status") not in ("unknown", "confirmed")
+                or not all(key in call and (call[key] is None or type(call[key]) is int and call[key] >= 0)
+                           for key in counters)):
+            return False
+    # Reuse the journal's projection so a partial or conflicting ledger
+    # cannot attest to a failure under another provider, model or channel.
+    return usage == group_usage(receipt(calls), chat, "chat")
+
+
+def _review_failure(document, envelope):
+    chat = envelope["chat"]
+    error, usage = document.get("error"), document.get("usage")
+    code = document["terminal_error"]
+    if (not isinstance(error, dict) or not isinstance(usage, dict) or "credential" in chat
+            or any(obj.get(key) for obj in (document, error)
+                   for key in ("in_progress", "disposition", "utterances", "_group_blocks", "stopped"))
+            or not isinstance(code, str) or code not in _FAILED_PROVIDER_STATUS
+            or document.get("_http_status") != _FAILED_PROVIDER_STATUS[code]
+            or error.get("stage") != "provider" or error.get("code") != code or error.get("retryable") is not False
+            or error.get("request_id") != chat["request_id"] or type(usage.get("provider_calls")) is not int
+            or not 1 <= usage["provider_calls"] <= 24 or usage.get("accounting_status") not in ("unknown", "confirmed")):
+        return
+    if envelope["protocol"] == "public-group-chat-v2":
+        if document.get("delivery_version") != 2 or not _valid_failure_calls(usage, chat):
+            return
+    elif usage["provider_calls"] > 2 or "calls" in usage or "delivery_version" in document:
+        return
+    marker = {"protocol": envelope["protocol"], "group_id": chat["group_id"],
+              "communication_channel": chat["communication_channel"], "gathering_id": chat.get("gathering_id")}
+    detail = {key: error[key] for key in ("code", "stage", "request_id", "retryable")}
+    detail.update(group_terminal=marker, usage=group_usage(usage, chat, "chat"))
+    raise HTTPException(document["_http_status"], detail=detail, headers={"Cache-Control": "no-store"})
+
+
 def install_group_routes(app, settings, store, public, broker, *, open_credential, relay_spec,
                          acquire_subject, release_subject, claim, complete, release,
                          chat_jobs, background_summaries, service=None):
@@ -90,9 +145,15 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
         owned = reserved = claimed = False
         summary_control = None
         started = time.monotonic()
+
+        def check_day():
+            if data.get("expected_site_day") and data["expected_site_day"] != site_now().date().isoformat():
+                raise GroupError("group_day_changed", 409)
+
         try:
             owned = await acquire_subject(subject, cache_id)
-            status, cached = await claim(cache_id, subject, digest)
+            status, cached = await claim(cache_id, subject, digest,
+                **({"image_binding": prepared["image_binding"]} if prepared.get("image_binding") else {}))
             if status != "claimed":
                 if status == "completed":
                     if owned:
@@ -107,8 +168,7 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 background_summaries[subject] = summary_control
             await public.gate.acquire()
             reserved = True
-            if data.get("expected_site_day") and data["expected_site_day"] != site_now().date().isoformat():
-                raise GroupError("group_day_changed", 409)
+            check_day()
             if operation == "chat":
                 await store.call("consume_limits", subject, [("chat_hour", "hour", 120)])
             if data.get("trigger") == "proactive":
@@ -117,15 +177,19 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 await store.call("reserve_group_round", subject, room, minutes, now=site_now())
             admitted.set_result(None)
 
-            async def charge(purpose=None,character_id=None):
+            async def charge(purpose=None,character_id=None, *, image_input=False):
                 # Only queued summaries are cancelable by foreground chat.
                 # Once the HTTP boundary is reserved, preserve/reconcile it.
                 if summary_control and background_summaries.get(subject) is summary_control:
                     background_summaries.pop(subject, None)
                 if data.get("trigger") == "proactive":
                     await group_interval(subject, room, account_id, requested)
+                # Context retrieval can cross midnight after queue admission.
+                # Once a call was made, finish the original round and receipt.
+                if not budget.provider_calls:
+                    check_day()
                 if progress:
-                    await progress.reserve(purpose,character_id)
+                    await progress.reserve(purpose, character_id, image_input=image_input)
                 else:
                     await store.call("consume_limits", subject, [("chat_day", "day", 600)])
 
@@ -163,8 +227,12 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 document = failure("public_database_unavailable", 503, "idempotency_store", data["request_id"])
             else:
                 document = failure("generation_interrupted", 409, "provider", data["request_id"])
-            document["usage"] = usage_receipt(budget, [], unknown=not isinstance(exc, GroupError)
-                and not (isinstance(exc, ProviderRequestError) and exc.code in NON_RETRYABLE))
+            # V1 has no per-call journal. A final call's counters must never
+            # be presented as the aggregate of a multi-call round.
+            provider_error = isinstance(exc, ProviderRequestError)
+            counts = exc.counts if provider_error and budget.provider_calls == 1 else None
+            unknown = not isinstance(exc, GroupError) and not (provider_error and exc.code in NON_RETRYABLE)
+            document["usage"] = usage_receipt(budget, [counts] if counts else [], unknown=unknown)
             if progress:
                 if progress.document["utterances"]:
                     document=progress.document
@@ -244,12 +312,19 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                 raise ValueError()
             envelope = json.loads(raw, parse_constant=invalid_constant)
             data = validate_envelope(envelope, operation, wire_bytes=len(raw))
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             error = exc if isinstance(exc, GroupError) else GroupError("invalid_request")
             throw(failure(error.code, error.status, error.stage))
         rid, subject = data["request_id"], request.state.subject_hash
         request.state.public_request_id = rid
         cache_id, digest = "group-" + operation + ":" + rid, request_hash(envelope)
+        image = getattr(request.state, "chat_image", None)
+        binding = upload_binding(settings, request, rid, digest, data.get("credential", ""))
+        if image is not None and (
+            stop or envelope["protocol"] != "public-group-chat-v2" or data.get("trigger", "user") != "user"
+            or any(block["type"] == "sticker" for block in data["content_blocks"])
+        ):
+            raise ImageError()
         if stop:
             if envelope["protocol"] != "public-group-chat-v2":
                 throw(failure("invalid_request",422,"content_validation",rid))
@@ -266,7 +341,8 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
         header = request.headers.get("X-Snow-Recovery-Only")
         if header not in (None, "1"):
             throw(failure("invalid_request", 422, "content_validation", rid))
-        status, cached = await store.call("lookup_request", cache_id, subject, digest)
+        status, cached = await store.call("lookup_request", cache_id, subject, digest,
+                                          **({"image_binding": binding} if binding else {}))
         replay, job = status == "completed", None
         if status == "conflict":
             throw(failure("request_id_conflict", request_id=rid))
@@ -306,6 +382,11 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                         raise GroupError("invalid_request", 422)
                     requested = int(interval)
                 execution = deepcopy(data)
+                try:
+                    looks = {cid: resolve_look(getattr(app.state, "wardrobe", None), cid, key)
+                             for cid, key in data.get("worn_looks", {}).items()}
+                except UnknownLook as exc:
+                    raise GroupError("invalid_look") from exc
                 metadata = apply_continuity(execution, operation, site_now()) if v2 else {}
                 if v2:
                     if operation == "chat" and greeting(execution):
@@ -318,6 +399,8 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                     prepared["round_segment"] = metadata
                     prepared["v2"] = True
                     if operation == "chat":
+                        if looks:
+                            prepared["worn_looks"] = looks
                         if data.get("location"):
                             current = prepared["world"].get("analyst_location") or ""
                             if data["location"] not in {current, "当前位置"}:
@@ -341,6 +424,10 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                     throw(failure("credential_invalid", 401, "credential_open", rid))
                 claims = await open_credential(request, credential, spec.provider_id)
                 spec = relay_spec(spec, claims)
+                if image is not None:
+                    await authorize_image(store, settings, request, spec, data["model"], credential,
+                                          str(claims["api_key"]))
+                    prepared.update(chat_image=image, image_binding=binding, image_turn=True)
                 if spec.provider_id == SUBSCRIPTION_PROVIDER:
                     execution["reasoning_effort"] = broker.preflight(str(claims["api_key"]), data["model"], data.get("reasoning_effort"))
             except GroupError as exc:
@@ -365,8 +452,16 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
                                 return saved
                             if status not in ("processing","completed") or saved!=document:
                                 raise
-                    progress=GroupProgress(execution,prepared["unavailable"],checkpoint,
-                                           lambda document:attach_group_memories(settings,subject,execution,document))
+                    def decorate(document):
+                        if image is None:
+                            attach_group_memories(settings, subject, execution, document)
+                        else:
+                            # Preserve speech authorization for published lines,
+                            # without turning an image into shared memories.
+                            from .voice_marks import mark_round, speaking
+                            if speaking(settings):
+                                mark_round(settings, subject, rid, document)
+                    progress = GroupProgress(execution, prepared["unavailable"], checkpoint, decorate)
                     progress.document.update(metadata)
                     prepared.update(progress=progress,on_utterance=progress.append,on_call=progress.settle,
                                     on_unavailable=progress.mark_unavailable)
@@ -387,6 +482,8 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
             if admission_error:
                 throw(admission_error)
         if cached and cached.get("terminal_error"):
+            if replay and operation == "chat" and header == "1" and request.headers.get("X-Snow-Group-Terminal") == "1":
+                _review_failure(cached, envelope)
             # Old workers can fence a crashed new worker into this safe shape.
             if "error" not in cached:
                 cached = failure("generation_interrupted", request_id=rid)
@@ -426,3 +523,5 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
     @app.post("/public/v2/group/chat/stop")
     async def stop_group_chat(request: Request):
         return await handle(request, "chat", stop=True)
+
+    return group_chat

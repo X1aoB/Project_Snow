@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>小吉终端 · 当前离线</title>
+  <style>
+    body { font: 17px/1.65 system-ui,sans-serif; margin: 0; text-align: center; }
+    main { max-width: 26rem; margin: auto; padding: calc(14vh + env(safe-area-inset-top,0px)) max(24px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom,0px)) max(24px,env(safe-area-inset-left)); }
+    img { border-radius: 20px; }
+    h1 { font-size: 1.4rem; margin-bottom: .5rem; }
+    p { margin-top: 0; }
+    a { display: inline-block; padding: 10px 28px; background: #135e96; color: white; border-radius: 24px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="__SNOW_ICON_URL__" alt="小吉终端" width="84" height="84">
+    <h1>当前离线</h1>
+    <p>暂时连不上小吉终端。请检查网络后重新连接。上次发送的消息请先核对结果再决定是否重发。</p>
+    <a href="/">重新连接</a>
+  </main>
+</body>
+</html>

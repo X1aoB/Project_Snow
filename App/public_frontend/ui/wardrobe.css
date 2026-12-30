@@ -1,8 +1,8 @@
-dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-height: min(94dvh, 880px); }
+dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-height: min(94vh, 880px); max-height: min(94dvh, 880px); }
 .wardrobe-sheet .sheet-body { gap: 4px; padding-bottom: 0; }
 .wardrobe-sheet .sheet-foot { padding-top: 14px; }
 .wardrobe-sheet .sheet-foot .primary { min-width: 145px; }
-.fitting { --mirror-h: clamp(322px, 60dvh, 580px); display: grid; grid-template-columns: minmax(0, 1fr) 228px; gap: 14px; align-items: start; }
+.fitting { --mirror-h: clamp(322px, calc(60 * var(--viewport-unit, 1vh)), 580px); display: grid; grid-template-columns: minmax(0, 1fr) 228px; gap: 14px; align-items: flex-start; }
 .fit-display {
   height: var(--mirror-h); overflow: hidden; position: relative; border-radius: 22px; isolation: isolate;
   background:
@@ -10,7 +10,7 @@ dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-he
     linear-gradient(145deg, var(--sky-soft), var(--surface-3) 55%, var(--sky-line));
 }
 .fit-display::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--line); border-radius: inherit; pointer-events: none; }
-.fitting-orbit { position: absolute; width: 91%; left: 4.5%; top: 47%; translate: 0 -50%; aspect-ratio: 1; border: 1px solid var(--sky-line); border-radius: 50%; pointer-events: none; }
+.fitting-orbit { position: absolute; width: 91%; left: 4.5%; top: 47%; transform: translateY(-50%); aspect-ratio: 1; border: 1px solid var(--sky-line); border-radius: 50%; pointer-events: none; }
 .fitting-orbit::before, .fitting-orbit::after { content: ""; position: absolute; inset: -6%; border: 1px dashed var(--sky-line); border-radius: inherit; }
 .fitting-orbit::after { inset: 50% -20%; border-bottom: 0; }
 .fitting-mirror { position: absolute; inset: 0; overflow: hidden; }
@@ -24,7 +24,7 @@ dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-he
 .fit-caption b, .fit-caption span { display: block; line-height: 1.4; }
 .fit-caption b { font-size: 17px; }
 .fit-caption span { font-size: 12px; color: var(--ink-2); }
-.fit-caption .btn { background: var(--surface); color: var(--sky-ink); border: 0; min-height: 38px; }
+.fit-caption .btn { background: var(--surface); color: var(--sky-ink); border: 0; min-height: 40px; }
 .fit-list { display: grid; gap: 8px; max-height: var(--mirror-h); overflow: auto; padding: 3px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .outfit { display: flex; align-items: center; position: relative; gap: 10px; width: 100%; min-width: 0; text-align: left; background: var(--surface-2); color: var(--ink-2); padding: 8px 10px 8px 6px; border-radius: 16px; }
 .outfit:hover { box-shadow: inset 0 0 0 1px var(--sky-line); }
@@ -45,8 +45,8 @@ dialog.sheet.wide.wardrobe-sheet { width: min(780px, calc(100vw - 40px)); max-he
   .wardrobe-sheet .sheet-foot .primary { flex: 1.35; }
 }
 @media (max-width: 610px) {
-  .fitting { grid-template-columns: minmax(0,1fr); gap: 9px; --mirror-h: clamp(235px, calc(89dvh - 308px), 476px); }
-  .fitting:has(.outfit:nth-child(7)) { --mirror-h: clamp(216px, calc(89dvh - 351px), 476px); }
+  .fitting { grid-template-columns: minmax(0,1fr); gap: 9px; --mirror-h: clamp(235px, calc(calc(89 * var(--viewport-unit, 1vh)) - 308px), 476px); }
+  .fitting:has(.outfit:nth-child(7)) { --mirror-h: clamp(216px, calc(calc(89 * var(--viewport-unit, 1vh)) - 351px), 476px); }
   .fit-list { grid-template-columns: repeat(3,minmax(0,1fr)); max-height: none; overflow: visible; gap: 6px; }
   .outfit { min-height: 54px; padding: 5px; gap: 5px; border-radius: 12px; }
   .outfit-tile { width: 32%; height: 44px; border-radius: 9px; }
@@ -77,18 +77,21 @@ dialog.fitting-curtain { position: fixed; inset: 0; max-width: none; max-height:
 }
 .drape::after { content: ""; position: absolute; right: 5px; inset-block: 0; width: 4px; border-inline: 1px solid #ebd6a2b0; }
 .drape.left { left: 0; }
-.drape.right { right: 0; scale: -1 1; transform-origin: center; }
+.drape.right { right: 0; transform: scaleX(-1); animation-name: drape-in-right; }
 .fitting-sign { display: flex; position: absolute; inset: 0; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: radial-gradient(ellipse at center, #0a2548ed 6%, transparent 65%); animation: sign-in .32s .18s both; }
 .fitting-sign .i { width: 40px; height: 40px; color: #ffe8ae; stroke-width: 1.2; }
 .fitting-sign b { letter-spacing: .2em; padding-left: .2em; font-size: clamp(21px, 3.5vw, 32px); font-weight: 600; }
 .fitting-sign span { display: flex; gap: 7px; }
-.fitting-sign i { width: 5px; height: 5px; background: #ffe8ae; rotate: 45deg; animation: fitting-light .56s infinite alternate; }
+.fitting-sign i { width: 5px; height: 5px; background: #ffe8ae; transform: rotate(45deg); animation: fitting-light .56s infinite alternate; }
 .fitting-sign i:nth-child(2) { animation-delay: .14s; }
 .fitting-sign i:last-child { animation-delay: .28s; }
 .lifting .drape { animation: drape-out .4s cubic-bezier(.45,.03,.21,1) both; }
+.lifting .drape.right { animation-name: drape-out-right; }
 .lifting .fitting-sign { animation: sign-in .17s ease-in reverse both; }
 @keyframes drape-in { from { transform: translateX(-103%); } to { transform: translateX(0); } }
 @keyframes drape-out { from { transform: translateX(0); } to { transform: translateX(-103%); } }
+@keyframes drape-in-right { from { transform: translateX(103%) scaleX(-1); } to { transform: scaleX(-1); } }
+@keyframes drape-out-right { from { transform: scaleX(-1); } to { transform: translateX(103%) scaleX(-1); } }
 @keyframes sign-in { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
 @keyframes fitting-light { from { opacity: .27; } to { opacity: 1; } }
 .fitting-curtain[data-level=light] .drape, .fitting-curtain[data-level=light] .fitting-sign { animation: fitting-light .1s both; }

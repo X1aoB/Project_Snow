@@ -1,0 +1,1914 @@
+diff --git a/accounts/apns.py b/accounts/apns.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f624bbfa2bbb4d4e31556f84d053580da1ccbbc7
+--- /dev/null
++++ b/accounts/apns.py
+@@ -0,0 +1,149 @@
++"""Opt-in APNs transport for the isolated worker. No credentials means no queueing or sending."""
++from __future__ import annotations
++
++import asyncio
++import json
++import logging
++import os
++import re
++import time
++from dataclasses import dataclass
++from pathlib import Path
++
++import httpx
++from cryptography.hazmat.primitives import hashes, serialization
++from cryptography.hazmat.primitives.asymmetric import ec, utils
++from sqlalchemy import text
++
++from .hosted_letters import current, locked
++from .keys import KeyRingError, encode
++from .notifications import open_registration
++
++LOG = logging.getLogger("snow.letters")
++HOSTS = {"sandbox": "api.sandbox.push.apple.com", "production": "api.push.apple.com"}
++
++
++@dataclass(frozen=True, repr=False)
++class Alert:
++    event: str
++    registration: str
++    environment: str
++    token: str
++
++
++class Apple:
++    def __init__(self, team, key_id, topic, private_key, transport):
++        self.team, self.key_id, self.topic = team, key_id, topic
++        self._key, self.transport = private_key, transport
++        self._issued, self._jwt = 0, ""
++
++    @classmethod
++    def configured(cls):
++        team, key, topic, path = (os.getenv("PUBLIC_APNS_" + name, "").strip()
++                                  for name in ("TEAM_ID", "KEY_ID", "TOPIC", "PRIVATE_KEY_FILE"))
++        if not any((team, key, topic, path)):
++            return None
++        try:
++            if (not re.fullmatch("[A-Z0-9]{10}", team) or not re.fullmatch("[A-Z0-9]{10}", key)
++                    or not re.fullmatch(r"[A-Za-z0-9.-]{1,255}", topic) or not path):
++                raise ValueError
++            secret = serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
++            if not isinstance(secret, ec.EllipticCurvePrivateKey) or not isinstance(secret.curve, ec.SECP256R1):
++                raise ValueError
++            # The low-level transport avoids HTTPX access logs containing
++            # /3/device/<private token>. Keep the deployment's CONNECT proxy.
++            transport = httpx.AsyncHTTPTransport(http1=False, http2=True, retries=0,
++                                                  proxy=os.getenv("HTTPS_PROXY") or None)
++            return cls(team, key, topic, secret, transport)
++        except Exception:
++            LOG.warning("apns_configuration_unavailable")
++            return None
++
++    def authorization(self):
++        now = int(time.time())
++        if not self._jwt or not 0 <= now - self._issued < 45 * 60:
++            def part(data):
++                return encode(json.dumps(data, separators=(",", ":")).encode())
++
++            header = part({"alg": "ES256", "kid": self.key_id})
++            claims = part({"iss": self.team, "iat": now})
++            payload = f"{header}.{claims}"
++            der = self._key.sign(payload.encode(), ec.ECDSA(hashes.SHA256()))
++            r, s = utils.decode_dss_signature(der)
++            self._jwt = payload + "." + encode(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
++            self._issued = now
++        return "bearer " + self._jwt
++
++    async def rejected(self, alert):
++        """Return True only if Apple says this registration should be retired."""
++        request = httpx.Request("POST", f"https://{HOSTS[alert.environment]}/3/device/{alert.token}",
++            headers={"authorization": self.authorization(), "apns-topic": self.topic,
++                     "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": "0",
++                     "apns-id": alert.event, "apns-collapse-id": alert.event},
++            json={"aps": {"alert": {"title": "小吉终端", "body": "你有一条新消息。"}}, "event_id": alert.event})
++        async with asyncio.timeout(10):
++            response = await self.transport.handle_async_request(request)
++            try:
++                await response.aread()
++                if response.status_code == 410:
++                    return True
++                if response.status_code == 400:
++                    return response.json().get("reason") in ("BadDeviceToken", "DeviceTokenNotForTopic")
++                if response.status_code != 200:
++                    LOG.warning("apns_request_not_accepted")
++                return False
++            finally:
++                await response.aclose()
++
++
++class Notifier:
++    def __init__(self, settings, accounts, store, apple):
++        self.settings, self.accounts, self.store, self.apple = settings, accounts, store, apple
++
++    def claim(self):
++        with self.accounts._begin() as db:
++            row = db.execute(text("""SELECT q.*, d.account_id FROM acct_apns_dispatch q
++                LEFT JOIN acct_apns_device d ON d.registration_id=q.registration_id
++                ORDER BY q.expires_ms,q.event_id,q.registration_id LIMIT 1""")).first()
++            if not row:
++                return False, None
++            params = {"r": row.registration_id, "event": row.event_id, "a": row.account_id}
++            grant = current(db, self.settings, self.accounts, row.account_id, row.grant_id) if row.account_id else None
++            device = db.execute(text("""SELECT d.*,s.expires_ms FROM acct_apns_device d
++                JOIN acct_session s ON d.session_id=s.session_id AND d.account_id=s.account_id
++                JOIN acct_letter_inbox i ON i.account_id=d.account_id
++                WHERE d.account_id=:a AND d.registration_id=:r AND i.event_id=:event""" + locked(db)), params).first()
++            # Consume before HTTP. A competing worker, restart, stale binding
++            # or uncertain response must never trigger a second system alert.
++            taken = db.execute(text("""DELETE FROM acct_apns_dispatch
++                WHERE event_id=:event AND registration_id=:r"""), params).rowcount
++            now = self.accounts.now_ms()
++            if (not taken or not device or not grant or grant.quiet_now() or grant.expires_ms <= now
++                    or device.expires_ms <= now or row.expires_ms <= now):
++                return True, None
++            try:
++                payload = open_registration(self.accounts.keys, device)
++            except (KeyRingError, ValueError):
++                return True, None
++            return True, Alert(row.event_id, row.registration_id, device.environment, payload["device_token"])
++
++    def retire(self, registration):
++        with self.accounts._begin() as db:
++            db.execute(text("DELETE FROM acct_apns_device WHERE registration_id=:r"), {"r": registration})
++
++    async def run_once(self):
++        if not self.apple:
++            return False
++        try:
++            busy, alert = await self.store.run(self.claim)
++            if alert and await self.apple.rejected(alert):
++                await self.store.run(self.retire, alert.registration)
++            return busy
++        except Exception:
++            LOG.warning("apns_delivery_unavailable")
++            return False
++
++    async def run(self):
++        while True:
++            if not await self.run_once():
++                await asyncio.sleep(5)
+diff --git a/accounts/hosted_letters.py b/accounts/hosted_letters.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9fb0b2bc75de1ff8a5cb5c76fe5dbea13ec43ea5
+--- /dev/null
++++ b/accounts/hosted_letters.py
+@@ -0,0 +1,263 @@
++"""One account-wide switch for letters generated by the independent worker.
++
++The originating session and the account's *existing* hosted line must both
++remain valid. No grant, bearer token or decrypted credential leaves the server.
++"""
++from __future__ import annotations
++
++import hmac
++from dataclasses import dataclass
++from datetime import UTC, datetime
++from typing import Literal
++from uuid import uuid4
++
++from fastapi import Request
++from fastapi.responses import JSONResponse
++from pydantic import Field, StrictBool
++from sqlalchemy import text
++
++from .. import hosted_letters as phone
++from .. import speech_time
++from ..public_contracts import StrictModel
++from ..public_security import PublicSecurityError
++from ..public_subscription import PROVIDER as SUBSCRIPTION_PROVIDER
++from ..session_context import _sign, _verify
++from .routes import DOCUMENTS
++
++PATH = "/public/v2/letters/background"
++NOTICE = "background-letter-cost-1"
++_CHALLENGE = b"project-snow-background-letter-confirm-1\x00"
++
++
++def config(settings):
++    return {"enabled": phone.config(settings)["enabled"], "notice_version": NOTICE}
++
++
++class Consent(StrictModel):
++    provider: str = Field(min_length=1, max_length=24)
++    model: str = Field(min_length=1, max_length=160)
++    reasoning_effort: None = None
++    credential: str = Field(min_length=42, max_length=42)
++    nonce: str = Field(min_length=1, max_length=1024)
++    notice_version: Literal["background-letter-cost-1"]
++    accepted_cost_notice: StrictBool
++
++
++def locked(db):
++    return " FOR UPDATE" if db.dialect.name == "postgresql" else ""
++
++
++def require_session(db, accounts, session):
++    # Recheck the cookie's exact session under the same account lock as a
++    # revoke/confirm. Account first, even when a different device consented.
++    owner = db.execute(text("SELECT status FROM acct_account WHERE account_id=:a" + locked(db)),
++                       {"a": session.account_id}).first()
++    login = db.execute(text("""SELECT expires_ms FROM acct_session WHERE account_id=:a AND session_id=:s"""
++                            + locked(db)), {"a": session.account_id, "s": session.session_id}).first()
++    if not owner or owner.status != "active" or not login or login.expires_ms <= accounts.now_ms():
++        phone._fail("session_expired", 401)
++
++
++@dataclass(frozen=True, repr=False)
++class Line:
++    account_id: str
++    session_id: str
++    subject: str
++    line_id: str
++    provider: str
++    model: str
++    expires_ms: int
++    binding: str
++
++
++@dataclass(frozen=True, repr=False)
++class Grant:
++    line: Line
++    grant_id: str
++    zone: str
++    quiet: str
++    expires_ms: int
++
++    def view(self):
++        return {"enabled": True, "nonce": None, "provider": self.line.provider, "model": self.line.model,
++                "expires_ms": self.expires_ms, "zone": self.zone, "quiet": self.quiet}
++
++    def clock(self):
++        return speech_time.from_headers({"X-Snow-Time-Zone": self.zone, "X-Snow-Quiet": self.quiet})
++
++    def quiet_now(self):
++        # SQL executor threads do not inherit the event loop's ContextVars.
++        token = speech_time.request_clock.set(self.clock())
++        try:
++            return speech_time.quiet_now()
++        finally:
++            speech_time.request_clock.reset(token)
++
++
++def _keys(account, session):
++    return (phone._hash("owner", account), phone._hash("session", account, session))
++
++
++def _line(db, settings, accounts, account, session, *, existing=False):
++    if not config(settings)["enabled"]:
++        return None
++    params = {"a": account, "s": session, "v": DOCUMENTS["key_hosting"]}
++    owner = db.execute(text("SELECT status,subject_hash FROM acct_account WHERE account_id=:a" + locked(db)),
++                       params).first()
++    if not owner or owner.status != "active":
++        return None
++    row = db.execute(text("""SELECT l.line_id,l.provider,l.model,l.expires_ms,s.expires_ms AS login_until,c.accepted_ms
++        FROM acct_line l JOIN acct_session s ON s.account_id=l.account_id
++        JOIN acct_consent c ON c.account_id=l.account_id
++        WHERE l.account_id=:a AND s.session_id=:s AND c.document='key_hosting'
++        AND c.version=:v AND c.withdrawn_ms IS NULL""" + locked(db)), params).first()
++    if (not row or not row.model.strip() or row.provider == SUBSCRIPTION_PROVIDER
++            or row.provider not in settings.enabled_providers):
++        return None
++    expires = min(row.expires_ms, row.login_until)
++    off = phone._read(db, owner.subject_hash, "proactive_off_letter")
++    if expires <= accounts.now_ms() or (off and phone._utc(off.expires_at) > accounts.now()):
++        return None
++    # 2.0 also advances these markers (including A -> B -> A, device-only
++    # credentials, closing then reopening). A missing marker fails closed.
++    revisions = [phone._read(db, k, phone._VERSION) for k in _keys(account, session)]
++    if existing and not all(revisions):
++        return None
++    binding = phone._hash(NOTICE, account, session, owner.subject_hash, row.line_id, row.provider, row.model,
++                          DOCUMENTS["key_hosting"], row.accepted_ms,
++                          *(phone._utc(r.verified_at).isoformat() if r else "" for r in revisions))
++    return Line(account, session, owner.subject_hash, row.line_id, row.provider, row.model, expires, binding)
++
++
++def current(db, settings, accounts, account, grant_id=None):
++    """Re-evaluate the stored approval, including when called within paid admission."""
++    row = db.execute(text("SELECT grant_id,session_id FROM acct_letter_grant WHERE account_id=:a"),
++                     {"a": account}).first()
++    if not row or (grant_id and row.grant_id != grant_id):
++        return None
++    line = _line(db, settings, accounts, account, row.session_id, existing=True)
++    if not line:
++        return None
++    stored = db.execute(text("""SELECT * FROM acct_letter_grant WHERE account_id=:a AND grant_id=:id"""
++                             + locked(db)), {"a": account, "id": row.grant_id}).first()
++    if (not stored or stored.notice_version != NOTICE or not hmac.compare_digest(stored.binding, line.binding)
++            or accounts.now_ms() >= stored.expires_ms):
++        return None
++    grant = Grant(line, stored.grant_id, stored.zone, stored.quiet, min(stored.expires_ms, line.expires_ms))
++    clock = grant.clock()
++    return grant if clock and (not stored.quiet or clock.quiet) else None
++
++
++def _pin(db, accounts, line):
++    # An old cleanup task deletes verification rows after expiry. Extend only
++    # the lifetime of the revision markers, never the 2.0 two-hour tickets.
++    until = datetime.fromtimestamp(line.expires_ms / 1000, UTC)
++    for key in _keys(line.account_id, line.session_id):
++        row = phone._read(db, key, phone._VERSION)
++        if not row or phone._utc(row.expires_at) < until:
++            phone._put(db, key, phone._VERSION, phone._utc(row.verified_at) if row else accounts.now(), until)
++
++
++def _clock(request):
++    clock = speech_time.request_clock.get()
++    if not clock or ("x-snow-quiet" in request.headers and not clock.quiet):
++        phone._fail("invalid_request", 422)
++    return clock.zone.key, "-".join(clock.quiet or ())
++
++
++class BackgroundLetters:
++    def __init__(self, settings, accounts):
++        self.settings, self.accounts = settings, accounts
++
++    def state(self, session, clock, consent=None, *, change_clock=False):
++        account = session.account_id
++        zone, quiet = clock
++        key = phone._hash("background", account)
++        with self.accounts._begin() as db:
++            require_session(db, self.accounts, session)
++            grant = current(db, self.settings, self.accounts, account)
++            if grant:
++                if consent:
++                    phone._fail()
++                if change_clock:
++                    db.execute(text("UPDATE acct_letter_grant SET zone=:z,quiet=:q WHERE grant_id=:id"),
++                               {"z": zone, "q": quiet, "id": grant.grant_id})
++                    return {**grant.view(), "zone": zone, "quiet": quiet}
++                return grant.view()
++            if change_clock:
++                phone._fail("invalid_proactive_authorization", 409)
++            line = _line(db, self.settings, self.accounts, account, session.session_id)
++            if not line:
++                if consent:
++                    phone._fail("line_expired", 409)
++                return {"enabled": False, "nonce": None}
++            now = self.accounts.now_ms()
++            context = phone._hash(NOTICE, line.binding, phone._revision(db, key).isoformat(), zone, quiet)
++            if not consent:
++                signed = _sign(self.settings, {"context": context, "until": now + 300_000}, _CHALLENGE, 1024)
++                return {"enabled": False, "nonce": signed}
++            try:
++                challenge = _verify(self.settings, consent.nonce, _CHALLENGE, 1024)
++            except PublicSecurityError:
++                phone._fail()
++            if (not consent.accepted_cost_notice or challenge.get("context") != context
++                    or challenge.get("until", 0) <= now or consent.provider != line.provider
++                    or consent.model != line.model or consent.credential != "acct1." + line.line_id):
++                phone._fail()
++            phone._advance(db, key, self.accounts.now())
++            _pin(db, self.accounts, line)
++            line = _line(db, self.settings, self.accounts, account, session.session_id, existing=True)
++            if not line:
++                phone._fail()
++            grant = Grant(line, str(uuid4()), zone, quiet, line.expires_ms)
++            db.execute(text("DELETE FROM acct_letter_grant WHERE account_id=:a"), {"a": account})
++            db.execute(text("""INSERT INTO acct_letter_grant
++                (account_id,session_id,grant_id,binding,notice_version,zone,quiet,issued_ms,expires_ms,next_ms)
++                VALUES (:a,:s,:id,:binding,:notice,:z,:q,:now,:expires,:now)"""),
++                {"a": account, "s": session.session_id, "id": grant.grant_id, "binding": line.binding,
++                 "notice": NOTICE, "z": zone, "q": quiet, "now": now, "expires": line.expires_ms})
++            return grant.view()
++
++    def revoke(self, session):
++        with self.accounts._begin() as db:
++            require_session(db, self.accounts, session)
++            phone._advance(db, phone._hash("background", session.account_id), self.accounts.now())
++            # This explicit account-wide stop also retires outstanding phone
++            # tickets and confirmation sheets on every signed-in device.
++            phone._advance(db, phone._hash("owner", session.account_id), self.accounts.now())
++            db.execute(text("DELETE FROM acct_letter_grant WHERE account_id=:a"), {"a": session.account_id})
++        return {"enabled": False}
++
++
++def private(value):
++    return JSONResponse(value, headers={"Cache-Control": "no-store"})
++
++
++def install(app, settings, gate, async_store):
++    from . import letter_inbox, notifications
++
++    letter_inbox.install(app, settings, gate)
++    notifications.install(app, settings, gate, async_store)
++    service = BackgroundLetters(settings, gate.accounts)
++    run = gate.runtime.run
++
++    @app.get(PATH)
++    async def background_status(request: Request):
++        session = phone._session(request, settings)
++        return private(await run(service.state, session, _clock(request)))
++
++    @app.post(PATH)
++    async def background_consent(request: Request, payload: Consent):
++        session = phone._session(request, settings)
++        await async_store.call("consume_limits", request.state.subject_hash, [("background_letter_hour", "hour", 20)])
++        return private(await run(service.state, session, _clock(request), payload))
++
++    @app.post(PATH + "/clock")
++    async def background_clock(request: Request, payload: phone.Revoke):
++        session = phone._session(request, settings)
++        await async_store.call("consume_limits", request.state.subject_hash, [("background_clock_hour", "hour", 120)])
++        return private(await run(service.state, session, _clock(request), change_clock=True))
++
++    @app.post(PATH + "/revoke")
++    async def background_revoke(request: Request, payload: phone.Revoke):
++        return private(await run(service.revoke, phone._session(request, settings)))
+diff --git a/accounts/letter_inbox.py b/accounts/letter_inbox.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..33eaf3d4b901118671e21b49fa7f3a58f1e797fe
+--- /dev/null
++++ b/accounts/letter_inbox.py
+@@ -0,0 +1,169 @@
++"""An account-scoped, replayable inbox. Cursors are local to each receiving device."""
++from __future__ import annotations
++
++import json
++from typing import Literal
++from uuid import UUID, uuid4
++
++from fastapi import Query, Request
++from pydantic import Field, model_validator
++from sqlalchemy import bindparam, text
++
++from .. import hosted_letters as phone
++from ..public_contracts import StrictModel
++from ..public_usage import response_usage
++from .hosted_letters import locked, private, require_session
++from .keys import KeyRingError
++from .store import DAY_MS
++
++INBOX = "/public/v2/letters/inbox"
++EVENTS = "/public/v2/notifications/events"
++PAGE = 50
++PURPOSE = "background-letter"
++ROOM = "background-letter-room"
++
++
++class Clear(StrictModel):
++    scope: Literal["thread", "all"]
++    character_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
++    through: int | None = Field(default=None, strict=True, ge=0, le=2**53 - 1)
++
++    @model_validator(mode="after")
++    def check_scope(self):
++        if (self.scope == "thread") != bool(self.character_id):
++            raise ValueError("invalid scope")
++        return self
++
++
++def _owner(account, event, seq, request):
++    return f"{account}:{event}:{seq}:{request}"
++
++
++def _open(keys, row):
++    owner = _owner(row.account_id, row.event_id, row.seq, row.request_id)
++    return json.loads(keys.open(PURPOSE, owner, row.key_id, row.payload_cipher))
++
++
++def save(db, accounts, grant, payload, result, *, notify=False):
++    """Called with the account lock, in the paid attempt's terminal transaction."""
++    account, now = grant.line.account_id, accounts.now_ms()
++    # Keep the high-water mark after an explicit clear and after expiry.
++    # Neither clock adjustments nor an empty inbox can reuse a device cursor.
++    seq = db.execute(text("""INSERT INTO acct_letter_cursor(account_id,seq) VALUES (:a,:now)
++        ON CONFLICT (account_id) DO UPDATE SET seq=CASE WHEN acct_letter_cursor.seq>=:now
++        THEN acct_letter_cursor.seq+1 ELSE :now END RETURNING seq"""), {"a": account, "now": now}).scalar_one()
++    event, request = str(uuid4()), str(payload.request_id)
++    message = {"seq": seq, "event_id": event, "created_ms": now, "request_id": request,
++               "character_id": payload.character_id, "source": "letter", "message_id": "proactive:" + request,
++               "status": "completed", "content_blocks": result["content_blocks"], "model_called": True,
++               "usage": response_usage(result, payload, "proactive"), "terminal_error": "", "idempotent_replay": False}
++    keys = accounts.keys
++    ciphertext = keys.seal(PURPOSE, _owner(account, event, seq, request),
++                           json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode())
++    db.execute(text("""INSERT INTO acct_letter_inbox
++        (event_id,account_id,seq,request_id,room_hash,key_id,payload_cipher,expires_ms)
++        VALUES (:event,:a,:seq,:request,:room,:key,:payload,:expires)"""),
++        {"event": event, "a": account, "seq": seq, "request": request, "key": keys.current,
++         "room": keys.digest(ROOM, account + ":" + payload.character_id),
++         "payload": ciphertext, "expires": now + 30 * DAY_MS})
++    if notify:
++        db.execute(text("""INSERT INTO acct_apns_dispatch (event_id,registration_id,grant_id,expires_ms)
++            SELECT :event,d.registration_id,:grant,:expires FROM acct_apns_device d
++            JOIN acct_session s ON s.session_id=d.session_id AND s.account_id=d.account_id
++            WHERE d.account_id=:a AND s.expires_ms>:now"""),
++            {"event": event, "grant": grant.grant_id, "expires": now + 300_000, "a": account, "now": now})
++
++
++def _watermark(db, account, *, lock=False):
++    return db.execute(text("SELECT seq FROM acct_letter_cursor WHERE account_id=:a" + (locked(db) if lock else "")),
++                      {"a": account}).scalar() or 0
++
++
++def discard(db, keys, account, *, character=None, through=None, requests=None):
++    """Share a transaction with an explicit inbox deletion or a cloud history deletion."""
++    watermark = _watermark(db, account, lock=True)
++    cutoff = watermark if through is None else min(watermark, through)
++    params = {"a": account, "through": cutoff}
++    sql = "DELETE FROM acct_letter_inbox WHERE account_id=:a AND seq<=:through"
++    expanding = []
++    if character:
++        sql += " AND room_hash IN :rooms"
++        expanding.append(bindparam("rooms", expanding=True))
++        params["rooms"] = keys.digests(ROOM, account + ":" + character)
++    if requests is not None:
++        sql += " AND request_id IN :requests"
++        expanding.append(bindparam("requests", expanding=True))
++        params["requests"] = requests
++    removed = db.execute(text(sql).bindparams(*expanding), params).rowcount
++    return {"removed": removed, "through": cutoff}
++
++
++def clear(accounts, session, payload):
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        return discard(db, accounts.keys, session.account_id, character=payload.character_id, through=payload.through)
++
++
++def read(accounts, session, after):
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        watermark = _watermark(db, session.account_id)
++        rows = db.execute(text("""SELECT * FROM acct_letter_inbox WHERE account_id=:a AND seq>:after
++            AND expires_ms>:now ORDER BY seq LIMIT :n"""),
++            {"a": session.account_id, "after": after, "now": accounts.now_ms(), "n": PAGE + 1}).all()
++    # Never skip an unreadable page and silently advance the device's cursor.
++    try:
++        return {"items": [_open(accounts.keys, row) for row in rows[:PAGE]], "more": len(rows) > PAGE,
++                "high_watermark": watermark}
++    except (KeyRingError, ValueError):
++        phone._fail("letter_inbox_unavailable", 503)
++
++
++def event_target(accounts, session, event):
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        row = db.execute(text("""SELECT * FROM acct_letter_inbox WHERE event_id=:event AND account_id=:a
++            AND expires_ms>:now"""), {"event": event, "a": session.account_id, "now": accounts.now_ms()}).first()
++    if not row:
++        phone._fail("notification_unavailable", 404)
++    try:
++        message = _open(accounts.keys, row)
++    except (KeyRingError, ValueError):
++        phone._fail("notification_unavailable", 404)
++    return {"event_id": event, "kind": "thread", "room": message["character_id"]}
++
++
++def reseal(db, keys, limit):
++    rows = db.execute(text("""SELECT * FROM acct_letter_inbox WHERE key_id<>:key ORDER BY event_id LIMIT :n"""),
++                      {"key": keys.current, "n": limit}).all()
++    moved = 0
++    for row in rows:
++        owner = _owner(row.account_id, row.event_id, row.seq, row.request_id)
++        value = keys.open(PURPOSE, owner, row.key_id, row.payload_cipher)
++        room = keys.digest(ROOM, row.account_id + ":" + json.loads(value)["character_id"])
++        moved += db.execute(text("""UPDATE acct_letter_inbox SET payload_cipher=:c,key_id=:key,room_hash=:room
++            WHERE event_id=:id AND key_id=:old"""), {"c": keys.seal(PURPOSE, owner, value), "key": keys.current,
++                                                     "room": room, "id": row.event_id, "old": row.key_id}).rowcount
++    return moved
++
++
++def install(app, settings, gate):
++    @app.get(INBOX)
++    async def letter_inbox(request: Request, after: int = Query(0, ge=0, le=2**53 - 1)):
++        session = phone._session(request, settings, phone=False)
++        return private(await gate.runtime.run(read, gate.accounts, session, after))
++
++    @app.post(INBOX + "/clear")
++    async def clear_inbox(request: Request, payload: Clear):
++        session = phone._session(request, settings, phone=False)
++        return private(await gate.runtime.run(clear, gate.accounts, session, payload))
++
++    @app.get(EVENTS + "/{event_id}")
++    async def notification_target(request: Request, event_id: str):
++        session = phone._session(request, settings, phone=False)
++        try:
++            if str(UUID(event_id, version=4)) != event_id:
++                raise ValueError
++        except ValueError:
++            phone._fail("notification_unavailable", 404)
++        return private(await gate.runtime.run(event_target, gate.accounts, session, event_id))
+diff --git a/accounts/letter_worker.py b/accounts/letter_worker.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..49e414110484f9118c38039cba964ecceb621c47
+--- /dev/null
++++ b/accounts/letter_worker.py
+@@ -0,0 +1,314 @@
++"""Run with python -m backend.snow_app.accounts.letter_worker.
++
++Only this separate, bounded process schedules server-originated letters. It
++opens no listening socket, never visits a client and does not take a chat slot.
++"""
++from __future__ import annotations
++
++import argparse
++import asyncio
++import hashlib
++import logging
++import secrets
++import sys
++from uuid import UUID, uuid4
++
++from sqlalchemy import create_engine, text
++
++from .. import proactive_message, speech_time
++from ..async_store import AsyncPublicStore
++from ..config import PublicSettings, Settings
++from ..mvp_policy import MVP_CHARACTERS
++from ..proactive_store import LETTER_GAP
++from ..public_contracts import LetterRequest
++from ..public_providers import ProviderHTTPPool, ProviderRequestError, provider_spec, relay_provider_spec
++from ..public_security import sign_state
++from ..public_service import PublicChatService
++from ..public_store import PublicStore, PublicStoreUnavailable
++from . import letter_inbox
++from .apns import Apple, Notifier
++from .hosted_letters import config, current
++from .keys import KeyRing, KeyRingError
++from .store import AccountError, AccountStore
++
++LOG = logging.getLogger("snow.letters")
++PREFIX = "bg-letter:"
++POLL_SECONDS = 15
++
++
++class Admission:
++    """Lock and check the original grant at reserve, before HTTP and at completion."""
++
++    def __init__(self, worker, grant, character, day):
++        self.worker, self.grant, self.character, self.day = worker, grant, character, day
++
++    def allowed(self, db):
++        worker, grant = self.worker, self.grant
++        active = current(db, worker.settings, worker.accounts, grant.line.account_id, grant.grant_id)
++        return (active == grant and self.day == proactive_message._day() and not grant.quiet_now()
++                and self.character not in worker.pending(db, grant.line.subject, self.day))
++
++    def reserve(self, db):
++        if not self.allowed(db):
++            return False
++        # This update commits together with public_proactive_attempt, before
++        # opening HTTP. A lost ACK never makes the request eligible again.
++        self.worker.postpone(db, self.grant, int(LETTER_GAP.total_seconds()))
++        return True
++
++    async def valid(self):
++        def check():
++            with self.worker.accounts._begin() as db:
++                return self.allowed(db)
++        return await self.worker.store.run(check)
++
++
++class LetterWorker:
++    def __init__(self, settings, accounts, store, service, *, notify=False):
++        self.settings, self.accounts, self.store, self.service = settings, accounts, store, service
++        self.notify = notify
++
++    def reconcile(self):
++        """A crash leaves an attempt charged against the window; it is never a queue item."""
++        with self.accounts._begin() as db:
++            db.execute(text("""UPDATE public_proactive_attempt SET status='unknown'
++                WHERE status='processing' AND request_id LIKE 'bg-letter:%'
++                AND NOT EXISTS (SELECT 1 FROM public_request_leases l
++                  WHERE l.request_id=public_proactive_attempt.request_id AND l.lease_expires_at>:now)"""),
++                {"now": self.accounts.now()})
++
++    def claim_due(self):
++        # A short planning lease, held in the DB even if the worker dies.
++        # Never hold a row lock or a database connection while calling a model.
++        now = self.accounts.now_ms()
++        with self.accounts._begin() as db:
++            skip = " FOR UPDATE SKIP LOCKED" if db.dialect.name == "postgresql" else ""
++            return db.execute(text("""UPDATE acct_letter_grant SET next_ms=:later WHERE account_id=(
++                SELECT account_id FROM acct_letter_grant WHERE next_ms<=:now
++                ORDER BY next_ms,account_id LIMIT 1""" + skip + ") RETURNING account_id,grant_id"),
++                {"now": now, "later": now + 60_000}).first()
++
++    def postpone(self, db, grant, seconds):
++        db.execute(text("UPDATE acct_letter_grant SET next_ms=:later WHERE grant_id=:id"),
++                   {"later": self.accounts.now_ms() + seconds * 1000, "id": grant.grant_id})
++
++    @staticmethod
++    def pending(db, subject, day):
++        return set(db.execute(text("""SELECT character_id FROM public_rendezvous_authority
++            WHERE subject_hash=:s AND schedule_date=:d AND closed=0"""), {"s": subject, "d": day}).scalars())
++
++    def plan(self, due):
++        with self.accounts._begin() as db:
++            grant = current(db, self.settings, self.accounts, due.account_id, due.grant_id)
++            if not grant:
++                db.execute(text("DELETE FROM acct_letter_grant WHERE grant_id=:id"), {"id": due.grant_id})
++                return None
++            window = self.store.store._letter_window(db, grant.line.subject, self.accounts.now())
++            if window["wait_seconds"]:
++                self.postpone(db, grant, window["wait_seconds"])
++                return None
++            day = proactive_message._day()
++            skip = set(window["recent"]) | self.pending(db, grant.line.subject, day)
++            return grant, day, skip
++
++    def prepare(self, grant, day, skip):
++        # Reconstruct the same subject/day schedule as the public scene. A new
++        # site day needs no stored chat history or stale client state package.
++        line = grant.line
++        world = self.service.chat._default_state(line.subject)
++        if world["schedule_date"] != day:
++            return None
++        eligible = [c.character_id for c in MVP_CHARACTERS
++                    if c.character_id not in skip and c.character_id not in world.get("pending_rendezvous", {})
++                    and (place := world["presence"].get(c.character_id, {}).get("location"))
++                    and place != world["analyst_location"]]
++        if not eligible:
++            return None
++        payload = LetterRequest(request_id=uuid4(), character_id=secrets.choice(eligible),
++                                provider=line.provider, model=line.model, model_session_id=UUID(grant.grant_id),
++                                notice_version=proactive_message.LETTER_NOTICE_VERSION,
++                                state_package=sign_state(self.settings, world))
++        presence = self.service.prepare_letter(payload, line.subject)
++        return payload, presence
++
++    def credentials(self, grant):
++        line = grant.line
++        claims = self.accounts.open_line(line.account_id, line.line_id)
++        if claims.get("provider") != line.provider or not claims.get("api_key"):
++            raise AccountError("line_expired")
++        spec = provider_spec(line.provider, self.settings.enabled_providers)
++        if line.provider == "relay":
++            if not claims.get("relay_base"):
++                raise AccountError("line_expired")
++            spec = relay_provider_spec(claims["relay_base"])
++        return spec, claims["api_key"]
++
++    def retire(self, grant):
++        with self.accounts._begin() as db:
++            db.execute(text("DELETE FROM acct_letter_grant WHERE grant_id=:id"), {"id": grant.grant_id})
++
++    async def renew(self, request_id):
++        while True:
++            await asyncio.sleep(12)
++            try:
++                if not await self.store.call("renew_leases", self.store.owner_token, [request_id]):
++                    return
++            except PublicStoreUnavailable:
++                # The terminal transaction checks the lease. A late reply
++                # cannot be delivered by an owner that lost its reservation.
++                LOG.warning("background_letter_lease_unavailable")
++
++    async def run_once(self):
++        if not config(self.settings)["enabled"]:
++            return False
++        due = await self.store.run(self.claim_due)
++        if not due:
++            return False
++        plan = await self.store.run(self.plan, due)
++        if not plan:
++            return True
++        grant, day, skip = plan
++        token = speech_time.request_clock.set(grant.clock())
++        try:
++            if speech_time.quiet_now():
++                return True
++            prepared = await asyncio.to_thread(self.prepare, grant, day, skip)
++            if not prepared:
++                return True
++            payload, presence = prepared
++            try:
++                spec, api_key = await self.store.run(self.credentials, grant)
++            except (AccountError, KeyRingError, ProviderRequestError, ValueError):
++                await self.store.run(self.retire, grant)
++                return True
++            guard = Admission(self, grant, payload.character_id, day)
++            cache_id = PREFIX + str(payload.request_id)
++            digest = hashlib.sha256((grant.grant_id + cache_id).encode()).hexdigest()
++            status, _ = await self.store.call("claim_letter", cache_id, grant.line.subject, digest, day=day,
++                character_id=payload.character_id, expires=proactive_message._retention(day), check_hosted=guard.reserve)
++            if status == "claimed":
++                heartbeat = asyncio.create_task(self.renew(cache_id))
++                try:
++                    await self.deliver(cache_id, guard, payload, presence, spec, api_key)
++                finally:
++                    heartbeat.cancel()
++                    await asyncio.gather(heartbeat, return_exceptions=True)
++            return True
++        finally:
++            speech_time.request_clock.reset(token)
++
++    async def deliver(self, cache_id, guard, payload, presence, spec, api_key):
++        started = rejected = False
++
++        def mark():
++            nonlocal started
++            started = True
++
++        try:
++            async with asyncio.timeout(130):
++                result = await self.service.generate(payload, lambda: self.service.letter_brief(payload, presence),
++                    spec, api_key, on_publication=mark, hosted=guard)
++        except ProviderRequestError as error:
++            rejected = error.code == "provider_credential_rejected"
++            certain = rejected or (error.failure and 400 <= error.failure.http_status < 500)
++            result = {"status": "failed" if certain or not started else "unknown"}
++        except Exception:
++            result = {"status": "unknown" if started else "failed"}
++
++        def publish(db):
++            if rejected:
++                db.execute(text("DELETE FROM acct_letter_grant WHERE grant_id=:id"), {"id": guard.grant.grant_id})
++            elif result["status"] == "completed" and guard.allowed(db):
++                letter_inbox.save(db, self.accounts, guard.grant, payload, result, notify=self.notify)
++
++        # No prompt, message, secret, line handle or provider/model identifier
++        # in the ordinary result cache. This request can never be submitted via HTTP.
++        receipt = {"status": result["status"], "model_called": started,
++                   "usage": {"provider_calls": int(started)}}
++        try:
++            await self.store.call("complete_proactive", cache_id, receipt, publish=publish)
++        except PublicStoreUnavailable:
++            # The ACK may have been lost after both the inbox and receipt
++            # committed. Recovery only observes the attempt, never resubmits.
++            LOG.warning("background_letter_commit_uncertain")
++
++
++async def serve(*, once=False, check=False):
++    settings = PublicSettings.from_environment()
++    if not config(settings)["enabled"] or not settings.account_keys or not settings.state_hmac_key:
++        raise RuntimeError("letters unavailable")
++    if not settings.database_url.startswith(("postgresql://", "postgresql+psycopg://")):
++        raise RuntimeError("database unavailable")
++    engine = create_engine(settings.database_url, pool_size=2, max_overflow=0, pool_timeout=2, pool_pre_ping=True,
++                           connect_args={"connect_timeout": 3, "options": "-c statement_timeout=5000 -c lock_timeout=2000"})
++    store = AsyncPublicStore(PublicStore("", engine=engine), workers=2, queued=4)
++    accounts = AccountStore(engine, KeyRing(settings.account_keys))
++    http, chat = ProviderHTTPPool(), None
++    apple = notification_task = None
++    try:
++        with accounts._begin() as db:
++            for table in ("acct_letter_grant", "acct_letter_inbox", "acct_apns_device", "acct_apns_dispatch",
++                          "public_proactive_attempt", "public_request_leases"):
++                db.execute(text(f"SELECT 1 FROM {table} LIMIT 0"))
++        if check:
++            return
++        chat = PublicChatService(Settings.from_environment(), settings, provider_client=http)
++        service = proactive_message.ProactiveMessageService(settings, chat, None, http)
++        apple = Apple.configured()
++        worker = LetterWorker(settings, accounts, store, service, notify=apple is not None)
++        notifier = Notifier(settings, accounts, store, apple)
++        if apple and not once:
++            notification_task = asyncio.create_task(notifier.run())
++        next_reconcile = 0
++        while True:
++            try:
++                now = asyncio.get_running_loop().time()
++                if now >= next_reconcile:
++                    await store.run(worker.reconcile)
++                    next_reconcile = now + 60
++                busy = await worker.run_once()
++            except Exception:
++                if once:
++                    raise
++                LOG.warning("background_letter_cycle_failed")
++                busy = False
++            if once:
++                for _ in range(64):
++                    if not await notifier.run_once():
++                        break
++                return
++            if not busy:
++                await asyncio.sleep(POLL_SECONDS)
++    finally:
++        if notification_task:
++            notification_task.cancel()
++            await asyncio.gather(notification_task, return_exceptions=True)
++        if apple:
++            await apple.transport.aclose()
++        await store.close()
++        await http.close()
++        if chat is not None:
++            chat.close()
++        engine.dispose()
++
++
++def main():
++    parser = argparse.ArgumentParser(description="Run the isolated 小吉终端 letter worker")
++    mode = parser.add_mutually_exclusive_group()
++    mode.add_argument("--check", action="store_true", help="check settings and schema without scheduling work")
++    mode.add_argument("--once", action="store_true", help="process at most one due grant and exit")
++    args = parser.parse_args()
++    for name in ("httpx", "httpcore"):
++        logging.getLogger(name).setLevel(logging.CRITICAL)
++    try:
++        asyncio.run(serve(once=args.once, check=args.check))
++    except KeyboardInterrupt:
++        return 0
++    except Exception:
++        print("background_letter_worker_unavailable", file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/accounts/notifications.py b/accounts/notifications.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee1bc8e43300583c896992b14683022ce48d3029
+--- /dev/null
++++ b/accounts/notifications.py
+@@ -0,0 +1,114 @@
++"""Account-bound Apple installations. An installation and a token each have one live owner."""
++from __future__ import annotations
++
++import json
++from typing import Literal
++from uuid import uuid4
++
++from fastapi import Request, Response
++from pydantic import ConfigDict, Field
++from sqlalchemy import bindparam, text
++
++from .. import hosted_letters as phone
++from ..public_contracts import StrictModel
++from .hosted_letters import locked, require_session
++
++PATH = "/public/v2/notifications/apns"
++PURPOSE = "apns-device"
++INSTALLATION = "apns-installation"
++TOKEN = "apns-token"
++
++
++class Installation(StrictModel):
++    model_config = ConfigDict(str_strip_whitespace=False)
++    installation_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
++
++
++class Register(Installation):
++    environment: Literal["sandbox", "production"]
++    device_token: str = Field(min_length=2, max_length=512, pattern=r"^(?:[0-9a-f]{2}){1,256}$")
++
++
++def _owner(account, session, registration, environment):
++    return f"{account}:{session}:{registration}:{environment}"
++
++
++def open_registration(keys, row):
++    owner = _owner(row.account_id, row.session_id, row.registration_id, row.environment)
++    return json.loads(keys.open(PURPOSE, owner, row.key_id, row.token_cipher))
++
++
++def _serialize(db, digests):
++    # Rows may not exist yet, and two accounts may be binding the same
++    # installation or token. Lock these keys in stable order across workers.
++    if db.dialect.name == "postgresql":
++        for key in sorted({int(value[:15], 16) for value in digests}):
++            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
++
++
++def register(accounts, session, payload):
++    keys = accounts.keys
++    ids = keys.digests(INSTALLATION, payload.installation_id)
++    tokens = keys.digests(TOKEN, payload.device_token)
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        _serialize(db, ids + tokens)
++        found = db.execute(text("""SELECT registration_id,account_id,session_id,environment,installation_hash,token_hash
++            FROM acct_apns_device WHERE installation_hash IN :ids OR token_hash IN :tokens""" + locked(db))
++            .bindparams(bindparam("ids", expanding=True), bindparam("tokens", expanding=True)),
++            {"ids": ids, "tokens": tokens}).all()
++        if len(found) == 1:
++            row = found[0]
++            if (row.account_id == session.account_id and row.session_id == session.session_id
++                    and row.environment == payload.environment and row.installation_hash in ids and row.token_hash in tokens):
++                return
++        for row in found:
++            db.execute(text("DELETE FROM acct_apns_device WHERE registration_id=:r"), {"r": row.registration_id})
++        registration = str(uuid4())
++        owner = _owner(session.account_id, session.session_id, registration, payload.environment)
++        ciphertext = keys.seal(PURPOSE, owner, payload.model_dump_json().encode())
++        db.execute(text("""INSERT INTO acct_apns_device
++            (registration_id,account_id,session_id,installation_hash,token_hash,environment,key_id,token_cipher)
++            VALUES (:r,:a,:s,:i,:t,:e,:key,:c)"""),
++            {"r": registration, "a": session.account_id, "s": session.session_id, "i": ids[0], "t": tokens[0],
++             "e": payload.environment, "key": keys.current, "c": ciphertext})
++
++
++def revoke(accounts, session, payload):
++    ids = accounts.keys.digests(INSTALLATION, payload.installation_id)
++    with accounts._begin() as db:
++        require_session(db, accounts, session)
++        _serialize(db, ids)
++        db.execute(text("""DELETE FROM acct_apns_device WHERE installation_hash IN :ids
++            AND account_id=:a AND session_id=:s""").bindparams(bindparam("ids", expanding=True)),
++            {"ids": ids, "a": session.account_id, "s": session.session_id})
++
++
++def reseal(db, keys, limit):
++    rows = db.execute(text("SELECT * FROM acct_apns_device WHERE key_id<>:key ORDER BY registration_id LIMIT :n"),
++                      {"key": keys.current, "n": limit}).all()
++    moved = 0
++    for row in rows:
++        device = open_registration(keys, row)
++        owner = _owner(row.account_id, row.session_id, row.registration_id, row.environment)
++        moved += db.execute(text("""UPDATE acct_apns_device SET token_cipher=:c,key_id=:key,
++            installation_hash=:i,token_hash=:t WHERE registration_id=:r AND key_id=:old"""),
++            {"c": keys.seal(PURPOSE, owner, json.dumps(device).encode()), "key": keys.current, "old": row.key_id,
++             "i": keys.digest(INSTALLATION, device["installation_id"]), "t": keys.digest(TOKEN, device["device_token"]),
++             "r": row.registration_id}).rowcount
++    return moved
++
++
++def install(app, settings, gate, async_store):
++    @app.post(PATH + "/register", status_code=204)
++    async def apns_register(request: Request, payload: Register):
++        session = phone._session(request, settings, phone=False)
++        await async_store.call("consume_limits", request.state.subject_hash, [("apns_register_hour", "hour", 120)])
++        await gate.runtime.run(register, gate.accounts, session, payload)
++        return Response(status_code=204, headers={"Cache-Control": "no-store"})
++
++    @app.post(PATH + "/revoke", status_code=204)
++    async def apns_revoke(request: Request, payload: Installation):
++        session = phone._session(request, settings, phone=False)
++        await gate.runtime.run(revoke, gate.accounts, session, payload)
++        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+diff --git a/accounts/runtime.py b/accounts/runtime.py
+index 94d927787b8a8d99d8ecfdb3ed450282f71c3f55..584223c3d0d9dff807494b09b60c24a65b8cdda5 100644
+--- a/accounts/runtime.py
++++ b/accounts/runtime.py
+@@ -23 +23,2 @@ _REVISIONS = ("20261207_0014_accounts_v1", "20261207_0015_chat_sync_v1", "202612
+-              "20261216_0019_voice_settings", "20261216_0020_group_speech")
++              "20261216_0019_voice_settings", "20261216_0020_group_speech",
++              "20261226_0021_background_letters")
+@@ -27,0 +29,5 @@ def create_local_schema(engine) -> None:
++    if engine.dialect.name == "sqlite":
++        # The preview StaticPool keeps this one connection. As on PostgreSQL,
++        # ending a login must cascade to its devices and letter authorization.
++        with engine.connect() as db:
++            db.exec_driver_sql("PRAGMA foreign_keys=ON")
+diff --git a/accounts/store.py b/accounts/store.py
+index 92449e48c57fd6b151e5f7c79b76bc0749377937..d01c1653a61185c7214096c8a603bdfc4bfb50dd 100644
+--- a/accounts/store.py
++++ b/accounts/store.py
+@@ -761,0 +762,3 @@ class AccountStore:
++            if row:
++                self._rows(db, "DELETE FROM acct_apns_device WHERE account_id=:a", a=account_id)
++                self._rows(db, "DELETE FROM acct_letter_grant WHERE account_id=:a", a=account_id)
+@@ -803 +806 @@ class AccountStore:
+-                                  "acct_voice_dispatch")}
++                                  "acct_voice_dispatch", "acct_apns_dispatch", "acct_letter_inbox", "acct_letter_grant")}
+@@ -806,0 +810,2 @@ class AccountStore:
++        from . import letter_inbox, notifications
++
+@@ -838,0 +844,2 @@ class AccountStore:
++            moved += letter_inbox.reseal(db, self.keys, limit)
++            moved += notifications.reseal(db, self.keys, limit)
+diff --git a/character_appearance.py b/character_appearance.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..23a872504b582a88e943030922f028b3ea4da94c
+--- /dev/null
++++ b/character_appearance.py
+@@ -0,0 +1,47 @@
++"""Separate reviewed height from observations about one specific illustration."""
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++
++
++MEDIA_VERSION = "2026.09.09.character.1"
++_FIELDS = {"character_id", "display_name", "stage_asset_path", "stage_asset_sha256", "hair", "pose", "outfit"}
++
++
++def height_statement(height: str) -> str:
++    if height == "158cm（自称160cm）":
++        return "我的身高写的是158cm，我自己说是160cm。"
++    return f"我身高{height}。" if height else ""
++
++
++def fingerprint(row: dict) -> str:
++    """A changed paraphrase, subject or source invalidates an old review."""
++    public = {key: row[key] for key in _FIELDS}
++    data = json.dumps([MEDIA_VERSION, row["review_status"], public], ensure_ascii=False, sort_keys=True,
++                      separators=(",", ":"))
++    return hashlib.sha256(data.encode("utf-8")).hexdigest()
++
++
++def valid_portrait(card: dict, row: dict, *, approved_only: bool = True) -> bool:
++    if not isinstance(row, dict) or set(row) != _FIELDS | {"review_status", "decision"}:
++        return False
++    cid, name = card["character_id"], card["display_name"]
++    digest = row["stage_asset_sha256"]
++    if (cid != row["character_id"] or name != row["display_name"]
++            or not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest)
++            or row["stage_asset_path"] != f"expressions/{cid}/stage/neutral.stage.{digest[:16]}.webp"):
++        return False
++    for key in ("hair", "pose", "outfit"):
++        text = row[key]
++        if not isinstance(text, str) or not re.fullmatch(r"我[\u3400-\u9fff，、]{3,59}。", text):
++            return False
++    if row["review_status"] == "draft":
++        return not approved_only and row["decision"] is None
++    if row["review_status"] not in ({"approved"} if approved_only else {"approved", "rejected"}):
++        return False
++    decision = row["decision"]
++    return (isinstance(decision, dict) and set(decision) == {"receipt", "sha256"}
++            and isinstance(decision["receipt"], str) and bool(decision["receipt"].strip())
++            and decision["sha256"] == fingerprint(row))
+diff --git a/chat_sync/store.py b/chat_sync/store.py
+index 202c8d854df8525761f7fa16a323b54f98f69978..e01d8891792066124a063498485e1484bb99ef13 100644
+--- a/chat_sync/store.py
++++ b/chat_sync/store.py
+@@ -22,0 +23 @@ from ..accounts.keys import KeyRing
++from ..accounts.letter_inbox import discard as discard_letters
+@@ -110,0 +112 @@ class SyncStore:
++        discard_letters(db, self.keys, account_id)
+@@ -209,0 +212,5 @@ class SyncStore:
++            if deleted and stream_id.startswith("thread:"):
++                ids = [r["id"].removeprefix("m:proactive:") for r in records
++                       if r["data"] is None and r["id"].startswith("m:proactive:")]
++                if ids:
++                    discard_letters(db, self.keys, account_id, character=stream_id[7:], requests=ids)
+@@ -235,0 +243,2 @@ class SyncStore:
++            if stream_id.startswith("thread:"):
++                discard_letters(db, self.keys, account_id, character=stream_id[7:])
+diff --git a/conversation_style.py b/conversation_style.py
+index 2556f8507a6ab3a611f84741fe0354e03a59a442..97ac68237282cc00a7359a16cd1b26cb2de3786c 100644
+--- a/conversation_style.py
++++ b/conversation_style.py
+@@ -5,0 +6,87 @@ from .relationship_address import QUOTED
++# Static across providers and proxy transports. No dialogue, provider options,
++# generated examples or regex tables belong in this instruction.
++NATURAL_REPLY = "用自己惯用的中文直接说在意的细节。表态和比较要有具体所指，话说完就停，真有想问的再问。"
++
++# Recognition is intentionally broader than editing. A possible pattern in a
++# speaker's history can only select an authored cue, never trigger a rewrite.
++_RECEIPT = (
++    r"(?:(?:这|那)(?:一)?(?:句(?:话)?|话|番话|份心意)[，,]?(?:我|我就)|我(?:把)?这(?:句(?:话)?|话))"
++    r"(?:先|就|算是|可)?(?:收[下到着]|记[下住着]|接[住下着]|不接)(?:来|了|啦|吧)?"
++)
++_STANCE = re.compile(
++    _RECEIPT + r"|(?:行|好|成)[，,]?(?:这次)?我认(?:了)?|你(?:去|走)[，,]?我(?:就)?跟"
++    r"|我不拦(?:你)?|(?:^|[。！？!?，,])稳(?:[。！!，,]|$)|(?:睡|歇)吧[，,]?我(?:在这儿?)?守着"
++    r"|你自己(?:掂量|看着办)|(?:这|那)(?:一)?句(?:话)?[，,]?我(?:就)?不(?:接|收)"
++)
++_COMPARE = re.compile(r"(?:比(?:起)?(?:刚才|之前|方才|上一(?:回|次|句)|刚刚)(?:更|要|还|稍微)?"
++                      r"(?:重|稳|轻|沉|真|实|软|硬)|(?:声音|语气|尾音).{0,6}没.{0,4}(?:但|却|可是))")
++_COMFORT = re.compile(r"听起来|我能理解|我理解你|如果你愿意|随时告诉我|希望这能|我会一直在|对我来说这意味着|我感到非常")
++
++
++def repetition_hint(recent):
++    """Bounded, speaker-local selection. Never return anything from the input."""
++    lines = [QUOTED.sub("", s[:320].strip()) for s in recent[-3:] if isinstance(s, str) and s[:320].strip()]
++    signs = []
++    if len(lines) >= 2:
++        a, b = lines[-2:]
++        if a.endswith(("？", "?")) and b.endswith(("？", "?")):
++            signs.append("刚连问过两次，这回能说清就收住。")
++        if len(a) >= 3 and a[:3] == b[:3]:
++            signs.append("前两句开头相同，换个切入点，称呼也可省下。")
++        if _COMFORT.search(a) and _COMFORT.search(b):
++            signs.append("前两次都有客套话，这次用一句家常话回应具体处。")
++    if any(_STANCE.search(line) or _COMPARE.search(line) for line in lines):
++        signs.append("上次已经表过态，这回直接讲自己的想法或打算。")
++    return "".join(signs)
++
++
++def recent_hint(turns):
++    return repetition_hint([t.get("assistant") for t in turns[-3:] if isinstance(t, dict)])
++
++
++# Remove at most ONE free-standing stock acknowledgment in an unpublished
++# verbal block. Restrict both sides of the edit instead of deleting clauses
++# containing suspect words. Refusals, promises, comparisons, names, quotes,
++# instructions to remember things and ambiguous continuations are preserved.
++_EMPTY_OPENING = re.compile(
++    r"^(?:这(?:一)?(?:句(?:话)?|话|番话)[，,]?我(?:就|可)?(?:收下|收到|记下|记住)(?:了|啦)|"
++    r"我(?:把)?这(?:一)?(?:句(?:话)?|话)(?:收下|记下|记住)了)[。！!]\s*"
++    r"(?P<answer>我(?:更|还是|倒是|最|比较|倒)?(?:喜欢|想吃|想喝|想听|想试|想看|想去|选|挑|偏爱)"
++    r"[\u3400-\u9fff，、]{3,100}[。！!])$"
++)
++_KEEP_PROMPT = re.compile(
++    r"记|忘|收|存|原文|原话|台词|重复|复述|模仿|改写|翻译|引用|朗读|写|念|口头禅|约定|答应|"
++    r"别|不|没|拒|禁止|保密|边界|守夜|值班|重量|公斤|kg|时间|今天|明天|点钟|分钟|[\d“”「」『』‘’\"'《》]"
++)
++_KEEP_ANSWER = re.compile(r"没|不|别|无|拒|等到|刚才|昨天|今天|明天|[一二三四五六七八九十两]+[时点月日号]|但是|不过|记|收下")
++
++
++def concise_blocks(blocks, message, *, protected=()):
++    """Leave block count, order and metadata unchanged, including memory indices."""
++    if len(message) > 600 or _KEEP_PROMPT.search(message):
++        return blocks
++    for i, block in enumerate(blocks):
++        if block.get("type") not in {"speech", "message"}:
++            continue
++        text = block.get("text") or ""
++        match = _EMPTY_OPENING.fullmatch(text) if len(text) <= 150 else None
++        if not match or _KEEP_ANSWER.search(match["answer"]):
++            break
++        if any(name in text for name in DIRECTION) or any(term and term in text for term in protected):
++            break
++        return [*blocks[:i], {**block, "text": match["answer"]}, *blocks[i + 1:]]
++    return blocks
++
++
++def published_prefix(blocks, observer, context):
++    """Require the original provider prefix even if two variants would trim alike."""
++    published = observer.published_blocks
++    original = context.get("_original_spoken_block")
++    if published and original:
++        if not blocks or blocks[0] != original:
++            observer.fail("published_prefix_changed")
++        blocks = [published[0], *blocks[1:]]
++    observer.ensure_prefix(blocks)
++    return blocks
++
++
+@@ -33,0 +121,25 @@ DIRECTION = {
++# Small greeting fragments for failed generation only. They describe a
++# reaction to this greeting, never a location, shared event or agreement.
++_HELLO = {
++    "里芙": "我在。陪你一会儿。", "芬妮": "哼，算你有眼光，来找我聊天。",
++    "肴": "嗯哼，咱俩随便聊聊。", "安卡希雅": "嗯，双人时间。",
++    "伊切尔": "嘿嘿，我喜欢你这样叫我。", "克罗瑞娜": "请说吧，我很乐意听。",
++    "凯茜娅": "再叫我一声也行哦。", "卜卜": "来啦来啦！",
++    "奈莉德": "嗯，我想听你慢慢讲。", "妮塔": "嘿，找我就对了！",
++    "恩雅": "见你来打招呼，心情都好了。", "晴": "嗯，咱们聊会儿！",
++    "猫汐尔": "嗯，耳朵竖起来了。", "琴诺": "嗯……能聊一会儿，我很高兴。",
++    "瑟瑞斯": "有空。说点私事也可以。", "米娅": "我也想跟你多说几句呢。",
++    "胧嫣": "难得清谈，随意些就好。", "芙提雅": "到！嘿嘿，答得够快吧。",
++    "苔丝": "猜猜我有多高兴？", "茉莉安": "我很乐意奉陪。",
++    "薇蒂雅": "这声招呼倒是很合我心意。", "辰星": "嗯，你说，我听着。",
++}
++
++
++def greeting_reply(context, opening):
++    recent = {t.get("assistant") for t in (context.get("session_context") or {}).get("turns", [])[-3:]}
++    name = getattr(context.get("character"), "display_name", "")
++    tone = _HELLO.get(name, "")
++    options = (opening + tone, opening, opening + "我在呢。", opening + "聊会儿吧。")
++    return next((text for text in options if text not in recent), opening)
++
++
+@@ -37 +149 @@ def direction(name, message, recent=(), *, scene="text"):
+-    message = QUOTED.sub("", str(message or ""))[-2000:].strip()
++    message = QUOTED.sub("", str(message or "")[-2000:]).strip()
+@@ -55,9 +167 @@ def direction(name, message, recent=(), *, scene="text"):
+-    history = [s.strip() for s in recent[-3:] if isinstance(s, str) and s.strip()]
+-    if len(history) >= 2:
+-        if all(line.endswith(("？", "?")) for line in history[-2:]):
+-            notes.append("刚连问过两次，这回能说清就收住。")
+-        if len(history[-1]) >= 3 and history[-1][:3] == history[-2][:3]:
+-            notes.append("前两句开头相同，换个切入点，称呼也可省下。")
+-        if all(re.search(r"如果你愿意|听起来|我能理解|我理解你|随时告诉我|希望这能|我会一直在", line)
+-               for line in history[-2:]):
+-            notes.append("前两次都用了客套话，这回直接回应眼前的事，不加例行承诺。")
++    notes.append(repetition_hint(recent))
+diff --git a/dialogue_output.py b/dialogue_output.py
+index d7dc0a8c6217af39ffef05a387edd73d6475038c..07716c9149ddf8ea1a87ff0fe3d4e51b2447c3c0 100644
+--- a/dialogue_output.py
++++ b/dialogue_output.py
+@@ -222 +222 @@ def _normalize_content_blocks_with_diagnostics(
+-            match = re.match(r"^([^。！？!?\r\n]{2,240}[。！？!?])\s*(.*)$", remainder, re.S)
++            match = re.match(r"^([^。！？!?\r\n]{2,240}[。！？!?]+)\s*(.*)$", remainder, re.S)
+@@ -227,0 +228,4 @@ def _normalize_content_blocks_with_diagnostics(
++            if re.search(r"[？?\d…]|\.{3}|(?:没|不|别|请|能|该|想|要|说|如果|刚才|昨天|明天)", sentence):
++                break
++            if any(sentence.startswith(name + mark) for name in action_names for mark in ("，", ",", "、", "：", ":")):
++                break
+diff --git a/dialogue_style.py b/dialogue_style.py
+index d990cf16147deb4003402092d1434cc3720a02cd..7f2666a5605b0554346df8af69575e8be0649a2d 100644
+--- a/dialogue_style.py
++++ b/dialogue_style.py
+@@ -269 +269,3 @@ def neutral_fallback(context: dict, avoid: list[str]) -> str:
+-    options = (f"{address}{subject}在听，你接着说。", "这件事，你想从哪里说起？", "嗯，慢慢来就好。")
++    options = (f"{address}{subject}还没想好。", "这事我得再想想。", "嗯，让我想想。")
++    recent = {turn.get("assistant") for turn in (context.get("session_context") or {}).get("turns", [])[-3:]}
++    options = tuple(line for line in options if line not in recent) or options
+diff --git a/generation_stream.py b/generation_stream.py
+index 2a748f71502ceb2bd143cec205305cc3e2b29f28..761e1ca4d121835e5a79ff2a49bfaf3d015a3a7a 100644
+--- a/generation_stream.py
++++ b/generation_stream.py
+@@ -270,0 +271 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
++    event_chars = 0
+@@ -318,0 +320 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
++                event_chars = 0
+@@ -322,2 +324,5 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
+-            data_lines.append(line[5:].lstrip(" "))
+-            if sum(map(len, data_lines)) > 262144:
++            data = line[5:].lstrip(" ")
++            # Include joining newlines, including for empty data lines. A
++            # long multi-line relay event must take linear work to bound.
++            event_chars += len(data) + int(bool(data_lines))
++            if event_chars > 262144:
+@@ -324,0 +330 @@ def read_completion_stream(response: Any, *, started_at: float | None = None) ->
++            data_lines.append(data)
+diff --git a/group_conversation.py b/group_conversation.py
+index 24af167ee8449ca9ee7913030bcab9069d2d3b58..37525bf4c709c386f22506f0860fba3ac5b4a608 100644
+--- a/group_conversation.py
++++ b/group_conversation.py
+@@ -62 +62 @@ def address_parts(text, registry, members):
+-    cut = r"(?<=[。！？；;!?\n])|(?<=[，,])(?=\s*(?:大家|你们|各位|其他人|所有人|其余|剩下的|全体))"
++    cut = r"(?<=[。！？；;!?\n])(?![。！？；;!?\n])|(?<=[，,])(?=\s*(?:大家|你们|各位|其他人|所有人|其余|剩下的|全体))"
+@@ -169 +169,7 @@ def speaker_prompt(data, cid, registry, available, previous):
+-        for part in re.split(r"(?<=[。！？；;!?\n])", unquoted(body)):
++        # Mask quotations for addressing only. Keep the original words in
++        # the prompt and attach punctuation runs to the preceding speaker.
++        masked = unquoted(body)
++        start = 0
++        for end in [m.end() for m in re.finditer(r"[。！？；;!?\n]+", masked)] + [len(body)]:
++            part, plain = body[start:end], masked[start:end]
++            start = end
+@@ -171,2 +177,2 @@ def speaker_prompt(data, cid, registry, available, previous):
+-                to = [who for who in direct_names(part, registry) if who in available]
+-                clauses.append({"to": to or ([] if re.search("大家|各位|其他人|全体", part) else addressed[:3]), "words": part.strip()})
++                to = [who for who in direct_names(plain, registry) if who in available]
++                clauses.append({"to": to or ([] if re.search("大家|各位|其他人|全体", plain) else addressed[:3]), "words": part.strip()})
+diff --git a/group_generation.py b/group_generation.py
+index 3e5a17ac2c8489c43ecb4dcdbbad619f53d4ca8b..5f1f3583c08333e420d772bd1009a8ad4ba66e33 100644
+--- a/group_generation.py
++++ b/group_generation.py
+@@ -14,0 +15 @@ from . import story_annotations
++from .conversation_style import NATURAL_REPLY, concise_blocks, recent_hint
+@@ -163,0 +165,6 @@ def normalize_output(raw: str, *, data: dict, candidates: list[str], evidence: d
++        if not (data.get("quote") or used or data.get("trigger") == "proactive"):
++            short = concise_blocks(blocks, block_text(data.get("content_blocks", [])))
++            if (short is not blocks and not safe_output(block_text(short))[1]
++                    and not (private_guard and private_guard(speaker, block_text(short)))
++                    and not (guard and guard(speaker, short, kept))):
++                item["content_blocks"] = short
+@@ -273,0 +281,4 @@ class GroupSources:
++        if not turns.natural(data):
++            hint = recent_hint(context["session_context"]["turns"])
++            if hint:
++                persona["delivery_hint"] = hint
+@@ -483,0 +495 @@ class GroupService:
++        system += NATURAL_REPLY + "各自选不同的细节，接同伴的话时可以补充自己的看法。"
+diff --git a/group_routes.py b/group_routes.py
+index f26f238223f134ea562c7f2ab3e9dde9144b546f..3d4abad251797a0622782af43c4e71db554d0c1a 100644
+--- a/group_routes.py
++++ b/group_routes.py
+@@ -92,0 +93,5 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
++
++        def check_day():
++            if data.get("expected_site_day") and data["expected_site_day"] != site_now().date().isoformat():
++                raise GroupError("group_day_changed", 409)
++
+@@ -110,2 +115 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
+-            if data.get("expected_site_day") and data["expected_site_day"] != site_now().date().isoformat():
+-                raise GroupError("group_day_changed", 409)
++            check_day()
+@@ -126,0 +131,4 @@ def install_group_routes(app, settings, store, public, broker, *, open_credentia
++                # Context retrieval can cross midnight after queue admission.
++                # Once a call was made, finish the original round and receipt.
++                if not budget.provider_calls:
++                    check_day()
+diff --git a/group_speaker_round.py b/group_speaker_round.py
+index 4101586086353b375e15d4304b4b832134fb3231..9798412093625938d052180856d6628e6702fb1a 100644
+--- a/group_speaker_round.py
++++ b/group_speaker_round.py
+@@ -6,0 +7 @@ from .cache_usage import cache_counts
++from .conversation_style import NATURAL_REPLY
+@@ -191,0 +193 @@ async def generate_round(service, data, prepared, spec, key, budget, charge):
++    system += NATURAL_REPLY + "听过同伴的话，再挑一处她还没说过的细节。"
+diff --git a/hosted_letters.py b/hosted_letters.py
+index f81c3705fac41838191e6328639b9df0eeb0d8f2..4355e38ba3fdea1cde718484066213724112f36c 100644
+--- a/hosted_letters.py
++++ b/hosted_letters.py
+@@ -125 +125 @@ def revoke(accounts, session):
+-def _session(request, settings):
++def _session(request, settings, *, phone=True):
+@@ -132 +132 @@ def _session(request, settings):
+-    if (request.headers.get("X-Snow-Phone-Letters") != "1"
++    if ((phone and request.headers.get("X-Snow-Phone-Letters") != "1")
+@@ -267,0 +268,3 @@ def install(app, settings, async_store):
++    from .accounts import hosted_letters as background
++
++    background.install(app, settings, gate, async_store)
+diff --git a/model_catalogue.py b/model_catalogue.py
+index e8b77a88844e8015ef136c6098028a4b7ef9512f..40ff4fbf8e7d23380426f801755c00b8b460257d 100644
+--- a/model_catalogue.py
++++ b/model_catalogue.py
+@@ -14,0 +15,10 @@ from .model_capabilities import public_model_profiles
++# Add exact official provider/model pairs only after separate image-input
++# verification. A model name or a third-party listing proves no capability.
++_VERIFIED_IMAGE_INPUT: frozenset[tuple[str, str]] = frozenset()
++
++
++def supports_public_image_input(provider: str, model: str) -> bool:
++    """Use this same check at dispatch, including for manually entered IDs."""
++    return provider not in {"relay", "codex_subscription"} and (provider, model) in _VERIFIED_IMAGE_INPUT
++
++
+@@ -205 +215 @@ def model_catalogue(provider, records, *, reviewed_first):
+-        if not 0 < len(name) <= 200 or re.search(r"[\x00-\x1f\x7f]", name):
++        if not 0 < len(name) <= 200 or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", name):
+@@ -224,0 +235,2 @@ def model_catalogue(provider, records, *, reviewed_first):
++    chat = [d["id"] for d in eligible]
++    images = [name for name in chat if supports_public_image_input(provider, name)]
+@@ -226 +238,2 @@ def model_catalogue(provider, records, *, reviewed_first):
+-            "chat_models": [d["id"] for d in eligible], "recommended_chat": suggestion}
++            "chat_models": chat, "recommended_chat": suggestion,
++            **({"image_input_models": images} if images else {})}
+diff --git a/mvp_service.py b/mvp_service.py
+index 9f0b011eb9e370e8e1b850365d3fca643df2386b..65b576df6e045b45876f49a688f5678c2ee72f5f 100644
+--- a/mvp_service.py
++++ b/mvp_service.py
+@@ -37 +37 @@ from .chat_store import ConversationStore
+-from . import dialogue_style
++from . import conversation_style, dialogue_style
+@@ -53,0 +54 @@ from .openai_completion import CompletionRequest, ProviderFailure, completion_st
++from .relay_completion import RelayReplyError, normalise_relay_completion
+@@ -1905 +1906 @@ class MVPService:
+-                    raise MVPProviderError("模型响应超过大小上限。")
++                    raise MVPProviderError("模型响应超过大小上限。", code="provider_response_too_large")
+@@ -6852 +6853 @@ class MVPService:
+-    def _self_knowledge_rule(character: Any) -> str:
++    def _self_knowledge_rule(character: Any, *, default_portrait: bool = True) -> str:
+@@ -6855 +6856 @@ class MVPService:
+-        facts = _CHARACTER_IDENTITY.facts_text(str(getattr(character, "character_id", "")))
++        facts = _CHARACTER_IDENTITY.facts_text(str(getattr(character, "character_id", "")), default_portrait=default_portrait)
+@@ -6858 +6859,2 @@ class MVPService:
+-            "这些是你自己的事，不需要证据支持。被问到就直接回答，不要说“不知道”“没有资料”；没被问到时不必主动提起。\n\n"
++            "用第一人称直接回答已知的自身情况，没被问到时不必主动提起。只据本人资料讲外貌，"
++            "未注明的发色、体态或当前装束不猜，也不从身高推测体型。\n\n"
+@@ -7156 +7158 @@ expression_state 必须返回 "neutral"；文字通讯不显示或推断立绘
+-{self._self_knowledge_rule(character)}
++{self._self_knowledge_rule(character, default_portrait=not style_label and style_status == "none")}
+@@ -7546,0 +7549,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
++        if _UNTRUSTED_MODEL_HOST.get():
++            provider_kind = "relay"
+@@ -7574 +7578 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            (thinking_decision or {}).get("disable_compatibility_retries")
++            _UNTRUSTED_MODEL_HOST.get() or (thinking_decision or {}).get("disable_compatibility_retries")
+@@ -7631 +7635 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                if request.active and response.is_error:
++                if (request.active or request.relay) and response.is_error:
+@@ -7632,0 +7637,7 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
++                if request.relay:
++                    if 300 <= response.status_code < 400:
++                        raise MVPProviderError("中转站要求重定向。", code="provider_redirect_rejected")
++                    try:
++                        response = normalise_relay_completion(response)
++                    except RelayReplyError as exc:
++                        raise MVPProviderError("中转站未返回完整的对话结果。", code=str(exc)) from None
+@@ -7736 +7747 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                    raise MVPProviderError("MVP 对话模型网络请求失败。") from exc
++                    raise MVPProviderError("MVP 对话模型网络请求失败。", code="provider_network_error") from exc
+@@ -7975 +7986 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "你问的是这套装扮本身吧？我先说我能确定的细节，别让无关的事情把话题带偏。"
++            return "你指的是哪套衣服？"
+@@ -7983 +7994 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "这个问题我愿意认真想想。能明确说的，我会直接告诉你，不拿别的故事来敷衍。"
++            return "我还真有点拿不定主意。"
+@@ -7990 +8001 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        return "我听着呢。你真正想问的是什么，直接告诉我就好。"
++        return dialogue_style.neutral_fallback(context, [])
+@@ -7994,9 +8005 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        """Return a time-correct, fact-free greeting without a fixed scaffold.
+-
+-        The provider can fail before it has produced any usable dialogue, so
+-        this fallback deliberately depends only on the user's wording and the
+-        bounded conversation supplied with the request.  Rotating by turn
+-        count keeps repeated greetings conversational without introducing a
+-        random or untestable fact such as what the character just ate.
+-        """
+-
++        """A greeting based only on the speaker, incoming salutation and recent replies."""
+@@ -8005,32 +8008,5 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        if any(term in message for term in ("中午好", "午好", "午安")):
+-            variants = (
+-                "中午好，分析员。你想说什么就说吧，我在听。",
+-                "午安。你来得正好，有什么话想先告诉我？",
+-                "中午好。先陪你聊一会儿也不错——今天想从哪里说起？",
+-            )
+-        elif any(term in message for term in ("晚上好", "晚安")):
+-            variants = (
+-                "晚上好，分析员。我在呢，今晚想聊些什么？",
+-                "晚上好。难得这会儿能安静说话，你先开个头吧。",
+-                "晚安之前还能听你说几句，也很好。你现在最想说什么？",
+-            )
+-        elif any(term in message for term in ("下午好",)):
+-            variants = (
+-                "下午好，分析员。我在听，想聊什么都可以。",
+-                "下午好。你这一声招呼我收到了——接下来想说什么？",
+-                "午后好。先不用急着找话题，想到什么就告诉我吧。",
+-            )
+-        elif any(term in message for term in ("早安", "早上好")):
+-            variants = (
+-                "早安，分析员。今天想先和我说什么？",
+-                "早上好。你来得挺早，有话就慢慢说吧。",
+-                "早安。我已经看到你的消息了，今天想从哪里聊起？",
+-            )
+-        else:
+-            variants = (
+-                "你好，分析员。我在听，想聊什么都可以。",
+-                "我在呢。你今天想先从哪件事说起？",
+-                "这声招呼我收到了。接下来想说什么？",
+-            )
+-        turns = list((context.get("session_context") or {}).get("turns") or [])
+-        return variants[len(turns) % len(variants)]
++        if "晚安" in message:
++            return "晚安，做个好梦。"
++        opening = next((word for word in ("上午好", "早安", "早上好", "下午好", "中午好", "午安", "晚上好")
++                        if word in message), "你好")
++        return conversation_style.greeting_reply(context, opening + "。")
+@@ -8086 +8062 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                return "我还接着你刚才提到的这段经历。细节我不想用一句敷衍的话带过；你想先听经过，还是先听我现在怎么看？"
++                return "接着刚才那件事说吧。有些细节我得再想想。"
+@@ -8088 +8064 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                return "我还记得我们刚才谈到的关系。你想让我用更直接的称呼说，还是继续聊其中的经历？"
++                return "说到我们俩……我得想想怎么说才贴切。"
+@@ -8090,2 +8066,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-                return "我还在接着你刚才的话题。这个问题我会继续回答，不把对话重新开始；你想先听哪一部分？"
+-            return "我还在接着刚才的话。你想从那里继续说，还是换个角度？"
++                return "刚才说到的那件事，我还没想好怎么答。"
++            return "嗯，接着刚才的说吧。"
+@@ -8093,2 +8069,2 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return "这段经历值得好好说。我先按事实接住它；你想从经过，还是从它对我的影响开始？"
+-        return "我听见了。这个问题值得认真回答，你想让我先从哪一部分说起？"
++            return "我得先回忆一下当时的经过。"
++        return dialogue_style.neutral_fallback(context, [])
+@@ -9330 +9306 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            return f"{subject}我收到了。看样子你是想让我先猜猜你的心情？"
++            return f"收到了，{subject}挺有意思的。"
+@@ -10431,0 +10408,12 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
++    def _spoken_reply(self, blocks, context, message):
++        """A style edit never requests a rewrite or replaces a guard rejection."""
++        if not context.get("_allow_short_opening") or not blocks:
++            return blocks
++        short = conversation_style.concise_blocks(
++            blocks, message, protected=(row["term"] for row in context.get("signature_terms", ()) if row.get("term"))
++        )
++        if short is not blocks and not self._answer_guardrail_violations(
++                message, self._render_content_blocks(short), context, "immersive", short):
++            return short
++        return blocks
++
+@@ -10437 +10425 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-        observer.ensure_prefix(blocks)
++        blocks = conversation_style.published_prefix(blocks, observer, context)
+@@ -10453 +10441,5 @@ expression_state、stage_motion、performance_id 仍须遵守上文角色和媒
+-            observer.publish(blocks)
++            # Verify each complete JSON block immediately. Save a source
++            # binding only after the existing publication boundary accepts it.
++            spoken = blocks if observer.published_blocks else self._spoken_reply(blocks, context, message)
++            if observer.publish(spoken) and spoken is not blocks:
++                context["_original_spoken_block"] = dict(blocks[0])
+@@ -10846,8 +10838,14 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-        if (getattr(self, "local_conversation_style", False) and mode == "immersive"
+-                and not _is_source_line_request(message) and not (context.get("dual_persona_context") or {}).get("active")):
+-            from .conversation_style import DIRECTION, direction
+-            if character.display_name in DIRECTION:
+-                system_prompt += "\n以角色本身为先，情境冲突时舍弃表演提示。" + DIRECTION[character.display_name]
+-            turns = list((context.get("session_context") or {}).get("turns") or [])
+-            recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
+-            context["delivery_hint"] = direction("", message, recent, scene=active_channel)
++        if mode == "immersive" and not _is_source_line_request(message):
++            system_prompt += "\n" + conversation_style.NATURAL_REPLY
++            if not (context.get("dual_persona_context") or {}).get("active"):
++                turns = (context.get("session_context") or {}).get("turns") or []
++                context["delivery_hint"] = conversation_style.recent_hint(turns)
++                context["_allow_short_opening"] = not (
++                    context.get("interaction_hint") or public_state_update_catalog or context.get("mentioned_characters")
++                )
++                if getattr(self, "local_conversation_style", False):
++                    acting = conversation_style.DIRECTION.get(character.display_name)
++                    if acting:
++                        system_prompt += "\n以角色本身为先，情境冲突时舍弃表演提示。" + acting
++                    recent = [turn.get("assistant") for turn in turns[-3:] if isinstance(turn, dict)]
++                    context["delivery_hint"] = conversation_style.direction("", message, recent, scene=active_channel)
+@@ -11007 +11005,3 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
+-            observer.ensure_prefix(raw_blocks or [])
++            raw_blocks = conversation_style.published_prefix(raw_blocks or [], observer, context)
++            generated["content_blocks"] = raw_blocks
++            answer_text = self._render_content_blocks(raw_blocks)
+@@ -11827,0 +11828,2 @@ interaction_decision、memory_candidates 等元数据必须先于 content_blocks
++        if not (observer is not None and observer.published_blocks) and not guardrail_violations:
++            content_blocks = self._spoken_reply(content_blocks, context, message.strip())
+diff --git a/openai_completion.py b/openai_completion.py
+index f27f91077434102996cdf566adefe209392b52c3..167acf80afb4e7a5bbf1be527a08541303c8ba9a 100644
+--- a/openai_completion.py
++++ b/openai_completion.py
+@@ -32 +32 @@ NON_RETRYABLE = frozenset({"provider_quota_exhausted", "provider_model_unavailab
+-                           "provider_region_unavailable"})
++                           "provider_region_unavailable", "provider_endpoint_unavailable"})
+@@ -52,0 +53 @@ class ProviderFailure:
++                "provider_endpoint_unavailable": 422,
+@@ -75,0 +77 @@ class CompletionRequest:
++        self.relay = relay
+@@ -79,0 +82,4 @@ class CompletionRequest:
++        if relay:
++            # Request only the basic chat contract. The prompt and normal
++            # output guards still require a valid dialogue envelope.
++            self.body.pop("response_format", None)
+@@ -126 +132,2 @@ class CompletionRequest:
+-    def classify(response: httpx.Response, attempts: int, *, discovery: bool = False) -> ProviderFailure:
++    def classify(response: httpx.Response, attempts: int, *, discovery: bool = False,
++                 relay: bool = False) -> ProviderFailure:
+@@ -132 +139 @@ class CompletionRequest:
+-        except (ValueError, TypeError):
++        except (ValueError, TypeError, RecursionError):
+@@ -139,4 +146,13 @@ class CompletionRequest:
+-        if status == 429:
+-            exhausted = code in {"insufficient_quota", "credit_balance_exhausted", "project_spend_limit_exceeded",
+-                                 "organization_spend_limit_exceeded", "organization_usage_limit_exceeded"}
+-            public = "provider_quota_exhausted" if exhausted or error_type == "insufficient_quota" else "provider_rate_limited"
++        exhausted = code in {"insufficient_quota", "credit_balance_exhausted", "project_spend_limit_exceeded",
++                             "organization_spend_limit_exceeded", "organization_usage_limit_exceeded"}
++        exhausted = exhausted or error_type == "insufficient_quota"
++        if relay and (status == 402 or (status in {400, 403} and exhausted)):
++            public = "provider_quota_exhausted"
++        elif status == 429:
++            public = "provider_quota_exhausted" if exhausted else "provider_rate_limited"
++        elif relay and status in {400, 403} and (code == "invalid_api_key" or error_type == "authentication_error"):
++            public = "provider_credential_rejected"
++        elif relay and status in {400, 404, 422} and code == "model_not_found" and not discovery:
++            public = "provider_model_unavailable"
++        elif relay and status in {404, 405}:
++            public = "provider_endpoint_unavailable"
+@@ -151 +167 @@ class CompletionRequest:
+-        elif status == 400 and attempts > 1:
++        elif (status == 400 and attempts > 1) or (relay and not discovery and status in {400, 422}):
+@@ -162 +178 @@ class CompletionRequest:
+-        failure = self.classify(response, self.attempts)
++        failure = self.classify(response, self.attempts, relay=self.relay)
+@@ -185 +201 @@ class CompletionRequest:
+-        error = self.classify(response, self.attempts)
++        error = self.classify(response, self.attempts, relay=self.relay)
+diff --git a/proactive_message.py b/proactive_message.py
+index 23114baf224debadd67a1069ad80fbb1c980edb8..a0cf01bc7da5eab13c9b3a59aae27c37aa1d8158 100644
+--- a/proactive_message.py
++++ b/proactive_message.py
+@@ -19,0 +20 @@ from .cache_usage import cache_counts
++from .conversation_style import NATURAL_REPLY, repetition_hint
+@@ -44,0 +46,2 @@ def proactive_config(settings):
++    from .accounts import hosted_letters as background
++
+@@ -52 +55,2 @@ def proactive_config(settings):
+-                        **({"hosted": hosted_letters.config(settings)} if settings.accounts_v1 else {})}}
++                        **({"hosted": hosted_letters.config(settings), "background": background.config(settings)}
++                           if settings.accounts_v1 else {})}}
+@@ -210,0 +215,2 @@ class ProactiveMessageService:
++        own = [turn.content for turn in getattr(payload, "recent_history", ()) if turn.role == "assistant"]
++        hint = repetition_hint(own)
+@@ -219 +225 @@ class ProactiveMessageService:
+-                f"{how}"
++                f"{how}{NATURAL_REPLY}{hint}"
+diff --git a/proactive_store.py b/proactive_store.py
+index 33c4d0c6f6cace279233be71921167bd06b232d2..1ec686426a1b34428c1bb131b55880193686e5c7 100644
+--- a/proactive_store.py
++++ b/proactive_store.py
+@@ -259 +259 @@ class ProactiveStoreMixin:
+-    def complete_proactive(self, request_id, result, *, owner_token):
++    def complete_proactive(self, request_id, result, *, owner_token, publish=None):
+@@ -274,0 +275,4 @@ class ProactiveStoreMixin:
++            if publish:
++                # A server letter seals its one deliverable copy here. Only a
++                # content-free outcome goes into the shared HTTP result cache.
++                publish(connection)
+diff --git a/public_knowledge.py b/public_knowledge.py
+index 137f53a1be7e3858666cd1d12a9f201e6fde6e58..3427667b530928371fa024e8fb8d7661d21ee7a9 100644
+--- a/public_knowledge.py
++++ b/public_knowledge.py
+@@ -10,0 +11 @@ import json
++from copy import deepcopy
+@@ -14,0 +16 @@ from typing import Any
++from .character_appearance import MEDIA_VERSION, height_statement, valid_portrait
+@@ -61,0 +64,10 @@ class CharacterIdentityCatalog:
++            if "self_description" in item and (
++                not item.get("height") or not (item.get("evidence") or {}).get("height")
++                or item["self_description"] != height_statement(item["height"])
++            ):
++                raise PublicKnowledgeError("身高自述和已核资料不一致。")
++            if "portrait" in item:
++                portrait = item["portrait"]
++                if (not valid_portrait(item, portrait)
++                        or (item.get("evidence") or {}).get("portrait") != [f"{MEDIA_VERSION}/{portrait['stage_asset_path']}"]):
++                    raise PublicKnowledgeError("立绘自述缺少同一角色的审核凭据或来源。")
+@@ -66 +78 @@ class CharacterIdentityCatalog:
+-        return dict(item) if item else None
++        return deepcopy(item) if item else None
+@@ -68 +80 @@ class CharacterIdentityCatalog:
+-    def facts_text(self, character_id: str) -> str:
++    def facts_text(self, character_id: str, *, default_portrait: bool = True) -> str:
+@@ -77 +89,3 @@ class CharacterIdentityCatalog:
+-        if card.get("height"):
++        if card.get("self_description"):
++            facts.append(card["self_description"].rstrip("。"))
++        elif card.get("height"):
+@@ -80,0 +95,4 @@ class CharacterIdentityCatalog:
++        portrait = card.get("portrait")
++        if default_portrait and portrait:
++            facts.append("仅限终端默认立绘中的形象，不代表眼下穿着或动作："
++                         + "".join(portrait[field] for field in ("hair", "pose", "outfit")))
+diff --git a/public_main.py b/public_main.py
+index b211e2de3134bc457d735839ba654a418e559713..1e3cec9efcf8a6f9cd853482a8c9350bfc36ef1b 100644
+--- a/public_main.py
++++ b/public_main.py
+@@ -26 +26 @@ from fastapi.staticfiles import StaticFiles
+-from pydantic import ValidationError
++from pydantic import Field, ValidationError
+@@ -130,0 +131,11 @@ LOGGER = configure_public_logger()
++
++class _ChatStreamRequest(ChatRequest):
++    """The browser deliberately omits credentials from recovery snapshots."""
++
++    credential: str = Field(default="", max_length=8192)
++
++
++class _DialogueStreamRequest(DialogueV2ChatRequest):
++    chat: _ChatStreamRequest
++
++
+@@ -175,0 +187,7 @@ _ERROR_STAGE_BY_CODE = {
++    "provider_endpoint_unavailable": "provider",
++    "provider_invalid_response": "provider",
++    "provider_stream_incomplete": "provider",
++    "provider_redirect_rejected": "provider",
++    "provider_response_too_large": "provider",
++    "relay_url_invalid": "content_validation",
++    "hosted_model_too_long": "content_validation",
+@@ -1642,2 +1660,2 @@ def create_app(
+-        value = request.headers.get("X-Snow-Recovery-Only")
+-        if value not in {None, "1"}:
++        values = request.headers.getlist("X-Snow-Recovery-Only") if request.scope.get("headers") else []
++        if values and values != ["1"]:
+@@ -1645 +1663,9 @@ def create_app(
+-        return value == "1"
++        return bool(values)
++
++    def chat_recovery_only(request: Request, chat: ChatRequest) -> bool:
++        lookup = recovery_only(request)
++        if not lookup and len(chat.credential) < 20:
++            # Preserve ChatRequest's minimum on every generation. A lookup
++            # can only read the original subject + UUID + business hash.
++            raise _error("invalid_request", 422, stage="content_validation")
++        return lookup
+@@ -1883,2 +1909,2 @@ def create_app(
+-    async def chat_stream(request: Request, payload: ChatRequest):
+-        return await chat_stream_impl(request, payload)
++    async def chat_stream(request: Request, payload: _ChatStreamRequest):
++        return await chat_stream_impl(request, payload, recovery=chat_recovery_only(request, payload))
+@@ -1887 +1913 @@ def create_app(
+-    async def dialogue_v2_chat_stream(request: Request, envelope: DialogueV2ChatRequest):
++    async def dialogue_v2_chat_stream(request: Request, envelope: _DialogueStreamRequest):
+@@ -1889 +1915 @@ def create_app(
+-        replay_only = recovery_only(request)
++        replay_only = chat_recovery_only(request, envelope.chat)
+@@ -2913,0 +2940,12 @@ def create_app(
++        if (isinstance(_exc, RequestValidationError) and request.url.path == "/public/v1/byok/session"
++                and isinstance(_exc.body, dict) and str(_exc.body.get("provider") or "").strip().casefold() == "relay"):
++            # Empty or oversized addresses can fail wire validation before
++            # normalise_relay_base_url runs. Keep the same actionable code.
++            if any(tuple(error["loc"]) in {("body", "base_url"), ("body",)} for error in _exc.errors()):
++                return _error_response(request, "relay_url_invalid", 422, stage="content_validation")
++        if isinstance(_exc, RequestValidationError) and request.url.path == "/public/v2/account/line":
++            # Preserve the original 160-character request and database limit.
++            # Return no Pydantic inputs, including the submitted model name.
++            if any(error["type"] == "string_too_long" and tuple(error["loc"]) == ("body", "model")
++                   for error in _exc.errors()):
++                return _error_response(request, "hosted_model_too_long", 422, stage="content_validation")
+diff --git a/public_providers.py b/public_providers.py
+index e5b51cfcef40b6c0d3c64113ffae98fb779087f0..3df4015154f020caf211c9f4c5172661e1624047 100644
+--- a/public_providers.py
++++ b/public_providers.py
+@@ -18,0 +19 @@ from .openai_completion import CompletionRequest, ProviderFailure
++from .relay_completion import RelayReplyError, normalise_relay_completion
+@@ -351,3 +352,5 @@ async def discover_model_catalogue(
+-    if spec.provider_id == "openai" and openai_parameter_adapter_enabled() and response.status_code >= 400:
+-        failure = CompletionRequest.classify(response, 1, discovery=True)
+-        failure.log("other")
++    if response.is_error and (spec.kind == "relay" or
++                              (spec.provider_id == "openai" and openai_parameter_adapter_enabled())):
++        failure = CompletionRequest.classify(response, 1, discovery=True, relay=spec.kind == "relay")
++        if spec.kind != "relay":
++            failure.log("other")
+@@ -361 +364 @@ async def discover_model_catalogue(
+-    except ValueError as exc:
++    except (ValueError, RecursionError) as exc:
+@@ -363,0 +367,2 @@ async def discover_model_catalogue(
++    if spec.kind == "relay" and (not isinstance(records, list) or payload.get("error")):
++        raise ProviderRequestError("provider_model_discovery_failed")
+@@ -416,0 +422,5 @@ async def simple_completion(
++        if spec.kind == "relay":
++            try:
++                response = normalise_relay_completion(response)
++            except RelayReplyError as exc:
++                raise ProviderRequestError(str(exc)) from None
+@@ -431 +441 @@ async def simple_completion(
+-    if request.active and response.is_error:
++    if (request.active or request.relay) and response.is_error:
+diff --git a/relay_completion.py b/relay_completion.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b47b2819cf9027e670e638121efbfee229dad5d
+--- /dev/null
++++ b/relay_completion.py
+@@ -0,0 +1,77 @@
++"""Decode a bounded, already received relay completion without a second call."""
++
++from __future__ import annotations
++
++from contextvars import Context
++from typing import Any
++
++import httpx
++
++from .cache_usage import cache_counts
++from .generation_stream import GenerationStreamError, read_completion_stream
++
++
++class RelayReplyError(ValueError):
++    """Only a controlled public code may cross the upstream boundary."""
++
++
++def _text(content: Any) -> str:
++    if isinstance(content, str):
++        return content.strip()
++    if not isinstance(content, list):
++        raise RelayReplyError("provider_invalid_response")
++    # A relay can mix visible text with reasoning, tool or media parts.
++    # Never stringify a part or use reasoning as a substitute for a reply.
++    return "".join(
++        part["text"] for part in content
++        if isinstance(part, dict) and part.get("type") in ("text", "output_text")
++        and isinstance(part.get("text"), str)
++    ).strip()
++
++
++def normalise_relay_completion(response: httpx.Response) -> httpx.Response:
++    """Present the same completed JSON and receipt to chat and group callers.
++
++    Some gateways emit SSE even without a streaming request. Parse the one
++    bounded body in a detached context so it cannot publish early blocks or
++    change the live generation observer before ordinary validation.
++    """
++    if not response.is_success:
++        return response
++    media = response.headers.get("content-type", "").partition(";")[0].strip().lower()
++    stream = media == "text/event-stream" or response.content.lstrip().startswith(b"data:")
++    if stream:
++        try:
++            content, usage = Context().run(read_completion_stream, response)
++            content = content.strip()
++        except (GenerationStreamError, TypeError, ValueError, RecursionError):
++            raise RelayReplyError("provider_stream_incomplete") from None
++    else:
++        try:
++            payload = response.json()
++        except (ValueError, RecursionError):
++            raise RelayReplyError("provider_invalid_response") from None
++        choices = payload.get("choices") if isinstance(payload, dict) else None
++        if not isinstance(choices, list) or not choices or payload.get("error"):
++            raise RelayReplyError("provider_invalid_response")
++        choice = choices[0]
++        message = choice.get("message") if isinstance(choice, dict) else None
++        if not isinstance(message, dict) or choice.get("finish_reason") not in (None, "stop"):
++            raise RelayReplyError("provider_invalid_response")
++        content = _text(message.get("content"))
++        usage = payload.get("usage")
++    if not content:
++        raise RelayReplyError("provider_invalid_response")
++    # Physical requests are counted by our budget, never by the gateway.
++    usage = usage if isinstance(usage, dict) else {}
++    counts = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "input_tokens",
++                                         "output_tokens", "total_tokens")
++              if type(usage.get(key)) is int and 0 <= usage[key] <= 2**53 - 1}
++    counts.update(cache_counts(usage))
++    try:
++        return httpx.Response(response.status_code, request=response.request, json={
++            "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
++            "usage": counts,
++        })
++    except UnicodeError:
++        raise RelayReplyError("provider_invalid_response") from None
+diff --git a/relay_url.py b/relay_url.py
+index df3514cb5bce6fc60b465130c370ddf1ae99a302..baece50b8553167e7c737e9fd90a135a22d6ad87 100644
+--- a/relay_url.py
++++ b/relay_url.py
+@@ -153 +153,6 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
+-    parts = urlsplit(value)
++    try:
++        parts = urlsplit(value)
++    except ValueError:
++        # Malformed brackets and invalid Unicode authority delimiters fail
++        # inside urlsplit, before its individual properties can be checked.
++        raise _reject("relay base url has an invalid authority") from None
+@@ -156 +161 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
+-    if parts.query:
++    if "?" in value:
+@@ -158 +163 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
+-    if parts.fragment:
++    if "#" in value:
+@@ -198 +203 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
+-    if port not in (None, 443):
++    if parts.netloc.endswith(":") or port not in (None, 443):
+@@ -216,0 +222,2 @@ def normalise_relay_base_url(raw: str) -> tuple[str, str]:
++        if normalised_path.endswith("/chat/completions"):
++            raise _reject("relay base url has a duplicate completion suffix")

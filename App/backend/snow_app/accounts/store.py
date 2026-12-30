@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -217,6 +217,10 @@ class AccountStore:
             self._rows(db, "INSERT INTO acct_admin (seat,account_id,since_ms) VALUES (1,:a,:now) ON CONFLICT (seat) "
                            "DO UPDATE SET account_id=EXCLUDED.account_id,since_ms=EXCLUDED.since_ms",
                        a=owner["account_id"], now=self.now_ms())
+            # Reassignment must retire the independent grant even if the same
+            # seat is returned within one clock tick. A pre-0029 DB has no grants.
+            if inspect(db).has_table("acct_world_reviewer"):
+                self._rows(db, "DELETE FROM acct_world_reviewer WHERE seat=1")
 
     def profile(self, account_id: str) -> dict:
         """What the account page shows. Addresses are opened only here, for their owner."""
@@ -519,10 +523,18 @@ class AccountStore:
                 result[row["document"]].add(row["version"])
         return result
 
+    def _lock_line_owner(self, db, account_id: str) -> None:
+        # Admission locks the account before looking at a hosted line. Use the
+        # same order when retiring permits, including a device-only permit on
+        # an account that previously had no stored line at all.
+        if self._invalidate_letters and db.dialect.name == "postgresql":
+            self._rows(db, "SELECT account_id FROM acct_account WHERE account_id=:a FOR UPDATE", a=account_id).first()
+
     def save_line(self, account_id: str, *, provider: str, secret: dict, retention: str, lifetime_ms: int) -> dict:
         """Keep one sealed model key for the account, replacing any earlier one."""
         now, line_id = self.now_ms(), str(uuid4())
         with self._begin("account_missing") as db:
+            self._lock_line_owner(db, account_id)
             self._rows(db, "DELETE FROM acct_voice WHERE account_id=:a AND linked_line<>''", a=account_id)
             self._rows(db, "INSERT INTO acct_line (account_id,line_id,provider,secret_cipher,key_id,retention,created_ms,expires_ms) "
                            "VALUES (:a,:id,:p,:c,:key,:r,:now,:e) ON CONFLICT (account_id) DO UPDATE SET line_id=EXCLUDED.line_id,"
@@ -530,6 +542,8 @@ class AccountStore:
                            "retention=EXCLUDED.retention,created_ms=EXCLUDED.created_ms,expires_ms=EXCLUDED.expires_ms",
                        a=account_id, id=line_id, p=provider, key=self.keys.current, r=retention, now=now, e=now + lifetime_ms,
                        c=self.keys.seal("line", account_id, json.dumps(secret).encode()))
+            if self._invalidate_letters:
+                self._invalidate_letters(db, account_id)
         return self.line(account_id)
 
     def line(self, account_id: str) -> dict | None:
@@ -541,6 +555,7 @@ class AccountStore:
 
     def choose_model(self, account_id: str, model: str) -> None:
         with self._begin() as db:
+            self._lock_line_owner(db, account_id)
             changed = db.execute(text("UPDATE acct_line SET model=:m WHERE account_id=:a AND model<>:m"),
                                  {"a": account_id, "m": model})
             if changed.rowcount and self._invalidate_letters:
@@ -734,6 +749,9 @@ class AccountStore:
 
     def drop_line(self, account_id: str, *, withdraw_consent: bool = False) -> None:
         with self._begin() as db:
+            self._lock_line_owner(db, account_id)
+            if self._invalidate_letters:
+                self._invalidate_letters(db, account_id)
             self._rows(db, "DELETE FROM acct_line WHERE account_id=:a", a=account_id)
             self._rows(db, "DELETE FROM acct_voice WHERE account_id=:a AND (linked_line<>'' OR :all_lines)",
                        a=account_id, all_lines=withdraw_consent)
@@ -759,6 +777,10 @@ class AccountStore:
                              a=account_id, after=self.now_ms() + CLOSE_GRACE_MS).first()
             if row and self._invalidate_letters:
                 self._invalidate_letters(db, account_id)
+            if row:
+                self._rows(db, "DELETE FROM acct_apns_device WHERE account_id=:a", a=account_id)
+                self._rows(db, "DELETE FROM acct_apns_permit WHERE account_id=:a", a=account_id)
+                self._rows(db, "DELETE FROM acct_letter_grant WHERE account_id=:a", a=account_id)
         if row is None:
             raise AccountError("account_missing")
         return row["purge_after_ms"]
@@ -800,10 +822,15 @@ class AccountStore:
         with self._begin() as db:
             return {table: db.execute(text(f"DELETE FROM {table} WHERE expires_ms<=:now"), {"now": self.now_ms()}).rowcount
                     for table in ("acct_session", "acct_challenge", "acct_mail", "acct_used_challenge", "acct_line", "acct_voice",
-                                  "acct_voice_dispatch")}
+                                  "acct_voice_dispatch", "acct_apns_dispatch", "acct_apns_permit",
+                                  "acct_letter_inbox", "acct_letter_grant")}
 
     def reseal(self, limit: int = 200) -> int:
         """Move rows sealed by an older host key to the current one; repeat until it returns 0."""
+        from . import letter_inbox, notifications
+        from ..heim_circle import sealing
+        from ..world_circle import sealing as world_sealing
+
         key, moved = self.keys.current, 0
         with self._begin() as db:
             for row in self._rows(db, "SELECT * FROM acct_account WHERE key_id<>:key ORDER BY account_id LIMIT :n",
@@ -836,4 +863,8 @@ class AccountStore:
                                          "AND voice_line_id=:v AND revision=:r"),
                                     dict(a=row["account_id"], v=row["voice_line_id"], r=row["revision"],
                                          key=key, c=self.keys.seal("voice", owner, data))).rowcount
+            moved += letter_inbox.reseal(db, self.keys, limit)
+            moved += notifications.reseal(db, self.keys, limit)
+            moved += sealing.reseal(db, self.keys, limit)
+            moved += world_sealing.reseal(db, self.keys, limit)
         return moved

@@ -14,8 +14,14 @@ from typing import Any
 import httpx
 
 from .config import openai_parameter_adapter_enabled
-from .model_catalogue import model_catalogue
+from .model_catalogue import image_chat_parameters, image_input_config, model_catalogue
 from .openai_completion import CompletionRequest, ProviderFailure
+from .relay_completion import (
+    RelayReplyError,
+    echoes_credential,
+    normalise_relay_completion,
+    relay_observation,
+)
 
 
 # A relay station is an attacker-choosable upstream, so its response body is
@@ -260,8 +266,10 @@ def relay_provider_spec(base_url: str) -> ProviderSpec:
 
 
 class ProviderRequestError(RuntimeError):
-    def __init__(self, code: str, status_code: int = 502, *, failure: ProviderFailure | None = None):
+    def __init__(self, code: str, status_code: int = 502, *, failure: ProviderFailure | None = None,
+                 counts: dict[str, int] | None = None):
         self.failure = failure
+        self.counts = counts or {}
         super().__init__(code)
         self.code = code
         self.status_code = status_code
@@ -348,9 +356,11 @@ async def discover_model_catalogue(
         raise ProviderRequestError("provider_network_error") from exc
     if 300 <= response.status_code < 400:
         raise ProviderRequestError("provider_redirect_rejected")
-    if spec.provider_id == "openai" and openai_parameter_adapter_enabled() and response.status_code >= 400:
-        failure = CompletionRequest.classify(response, 1, discovery=True)
-        failure.log("other")
+    if response.is_error and (spec.kind == "relay" or
+                              (spec.provider_id == "openai" and openai_parameter_adapter_enabled())):
+        failure = CompletionRequest.classify(response, 1, discovery=True, relay=spec.kind == "relay")
+        if spec.kind != "relay":
+            failure.log("other")
         raise ProviderRequestError(failure.public_code, failure.public_status, failure=failure)
     if response.status_code in {401, 403}:
         raise ProviderRequestError("provider_credential_rejected", 401)
@@ -358,11 +368,30 @@ async def discover_model_catalogue(
         raise ProviderRequestError("provider_model_discovery_failed")
     try:
         payload: Any = response.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ProviderRequestError("provider_invalid_response") from exc
     records = payload.get("data") if isinstance(payload, dict) else None
-    return model_catalogue(spec.provider_id, records,
-                           reviewed_first=spec.provider_id == "openai" and openai_parameter_adapter_enabled())
+    filtered = False
+    if spec.kind == "relay":
+        if not isinstance(records, list) or payload.get("error"):
+            raise ProviderRequestError("provider_model_discovery_failed")
+        # Filter before ranking. A model id can be copied to several fields
+        # in the cached catalogue, then to a request snapshot on the phone.
+        clean = [row for row in records if not (isinstance(row, dict) and isinstance(row.get("id"), str)
+                                                 and echoes_credential(row["id"], api_key))]
+        filtered = len(clean) != len(records)
+        records = clean
+    catalogue = model_catalogue(spec.provider_id, records,
+                                reviewed_first=spec.provider_id == "openai" and openai_parameter_adapter_enabled())
+    if filtered and not catalogue["models"]:
+        raise ProviderRequestError("provider_model_discovery_failed")
+    if spec.kind == "relay" and api_key.isdecimal():
+        for row in catalogue["model_details"]:
+            if api_key in str(row["created"]):
+                row["created"] = None
+    if not image_input_config(spec)["image_input_models"]:
+        catalogue.pop("image_input_models", None)
+    return catalogue
 
 
 async def simple_completion(
@@ -378,6 +407,7 @@ async def simple_completion(
     reasoning_effort: str | None = None,
     max_provider_http_calls: int = 2,
     on_provider_response: Callable[[httpx.Response], Awaitable[None]] | None = None,
+    image=None, image_turn: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     if spec.provider_id == "codex_subscription" and client is None:
         raise ProviderRequestError("subscription_not_connected", 409)
@@ -392,6 +422,11 @@ async def simple_completion(
     }
     if spec.provider_id == "codex_subscription" and reasoning_effort is not None:
         body["reasoning_effort"] = reasoning_effort
+    if image is not None:
+        body["messages"][1]["content"] = [{"type": "text", "text": user_prompt}, image.part(spec.provider_id)]
+    if image is not None or image_turn:
+        max_provider_http_calls = 1
+        image_chat_parameters(spec.provider_id, model, body)
     endpoint = _official_url(spec, "chat/completions")
     request = CompletionRequest(endpoint, body, relay=spec.kind == "relay", provider=spec.provider_id)
 
@@ -414,8 +449,18 @@ async def simple_completion(
 
     async def send_and_record():
         response = await send()
+        if spec.kind == "relay":
+            try:
+                response = normalise_relay_completion(response, api_key=api_key)
+            except RelayReplyError as exc:
+                if exc.counts and on_provider_response is not None:
+                    # Preserve only safe usage for the already reserved call.
+                    usage_only = httpx.Response(response.status_code, json={"usage": exc.counts})
+                    await on_provider_response(usage_only)
+                raise ProviderRequestError(str(exc), counts=exc.counts) from None
         if on_provider_response is not None:
-            await on_provider_response(response)
+            observed = relay_observation(response, api_key) if spec.kind == "relay" else response
+            await on_provider_response(observed)
         return response
 
     try:
@@ -428,7 +473,7 @@ async def simple_completion(
         raise ProviderRequestError("provider_network_error") from exc
     if 300 <= response.status_code < 400:
         raise ProviderRequestError("provider_redirect_rejected")
-    if request.active and response.is_error:
+    if (request.active or request.relay) and response.is_error:
         failure = request.logged_failure(response)
         raise ProviderRequestError(failure.public_code, failure.public_status, failure=failure)
     if response.status_code in {401, 403}:
@@ -439,12 +484,20 @@ async def simple_completion(
         raise ProviderRequestError("provider_request_failed")
     try:
         payload = response.json()
-        content = payload["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        if image is not None or image_turn:
+            from .chat_images import text_reply
+            content = text_reply(payload, response.status_code)
+            if content is None:
+                raise ProviderRequestError("provider_invalid_response")
+        else:
+            content = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
         raise ProviderRequestError("provider_invalid_response") from exc
     if not isinstance(content, str) or not content.strip():
         raise ProviderRequestError("provider_empty_response")
-    usage = dict(payload.get("usage") or {})
-    if (request.openai and request.active) or request.attempts > 1:
+    usage = dict(payload["usage"]) if isinstance(payload.get("usage"), dict) else {}
+    # The vendor may supply token counts, but only the local adapter knows
+    # how many completion requests we dispatched. Keep absent fields absent.
+    if "provider_calls" in usage or (request.openai and request.active) or request.attempts > 1:
         usage["provider_calls"] = request.attempts
     return content.strip(), usage

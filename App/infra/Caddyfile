@@ -12,7 +12,11 @@
 :8080 {
 	encode zstd gzip
 	@large_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
-	@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
+	@image_calls path /public/v2/chat/image/stream
+	@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push /public/v2/chat/image/stream
+	request_body @image_calls {
+		max_size 14680064
+	}
 	request_body @large_calls {
 		max_size 2097152
 	}
@@ -29,9 +33,16 @@
 	respond @invalid_write_origin 403
 	@invalid_write_content_type {
 		method POST PUT PATCH DELETE
+		not path /public/v2/chat/image/stream
 		not header_regexp Content-Type `(?i)^application/json([\t ]*;.*)?$`
 	}
 	respond @invalid_write_content_type 415
+	@invalid_chat_image {
+		method POST PUT PATCH DELETE
+		path /public/v2/chat/image/stream
+		not header Content-Type application/octet-stream
+	}
+	respond @invalid_chat_image 415
 	@private_health path /public/v1/health/ready /public/v1/health/full
 	@frontend_assets path / /index.html /app.js /app.css /dialogue-context.js /announcements.json /statistics/*
 	header @frontend_assets Cache-Control "no-store, max-age=0"
@@ -61,7 +72,7 @@
 		X-Frame-Options DENY
 		X-Permitted-Cross-Domain-Policies none
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://stats.xiaob.dev https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://stats.xiaob.dev https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 	}
 	# Mandatory during the 2.0.0 private release. A missing policy must not
 	# silently open the site on reload, recreation or a host restart.

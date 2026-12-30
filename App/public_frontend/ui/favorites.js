@@ -1,6 +1,6 @@
 // 收藏夹：单聊、面对面和群里收藏的台词放在一起。
 import { h, icon, toast, dayLabel } from "/ui/dom.js";
-import { fileStamp, photo, saveFile } from "/ui/parts.js";
+import { empty, fileStamp, photo, saveFile } from "/ui/parts.js";
 
 let chosen = "all", query = "";
 const fold = text => text.normalize("NFKC").toLocaleLowerCase("zh-CN");
@@ -24,7 +24,8 @@ export async function favoritesPage(host, redraw) {
     const wanted = fold(query.trim()), shown = lines.filter(item => (chosen === "all" || (chosen === "group" ? item.group : item.who === chosen)) && (!wanted || fold(item.text).includes(wanted)));
     list.replaceChildren(...shown.map(item => h("article.fc", { dataset: { snowCharacter: item.who } }, photo(host, host.characterById(item.who)), h("div", {}, h("q", {}, `「${item.text}」`), h("footer", {}, h("span", {}, source(item)),
       h("button.link", { onclick: item.open }, "跳到原处", icon("chev")), h("button.ib.plain", { "aria-label": "取消收藏", title: "取消收藏", onclick: async () => { await item.drop(); toast("已取消收藏"); redraw(); } }, icon("star", true)))))));
-    if (!shown.length) list.append(h("p.none", {}, lines.length ? "没有找到，换个词试试。" : "还没有收藏。聊天时点一句话旁边的「…」，就能收藏。"));
+    if (!shown.length) list.append(lines.length ? empty("search", "没有找到", "换个词试试。") :
+      empty("star", "还没有收藏", "聊天时点一句话旁边的「…」，就能收藏。", h("button.btn", { onclick: () => host.go("list") }, "去找她们聊聊")));
   }
   paint();
   return [h("div.phead", {}, h("div", {}, h("h1", { tabIndex: -1 }, "收藏夹"), h("p", {}, "单聊、面对面和群里收藏的台词都在这里。")),

@@ -120,7 +120,7 @@ class Settings:
         # Local development keeps provider settings in App/.env.  Explicit
         # process environment variables still win because python-dotenv does
         # not override values that are already present.
-        if load_dotenv is not None:
+        if load_dotenv is not None and os.getenv("PYTHON_DOTENV_DISABLED") != "1":
             load_dotenv(PACKAGE_ROOT / ".env", override=False)
         data_root = Path(os.getenv("DATA_ROOT") or (PROJECT_ROOT / "Data")).resolve()
         runtime_root = Path(os.getenv("APP_RUNTIME") or (PACKAGE_ROOT / "runtime")).resolve()
@@ -228,8 +228,8 @@ class PublicSettings:
     state_previous_key_id: str = ""
     turnstile_hostname: str = "snow.xiaob.dev"
     turnstile_max_age_seconds: int = 300
-    privacy_policy_version: str = "2.0.0"
-    privacy_effective_at: str = "2026-12-20"
+    privacy_policy_version: str = "2.1.0"
+    privacy_effective_at: str = "2026-12-30"
     attribution_url: str = "/public/v1/attributions"
     max_provider_calls_per_action: int = 2
     byok_lifetime_hours: int = 12
@@ -270,10 +270,23 @@ class PublicSettings:
     voice_library_root: Path | None = None
     voice_library_sha256: str | None = None
     voice_draw_base: str = "https://dashscope.aliyuncs.com"
+    background_letters_enabled: bool = False
+    heim_circle_v1: bool = True
+    heim_auto_v1: bool = False
+    heim_auto_worker_v1: bool = False
+    weather_v1: bool = False
+    world_filter_path: Path | None = None
+    world_circle_v1: bool = False
+    # Explicit publishing policy. A missing filter must never silently enable it.
+    world_direct_v1: bool = False
+    world_review_v1: bool = False
+    world_filter_sha256: str = ""
+    image_input_v1: bool = True
+    image_check_v1: bool = True
 
     @classmethod
     def from_environment(cls) -> "PublicSettings":
-        if load_dotenv is not None:
+        if load_dotenv is not None and os.getenv("PYTHON_DOTENV_DISABLED") != "1":
             load_dotenv(PACKAGE_ROOT / ".env", override=False)
         providers = tuple(
             value.strip().casefold()
@@ -316,7 +329,7 @@ class PublicSettings:
             byok_lifetime_hours = 12
         byok_retention_enabled = os.getenv("PUBLIC_BYOK_RETENTION_ENABLED", "false") == "true"
         return cls(
-            app_version=os.getenv("PUBLIC_APP_VERSION", "2.0.0"),
+            app_version=os.getenv("PUBLIC_APP_VERSION", "2.1.0"),
             data_version=os.getenv("PUBLIC_DATA_VERSION", "local-development"),
             database_url=_public_database_url(),
             public_origin=os.getenv("PUBLIC_ORIGIN", "https://snow.xiaob.dev").rstrip("/"),
@@ -364,9 +377,9 @@ class PublicSettings:
             state_previous_key_id=os.getenv("PUBLIC_STATE_PREVIOUS_KEY_ID", "").strip(),
             turnstile_hostname=os.getenv("PUBLIC_TURNSTILE_HOSTNAME", "snow.xiaob.dev").strip(),
             turnstile_max_age_seconds=max(60, min(600, turnstile_max_age_seconds)),
-            privacy_policy_version=os.getenv("PUBLIC_PRIVACY_POLICY_VERSION", "2.0.0").strip(),
+            privacy_policy_version=os.getenv("PUBLIC_PRIVACY_POLICY_VERSION", "2.1.0").strip(),
             privacy_effective_at=os.getenv(
-                "PUBLIC_PRIVACY_EFFECTIVE_AT", "2026-12-20"
+                "PUBLIC_PRIVACY_EFFECTIVE_AT", "2026-12-30"
             ).strip(),
             attribution_url=os.getenv(
                 "PUBLIC_ATTRIBUTION_URL", "/public/v1/attributions"
@@ -387,6 +400,19 @@ class PublicSettings:
             # New release switches accept only the exact lowercase value
             # written by deploy.sh.
             proactive_messages_enabled=os.getenv("PUBLIC_PROACTIVE_MESSAGES_ENABLED", "false") == "true",
+            background_letters_enabled=os.getenv("PUBLIC_BACKGROUND_LETTERS_ENABLED", "false") == "true",
+            heim_circle_v1=os.getenv("PUBLIC_HEIM_CIRCLE_V1", "true") == "true",
+            heim_auto_v1=os.getenv("PUBLIC_HEIM_AUTO_V1", "false") == "true",
+            heim_auto_worker_v1=os.getenv("PUBLIC_HEIM_AUTO_WORKER_V1", "false") == "true",
+            weather_v1=os.getenv("PUBLIC_WEATHER_V1", "false") == "true",
+            world_filter_path=Path(os.environ["PUBLIC_WORLD_FILTER_PATH"]).absolute()
+            if os.getenv("PUBLIC_WORLD_FILTER_PATH") else None,
+            world_circle_v1=os.getenv("PUBLIC_WORLD_CIRCLE_V1", "false") == "true",
+            world_direct_v1=os.getenv("PUBLIC_WORLD_DIRECT_V1", "false") == "true",
+            world_review_v1=os.getenv("PUBLIC_WORLD_REVIEW_V1", "false") == "true",
+            world_filter_sha256=os.getenv("PUBLIC_WORLD_FILTER_SHA256", "").strip(),
+            image_input_v1=os.getenv("PUBLIC_IMAGE_INPUT_V1", "true") == "true",
+            image_check_v1=os.getenv("PUBLIC_IMAGE_CHECK_V1", "true") == "true",
             voice_survey_v1=os.getenv("PUBLIC_VOICE_SURVEY_V1", "false") == "true",
             voice_v1=os.getenv("PUBLIC_VOICE_V1", "false") == "true",
             accounts_v1=os.getenv("PUBLIC_ACCOUNTS_V1", "false") == "true",
@@ -416,6 +442,10 @@ class PublicSettings:
             group_chat_v1=os.getenv("PUBLIC_GROUP_CHAT_V1", "false") == "true",
             gathering_v1=os.getenv("PUBLIC_GATHERING_V1", "false") == "true",
         )
+
+    @property
+    def image_check_enabled(self) -> bool:
+        return self.image_input_v1 and self.image_check_v1
 
     @property
     def allowed_origins(self) -> tuple[str, ...]:

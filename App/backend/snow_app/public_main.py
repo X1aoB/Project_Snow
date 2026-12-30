@@ -23,18 +23,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
-from . import speech_time
+from . import chat_images, speech_time
 from .async_store import AsyncPublicStore
 from .arrival_ticket import ArrivalTicketExpired, verify_arrival_ticket
 from .config import PublicSettings, Settings
 from .voice_marks import owner_lines, speaking
-from .frontend_identity import read_frontend_identity
+from .frontend_identity import FrontendIdentityError, read_frontend_identity
+from . import pwa
 from .generation_stream import GenerationObserver, observe_generation
 from .openai_completion import NON_RETRYABLE
 from .model_capabilities import immersive_model_policy, public_model_profiles
-from .model_catalogue import ModelCatalogueCache
+from .model_catalogue import ModelCatalogueCache, image_input_config
+from .image_access import authorize_image, install_image_check, upload_binding
 from .manual_memory import install_manual_memory
 from .owner_entry import ENTER, PREPARE, OwnerEntry
 from .public_usage import response_usage
@@ -42,6 +44,7 @@ from .public_logging import configure_public_logger
 from .public_statistics import install_statistics_config
 from .proactive_message import authority_change, install_proactive_routes, proactive_config
 from .voice_survey import install_voice_survey_routes, voice_survey_config
+from .wardrobe_release import UnknownLook, resolve as resolve_look
 from .group_routes import group_config, install_group_routes
 from .group_protocol_v2 import site_now
 from .group_contracts import GROUP_PATHS, GROUP_V2_MAX_BYTES
@@ -128,6 +131,17 @@ REQUEST_BODY_TIMEOUT_SECONDS = 10
 PUBLIC_DATABASE_RETRY_AFTER_SECONDS = 2
 LOGGER = configure_public_logger()
 
+
+class _ChatStreamRequest(ChatRequest):
+    """The browser deliberately omits credentials from recovery snapshots."""
+
+    credential: str = Field(default="", max_length=8192)
+
+
+class _DialogueStreamRequest(DialogueV2ChatRequest):
+    chat: _ChatStreamRequest
+
+
 # robots.txt permits these read-only render dependencies. Crawlers must fetch
 # their JSON for page rendering, but search results should contain the HTML pages.
 PUBLIC_RENDER_RESOURCES = frozenset({
@@ -173,6 +187,13 @@ _ERROR_STAGE_BY_CODE = {
     "provider_credential_rejected": "provider",
     "credential_revoked": "provider",
     "provider_model_discovery_failed": "provider",
+    "provider_endpoint_unavailable": "provider",
+    "provider_invalid_response": "provider",
+    "provider_stream_incomplete": "provider",
+    "provider_redirect_rejected": "provider",
+    "provider_response_too_large": "provider",
+    "relay_url_invalid": "content_validation",
+    "hosted_model_too_long": "content_validation",
     "provider_network_error": "provider",
     "provider_timeout": "provider",
     "provider_rate_limited": "provider",
@@ -247,12 +268,13 @@ def _request_id_from_request(request: Request) -> str:
         return ""
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, TypeError, ValueError, json.JSONDecodeError):
+    except (UnicodeDecodeError, TypeError, ValueError, RecursionError):
         return ""
     if not isinstance(payload, dict):
         return ""
     request_id = payload.get("request_id") or payload.get("arrival_id")
-    if not request_id and request.url.path == "/public/v2/chat/stream" and isinstance(payload.get("chat"), dict):
+    if (not request_id and request.url.path in {"/public/v2/chat/stream", chat_images.STREAM}
+            and isinstance(payload.get("chat"), dict)):
         request_id = payload["chat"].get("request_id")
     return _safe_request_id(request_id)
 
@@ -311,6 +333,10 @@ def _error_response(
     retry_after_seconds: int | None = None,
     extra: dict[str, Any] | None = None,
 ) -> JSONResponse:
+    # Expired sessions and origin errors return before the usual response headers.
+    if request.url.path.startswith(("/public/v2/world/", "/public/v2/chat/image/", "/public/v2/letters/device/",
+                                    "/public/v2/account/review-")):
+        headers = {**(headers or {}), "Cache-Control": "no-store"}
     return JSONResponse(
         status_code=http_status,
         content={
@@ -622,6 +648,9 @@ def create_app(
     revision = os.getenv("APP_REVISION", os.getenv("GIT_SHA", "")).strip()
     build_time = os.getenv("APP_BUILD_TIME", "").strip()
     frontend_identity = read_frontend_identity(required=bool(image_revision))
+    if frontend_identity and "2.1.0" in (frontend_identity.version, public_settings.app_version):
+        if frontend_identity.track != "current" or public_settings.app_version != frontend_identity.version:
+            raise FrontendIdentityError("The 2.1.0 candidate requires matching application and frontend versions")
     store = store or PublicStore(public_settings.database_url)
     provider_http = ProviderHTTPPool(subscription_broker)
     model_cache = ModelCatalogueCache()
@@ -760,6 +789,7 @@ def create_app(
             wardrobe = Wardrobe(costumes)
             if wardrobe.characters != set(json.loads((public_settings.spine_stage_root / "index.json").read_bytes())["characters"]):
                 raise ValueError("Wardrobe character IDs differ from stage")
+    app.state.wardrobe = wardrobe
 
     # The production game endpoints require the same v2 scene and group contracts.
     activities_enabled = (public_settings.group_chat_v1 and public_settings.gathering_v1
@@ -778,8 +808,14 @@ def create_app(
 
         account_runtime = AccountRuntime(async_store, public_settings.database_url)
         account_keys = KeyRing(public_settings.account_keys)
+        def invalidate_line(db, account_id):
+            invalidate_account(db, account_id)
+            if public_settings.heim_auto_v1:
+                from .heim_circle.auto_grants import invalidate_line as invalidate_heim_line
+                invalidate_heim_line(db, account_id)
+
         account_gate = AccountGate(public_settings, AccountStore(account_runtime.engine, account_keys,
-                                   invalidate_letters=invalidate_account), account_runtime)
+                                   invalidate_letters=invalidate_line), account_runtime)
     app.state.account_gate = account_gate
 
     async def open_request_credential(request: Request, token: str, expected_provider: str):
@@ -814,8 +850,11 @@ def create_app(
             return relay_provider_spec(sealed)
         return spec
 
-    async def claim_owned_request(request_id: str, subject: str, request_hash: str):
-        result = await async_store.call("claim_request", request_id, subject, request_hash)
+    async def claim_owned_request(request_id: str, subject: str, request_hash: str, *,
+                                  image_binding=None, image_line=None):
+        result = await async_store.call("claim_request", request_id, subject, request_hash,
+                                        **({"image_binding": image_binding} if image_binding else {}),
+                                        **({"image_line": image_line} if image_line else {}))
         if result[0] == "claimed":
             task = asyncio.current_task()
             assert task is not None
@@ -853,10 +892,12 @@ def create_app(
             if active_request_leases.get(request_id) is task:
                 active_request_leases.pop(request_id, None)
 
-    async def release_owned_request(request_id: str) -> None:
+    async def release_owned_request(request_id: str, *, image_scope=None, image_line=None) -> None:
         task = asyncio.current_task()
         try:
-            await async_store.call("release_request", request_id)
+            await async_store.call("release_request", request_id,
+                                   **({"image_scope": image_scope} if image_scope else {}),
+                                   **({"image_line": image_line} if image_line else {}))
         finally:
             if active_request_leases.get(request_id) is task:
                 active_request_leases.pop(request_id, None)
@@ -923,10 +964,39 @@ def create_app(
         allow_origins=list(public_settings.allowed_origins),
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "Accept", "X-Snow-Stream-Version", "X-Snow-Recovery-Only", "X-Snow-Group-Interval", "X-Snow-Record-Session", *speech_time.HEADERS],
+        allow_headers=["Content-Type", "Accept", "X-Snow-Stream-Version", "X-Snow-Recovery-Only",
+                       "X-Snow-Group-Interval", "X-Snow-Record-Session", *speech_time.HEADERS, *chat_images.HEADERS],
     )
 
     owner_entry = OwnerEntry()
+    image_slots = asyncio.Semaphore(2)
+
+    async def read_json(request, path, account_session):
+        content_type = str(request.headers.get("Content-Type") or "").split(";", 1)[0].casefold()
+        if content_type != "application/json":
+            return _error_response(request, "json_required", 415)
+        body_limit = GROUP_V2_MAX_BYTES if path in GROUP_PATHS else MAX_BODY_BYTES
+        if account_session is not None:
+            body_limit = RECORD_LIMITS.get(path, body_limit)
+        try:
+            content_length = int(request.headers.get("Content-Length") or 0)
+        except ValueError:
+            content_length = body_limit + 1
+        if content_length > body_limit:
+            return _error_response(request, "request_too_large", 413)
+        chunks: list[bytes] = []
+        received = 0
+        try:
+            async with asyncio.timeout(REQUEST_BODY_TIMEOUT_SECONDS):
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > body_limit:
+                        return _error_response(request, "request_too_large", 413)
+                    chunks.append(chunk)
+        except TimeoutError:
+            return _error_response(request, "request_read_timeout", 408)
+        # Starlette dependencies may read the body after this middleware.
+        request._body = b"".join(chunks)
 
     @app.middleware("http")
     async def public_boundary(request: Request, call_next):
@@ -964,34 +1034,19 @@ def create_app(
             origin = str(request.headers.get("Origin") or "").rstrip("/")
             if origin not in public_settings.allowed_origins:
                 return _error_response(request, "origin_rejected", 403)
-            content_type = str(request.headers.get("Content-Type") or "").split(";", 1)[0].casefold()
-            if content_type != "application/json":
-                return _error_response(request, "json_required", 415)
-            body_limit = GROUP_V2_MAX_BYTES if path in GROUP_PATHS else MAX_BODY_BYTES
-            if account_session is not None:
-                body_limit = RECORD_LIMITS.get(path, body_limit)
-            try:
-                content_length = int(request.headers.get("Content-Length") or 0)
-            except ValueError:
-                content_length = body_limit + 1
-            if content_length > body_limit:
-                return _error_response(request, "request_too_large", 413)
-            chunks: list[bytes] = []
-            received = 0
-            try:
-                async with asyncio.timeout(REQUEST_BODY_TIMEOUT_SECONDS):
-                    async for chunk in request.stream():
-                        received += len(chunk)
-                        if received > body_limit:
-                            return _error_response(request, "request_too_large", 413)
-                        chunks.append(chunk)
-            except TimeoutError:
-                return _error_response(request, "request_read_timeout", 408)
-            # Starlette dependencies may read the body after this middleware.
-            # Cache only the bounded content so they do not consume the stream.
-            request._body = b"".join(chunks)  # type: ignore[attr-defined]
+            # Image recovery uses the original JSON chat route, never this binary endpoint.
+            if path == chat_images.STREAM and not public_settings.image_input_v1:
+                return _error_response(request, "image_input_disabled", 403, stage="content_validation", retryable=False)
+            if path != chat_images.STREAM:
+                error = await read_json(request, path, account_session)
+                if error is not None:
+                    return error
             ip_subject = daily_ip_fingerprint(public_settings, _client_ip(request))
-            if path in {"/public/v1/subscription/connector/poll", "/public/v1/subscription/connector/result"}:
+            if path == chat_images.STREAM:
+                ip_limits = [("image_ip_hour", "hour", 120), ("image_ip_day", "day", 600)]
+            elif path == chat_images.CHECK:
+                ip_limits = [("image_check_ip_hour", "hour", 60), ("image_check_ip_day", "day", 300)]
+            elif path in {"/public/v1/subscription/connector/poll", "/public/v1/subscription/connector/result"}:
                 try:
                     body = json.loads(request._body)
                     token = body.get("connector_token") if isinstance(body, dict) else None
@@ -1036,6 +1091,14 @@ def create_app(
                 )
             except RateLimitExceeded as exc:
                 return _rate_limit_response(request, exc)
+            if path == chat_images.STREAM:
+                try:
+                    await chat_images.receive(request, limit=MAX_BODY_BYTES, group_limit=GROUP_V2_MAX_BYTES,
+                                              timeout=REQUEST_BODY_TIMEOUT_SECONDS, slots=image_slots)
+                except chat_images.ImageError as exc:
+                    return _error_response(request, exc.code, exc.status, stage="content_validation", retryable=False)
+                except TimeoutError:
+                    return _error_response(request, "request_read_timeout", 408, retryable=False)
         scope = owner_lines.set(bool(account_session and account_session.admin and not account_session.closing))
         clock = speech_time.request_clock.set(speech_time.from_headers(request.headers))
         try:
@@ -1045,8 +1108,9 @@ def create_app(
             owner_lines.reset(scope)
         if path in PUBLIC_RENDER_RESOURCES:
             response.headers["X-Robots-Tag"] = "noindex"
-        if path.startswith(("/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
-                            "/public/v2/account", "/public/v2/records", "/public/v2/letters/hosted")):
+        if path.startswith(("/public/v2/chat/image/", "/public/v1/subscription/", "/public/v1/byok/", "/public/v1/voice-survey", "/public/v2/activities/",
+                            "/public/v2/account", "/public/v2/records", "/public/v2/letters/hosted", "/public/v2/letters/device",
+                            "/public/v2/heim", "/public/v2/world")):
             response.headers["Cache-Control"] = "no-store"
         if session_ended:
             account_gate.forget(response)
@@ -1062,7 +1126,7 @@ def create_app(
             )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Permissions-Policy"] = pwa.PERMISSIONS
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
@@ -1108,7 +1172,10 @@ def create_app(
             "public_unhandled_exception",
             extra={"path": str(request.url.path)[:160]},
         )
-        return _error_response(request, "request_failed", 503, stage="unknown")
+        # Starlette's last-resort exception handler runs outside user middleware.
+        failure_headers = ({"Cache-Control": "no-store", "Permissions-Policy": pwa.PERMISSIONS}
+                           if public_settings.app_version == "2.1.0" else None)
+        return _error_response(request, "request_failed", 503, stage="unknown", headers=failure_headers)
 
     @app.exception_handler(PublicStoreUnavailable)
     async def database_unavailable(request: Request, _exc: PublicStoreUnavailable):
@@ -1156,6 +1223,11 @@ def create_app(
         for provider_id in public_settings.enabled_providers:
             spec = PROVIDERS.get(provider_id)
             if spec:
+                images = image_input_config(spec)
+                if not public_settings.image_input_v1:
+                    images["image_input_models"] = []
+                if not public_settings.image_check_enabled:
+                    images["image_input_probe"] = False
                 enabled.append(
                     {
                         "provider_id": spec.provider_id,
@@ -1165,6 +1237,7 @@ def create_app(
                         "console_url": spec.console_url,
                         "kind": spec.kind,
                         "caveat": spec.caveat,
+                        **images,
                     }
                 )
         return {
@@ -1191,11 +1264,19 @@ def create_app(
                 "recovery_only": True,
             },
             "providers": enabled,
+            "image_input": {"enabled": public_settings.image_input_v1,
+                            "check": public_settings.image_check_enabled, "version": 1},
             "model_profiles": public_model_profiles(),
             "subscription": {"enabled": subscription_broker.enabled, "model": SUBSCRIPTION_MODEL,
                              "effort": SUBSCRIPTION_EFFORT, "protocol_version": SUBSCRIPTION_PROTOCOL_VERSION},
             "proactive_messages": proactive_config(public_settings),
             "voice_survey": voice_survey_config(public_settings),
+            **({"heim_circle": app.state.heim_circle} if account_gate else {}),
+            **({"world_circle": {"enabled": public_settings.world_circle_v1,
+                                 **({"direct_publish": True} if public_settings.world_circle_v1
+                                    and public_settings.world_direct_v1 else {}),
+                                 **({"review_enabled": True} if public_settings.world_circle_v1
+                                    and public_settings.world_review_v1 else {})}} if account_gate else {}),
             **({"accounts": {"enabled": True, "email": bool(public_settings.account_email_from) or public_settings.allow_insecure_dev,
                              "cloud_records": public_settings.cloud_records_v1}} if account_gate else {}),
             **({"voice_draw": {"model": library.model, "characters": drawn, "price_url": "https://help.aliyun.com/zh/model-studio/model-pricing",
@@ -1438,6 +1519,9 @@ def create_app(
         if payload.purpose == "chat" and getattr(request.state, "account", None) is not None:
             # A switch to a device-only model line must also retire the phone lease.
             await account_runtime.run(revoke_phone_letters, account_gate.accounts, request.state.account)
+            if public_settings.heim_auto_v1:
+                from .heim_circle.auto_grants import revoke_for_device
+                await account_runtime.run(revoke_for_device, account_gate.accounts, request.state.account)
         credential_kwargs = {"retention": payload.retention}
         if payload.retention == "tab":
             # Preserve the pre-retention deployment knob for the legacy
@@ -1487,8 +1571,11 @@ def create_app(
                           else await model_cache.get_or_fetch(payload.credential, fetch))
         except ProviderRequestError as exc:
             raise _error(exc.code, exc.status_code) from exc
-        return {"provider": spec.provider_id, **discovered,
-                "manual_model_allowed": spec.provider_id != SUBSCRIPTION_PROVIDER}
+        result = {"provider": spec.provider_id, **discovered,
+                  "manual_model_allowed": spec.provider_id != SUBSCRIPTION_PROVIDER}
+        if not public_settings.image_input_v1:
+            result.pop("image_input_models", None)
+        return result
 
     @app.post("/public/v1/presence/resolve")
     def presence_resolve(request: Request, payload: PresenceResolveRequest) -> dict[str, Any]:
@@ -1639,10 +1726,23 @@ def create_app(
         return app.state.dialogue_v2_service
 
     def recovery_only(request: Request) -> bool:
-        value = request.headers.get("X-Snow-Recovery-Only")
-        if value not in {None, "1"}:
+        values = request.headers.getlist("X-Snow-Recovery-Only") if request.scope.get("headers") else []
+        if values and values != ["1"]:
             raise _error("invalid_request", 422, retryable=False)
-        return value == "1"
+        return bool(values)
+
+    def chat_recovery_only(request: Request, chat: ChatRequest) -> bool:
+        lookup = recovery_only(request)
+        if not lookup and len(chat.credential) < 20:
+            # Preserve ChatRequest's minimum on every generation. A lookup
+            # can only read the original subject + UUID + business hash.
+            raise _error("invalid_request", 422, stage="content_validation")
+        return lookup
+
+    install_image_check(app, public_settings, async_store, chat_service,
+        open_credential=open_request_credential, relay_spec=relay_aware_spec, recovery_only=recovery_only,
+        acquire=acquire_subject_generation, release=release_subject_generation,
+        claim=claim_owned_request, complete=complete_owned_request, drop=release_owned_request)
 
     def install_activities():
         from .local_activities import install
@@ -1665,6 +1765,13 @@ def create_app(
         install_account_routes(app, public_settings, account_gate, async_store, client_ip=_client_ip,
                                verify_human=verify_turnstile, anonymous_cookie=_anonymous_cookie_name(public_settings))
         from .voice_draw.private import install_private_voices
+        from .heim_circle.routes import install as install_heim_circle
+        from .world_circle.routes import install as install_world_circle
+
+        install_heim_circle(app, public_settings, account_gate, public_store=store, broker=subscription_broker,
+                            open_credential=open_request_credential, relay_spec=relay_aware_spec,
+                            acquire=acquire_subject_generation, release=release_subject_generation)
+        install_world_circle(app, public_settings, account_gate)
 
         install_private_voices(app, public_settings, account_gate, async_store, provider_http)
         upkeep = [account_gate.accounts.cleanup]
@@ -1682,6 +1789,15 @@ def create_app(
             app.state.before_account_purge.append(records.forget)
             upkeep.append(records.maintain)
         upkeep.insert(1, lambda: account_gate.accounts.purge_due(*app.state.before_account_purge))
+        # Independent jobs keep the two circles isolated. Expiry still applies when
+        # a feature is no longer open to new posts, also for accounts that never return.
+        from .accounts.runtime import expire_posts
+        from .heim_circle.retention import purge as expire_heim
+        from .world_circle.retention import purge as expire_world
+
+        upkeep.append(lambda: expire_posts(account_gate.accounts, expire_heim, "acct_heim_grace",
+                                           keys=account_gate.accounts.keys))
+        upkeep.append(lambda: expire_posts(account_gate.accounts, expire_world, "acct_world_title"))
 
         def account_upkeep() -> None:
             """Every job gets its turn. A failure is reported once all of them had it."""
@@ -1711,7 +1827,7 @@ def create_app(
         LOGGER.info("voice library: %d characters", len(app.state.voice_library.characters))
         install_voice_draw_routes(app, public_settings, app.state.voice_library, async_store, provider_http, open_request_credential)
 
-    install_group_routes(app, public_settings, async_store, chat_service, subscription_broker,
+    group_chat = install_group_routes(app, public_settings, async_store, chat_service, subscription_broker,
         open_credential=open_request_credential, relay_spec=relay_aware_spec,
         acquire_subject=acquire_subject_generation, release_subject=release_subject_generation,
         claim=claim_owned_request, complete=complete_owned_request, release=release_owned_request,
@@ -1748,9 +1864,12 @@ def create_app(
             raise _error("request_result_unavailable", 410, request_id=str(payload.arrival_id), retryable=False)
         if not public_settings.scene_actions_v2:
             raise _error("scene_actions_v2_disabled", 503, retryable=False)
+        worn = resolve_look(app.state.wardrobe, payload.character_id, payload.look_id)
         try:
             joined = await async_store.call("request_result", "scene-action:" + str(payload.arrival_id), subject)
             prepared = get_dialogue_v2_service().prepare_arrival(payload, subject, joined)
+            if worn:
+                prepared["worn_look"] = worn
         except ArrivalTicketExpired as exc:
             raise _error("arrival_ticket_expired", 410, retryable=False) from exc
         except (PublicSecurityError, ValueError) as exc:
@@ -1879,14 +1998,27 @@ def create_app(
             if owns_subject:
                 await release_subject_generation(subject, cache_id)
 
+    @app.post(chat_images.STREAM)
+    async def image_chat(request: Request):
+        # The boundary has consumed the file. Only the unchanged original
+        # envelope reaches validation, canonicalization and recovery hashing.
+        route = request.state.image_route
+        if route == "group":
+            return await group_chat(request)
+        raw = await request.body()
+        if route == "v2":
+            return await dialogue_v2_chat_stream(request, _DialogueStreamRequest.model_validate_json(raw))
+        return await chat_stream(request, _ChatStreamRequest.model_validate_json(raw))
+
     @app.post("/public/v1/chat/stream")
-    async def chat_stream(request: Request, payload: ChatRequest):
-        return await chat_stream_impl(request, payload)
+    async def chat_stream(request: Request, payload: _ChatStreamRequest):
+        return await chat_stream_impl(request, payload, recovery=chat_recovery_only(request, payload))
 
     @app.post("/public/v2/chat/stream")
-    async def dialogue_v2_chat_stream(request: Request, envelope: DialogueV2ChatRequest):
+    async def dialogue_v2_chat_stream(request: Request, envelope: _DialogueStreamRequest):
         request.state.public_request_id = str(envelope.chat.request_id)
-        replay_only = recovery_only(request)
+        replay_only = chat_recovery_only(request, envelope.chat)
+        worn = None
         if not replay_only:
             if not any((public_settings.dialogue_domains_v2, public_settings.scene_actions_v2,
                         public_settings.session_memory_v2)):
@@ -1899,10 +2031,13 @@ def create_app(
                 raise _error(code, status, retryable=False) from exc
             except ValueError as exc:
                 raise _error("invalid_dialogue_context", 422, retryable=False) from exc
+            worn = resolve_look(app.state.wardrobe, envelope.chat.character_id, envelope.look_id)
 
         async def generate(subject, spec, api_key, *, gate_reserved=False):
             result = await get_dialogue_v2_service().chat(
                 envelope, subject, spec, api_key, gate_reserved=gate_reserved,
+                **({"image": request.state.chat_image} if hasattr(request.state, "chat_image") else {}),
+                **({"worn_look": worn} if worn else {}),
             )
             result["_proactive_authority_change"] = authority_change(public_settings, subject,
                 result, envelope.chat.state_package, envelope.chat.character_id)
@@ -1926,7 +2061,8 @@ def create_app(
         )
         # Scene/context mutations require complete validation and one durable
         # result ACK. Existing v1 verified publication remains unchanged.
-        publish_v2 = stream_v2 and public_settings.verified_block_stream and not dialogue_v2
+        image = getattr(request.state, "chat_image", None)
+        publish_v2 = stream_v2 and public_settings.verified_block_stream and not dialogue_v2 and image is None
         spec = provider_spec(payload.provider, tuple(PROVIDERS) if recovery else public_settings.enabled_providers)
         if spec.provider_id != SUBSCRIPTION_PROVIDER and payload.reasoning_effort is not None:
             raise _error("reasoning_effort_not_supported", 422)
@@ -1959,11 +2095,18 @@ def create_app(
         request_id = str(payload.request_id)
         request.state.public_request_id = request_id
         subject = request.state.subject_hash
+        digest = _request_hash(request_body)
+        binding = upload_binding(public_settings, request, request_id, digest, payload.credential)
+        if image is not None:
+            if any(block.type == "sticker" for block in payload.content_blocks):
+                raise chat_images.ImageError()
+            await authorize_image(async_store, public_settings, request, spec, payload.model,
+                                  payload.credential, str(claims["api_key"]))
         owns_subject = False if recovery else await acquire_subject_generation(subject, request_id)
         try:
             claim_status, cached = (
-                await async_store.call("lookup_request", request_id, subject, _request_hash(request_body))
-                if recovery else await claim_owned_request(request_id, subject, _request_hash(request_body))
+                await async_store.call("lookup_request", request_id, subject, digest)
+                if recovery else await claim_owned_request(request_id, subject, digest, image_binding=binding)
             )
         except Exception:
             if owns_subject:
@@ -2085,6 +2228,7 @@ def create_app(
                                 generated = await chat_service.chat(
                                     payload, request.state.subject_hash, spec,
                                     str(claims["api_key"]), gate_reserved=generation_reserved,
+                                    **({"image": image} if image is not None else {}),
                                 )
                             if dialogue_v2:
                                 _dialogue_v2_metadata(generated)
@@ -2151,6 +2295,22 @@ def create_app(
                     }
                 diagnostics = generated.setdefault("diagnostics", {})
                 timings = diagnostics.setdefault("timings_ms", {})
+                if image is not None:
+                    # Whitelist counters before persistence. Even a completed
+                    # provider may return arbitrary fields in its usage object.
+                    timings.setdefault("provider_http_calls", observer.timings_ms.get("provider_http_calls", 0))
+                    if not generated.get("usage") and observer.usage:
+                        generated["usage"] = observer.usage
+                    generated["usage"] = response_usage(generated, payload,
+                        "in_person" if payload.communication_channel == "in_person" else "chat")
+                    calls = generated["usage"]["provider_calls"]
+                    generated["image_input"] = True
+                    generated["accounting_status"] = (
+                        "no_call" if calls == 0 else "confirmed" if not generated.get("terminal_error")
+                        or generated["usage"]["total_tokens"] is not None else "unknown"
+                    )
+                    if generated.get("terminal_error"):
+                        generated.setdefault("error", {})["retryable"] = False
                 timings.update(observer.timings_ms)
                 timings["queue_ms"] = queue_ms
                 if first_committed_ms is not None:
@@ -2377,6 +2537,13 @@ def create_app(
                 )
                 return
             result_payload = resolved
+            if result_payload.get("terminal_error") == "generation_interrupted" and not result_payload.get("image_input"):
+                # A rollback worker may have fenced the expired lease with
+                # just a v1 terminal code. Recover the attachment marker, but
+                # never infer a cost or call count from a missing response.
+                marker = await async_store.call("request_result", "image-input:" + request_id, subject)
+                if marker and marker.get("source") == request_id:
+                    result_payload = {**resolved, "image_input": True, "accounting_status": "unknown"}
             usage_kind = "in_person" if payload.communication_channel == "in_person" else "chat"
             if result_payload.get("terminal_error"):
                 terminal_error = str(result_payload["terminal_error"])
@@ -2394,7 +2561,7 @@ def create_app(
                     terminal_error,
                     service_error.get("stage") or internal_diagnostics.get("error_stage"),
                 )
-                retryable = _error_retryable(
+                retryable = not result_payload.get("image_input") and _error_retryable(
                     terminal_error,
                     500,
                     service_error.get("retryable"),
@@ -2904,13 +3071,33 @@ def create_app(
             retry_after_seconds=2,
         )
 
+    @app.exception_handler(UnknownLook)
+    async def invalid_look(request: Request, _exc: UnknownLook):
+        return _error_response(request, "invalid_look", 422, stage="content_validation", retryable=False)
+
     @app.exception_handler(CharacterUnavailable)
     async def character_unavailable(request: Request, _exc: CharacterUnavailable):
         return _error_response(request, "character_unavailable", 503, stage="character_data")
 
+    @app.exception_handler(chat_images.ImageError)
+    async def image_error(request: Request, exc: chat_images.ImageError):
+        return _error_response(request, exc.code, exc.status, stage="content_validation", retryable=False)
+
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
     async def validation_error(request: Request, _exc: Exception):
+        if (isinstance(_exc, RequestValidationError) and request.url.path == "/public/v1/byok/session"
+                and isinstance(_exc.body, dict) and str(_exc.body.get("provider") or "").strip().casefold() == "relay"):
+            # Empty or oversized addresses can fail wire validation before
+            # normalise_relay_base_url runs. Keep the same actionable code.
+            if any(tuple(error["loc"]) in {("body", "base_url"), ("body",)} for error in _exc.errors()):
+                return _error_response(request, "relay_url_invalid", 422, stage="content_validation")
+        if isinstance(_exc, RequestValidationError) and request.url.path == "/public/v2/account/line":
+            # Preserve the original 160-character request and database limit.
+            # Return no Pydantic inputs, including the submitted model name.
+            if any(error["type"] == "string_too_long" and tuple(error["loc"]) == ("body", "model")
+                   for error in _exc.errors()):
+                return _error_response(request, "hosted_model_too_long", 422, stage="content_validation")
         return _error_response(request, "invalid_request", 422, stage="content_validation")
 
     @app.exception_handler(MVPProviderError)
@@ -2971,6 +3158,10 @@ def create_app(
             name="shared_immersive_assets",
         )
     if frontend_path.is_dir():
+        if public_settings.app_version == "2.1.0":
+            pwa.install(app, frontend_path, shared_design_path / "brand", frontend_identity)
+            app.add_middleware(pwa.WebResponsePolicy)
+
         @app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
         def privacy_redirect(request: Request) -> RedirectResponse:
             # The edge terminates HTTPS. A relative canonical redirect avoids

@@ -1,6 +1,8 @@
 """Money/recovery invariants for the opt-in manual provider probe."""
 from decimal import Decimal
+
 import pytest
+
 from scripts.paid_probe_budget import BudgetBlocked, PaidProbeBudget
 
 
@@ -35,3 +37,14 @@ def test_tariff_change_or_excess_usage_cannot_release_reservation(tmp_path):
     with pytest.raises(BudgetBlocked, match="tariff"):
         PaidProbeBudget(path, input_per_million="3").read()
     assert ledger.read()["calls"][0]["status"] == "reserved"
+
+
+def test_manual_probe_can_fence_completed_cases_across_processes(tmp_path):
+    path = tmp_path / "budget.json"
+    b = PaidProbeBudget(path)
+    args = dict(case="same", request_id="id", prompt_bound=8, output_bound=8, unique_case=True)
+    call = b.reserve(**args)
+    b.confirm(call, {"prompt_tokens": 5, "completion_tokens": 3})
+    with pytest.raises(BudgetBlocked, match="already attempted"):
+        PaidProbeBudget(path).reserve(**{**args, "request_id": "another"})
+    assert len(b.read()["calls"]) == 1

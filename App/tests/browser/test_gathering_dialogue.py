@@ -1,7 +1,7 @@
 import pytest
 
 from tests.browser.site import FENNI, LIFU, MIYA
-from tests.browser.test_groups import settled, say, start_group
+from tests.browser.test_groups import settled, start_group
 from tests.browser.test_preview_feedback import click, preview
 from tests.browser.test_preview_voices import choose, running_site  # noqa: F401
 
@@ -64,7 +64,7 @@ def test_only_people_in_the_room_are_addressable_in_order(visitor, site, phone):
     assert not any("@" in m["text"] for m in rows if m["role"]=="user")
 
 
-@pytest.mark.parametrize("fault", ["missing-end", "stalled-clock", "no-audio"])
+@pytest.mark.parametrize("fault", ["missing-end", "hidden-before-clock", "stalled-clock", "no-audio"])
 def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, site, fault):
     me = visitor(phone=True)
     p = preview(me)
@@ -96,8 +96,17 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
         let at=null;
         source.start=function(...args){
           trace.started.push(performance.now()); at=ctx.currentTime;
-          if (trace.started.length===1 && value==='missing-end') this.onended=null;
+          if (trace.started.length===1) {
+            window.firstDevice=ctx;
+            trace.firstClock=at;
+            if (value==='missing-end' || value==='hidden-before-clock') this.onended=null;
+          }
           start.apply(this,args);
+          // Hide in the same turn as start(), before a timer can confirm clock progress.
+          if (trace.started.length===1 && value==='hidden-before-clock') {
+            Object.defineProperty(document,'hidden',{configurable:true,value:true});
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
           if (trace.started.length===1 && value==='stalled-clock') {
             const suspend=ctx.suspend.bind(ctx), resume=ctx.resume.bind(ctx);
             ctx.resume = () => trace.started.length>1 ? resume() : Promise.resolve();
@@ -113,8 +122,10 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
       };
       new MutationObserver(()=>{
         const face=document.querySelector('.gathering-hud button.speaking');
-        if(face && trace.acted.at(-1)?.id!==face.dataset.snowCharacter)
+        if(face && trace.acted.at(-1)?.id!==face.dataset.snowCharacter) {
+          if (!trace.acted.length) trace.firstActedClock=window.firstDevice?.currentTime ?? null;
           trace.acted.push({id:face.dataset.snowCharacter, at:performance.now()});
+        }
       }).observe(document.body,{attributes:true,attributeFilter:['class'],subtree:true});
     """, fault)
     invite(me)
@@ -128,14 +139,25 @@ def test_speech_starts_with_acting_and_never_strands_the_next_speaker(visitor, s
         p.locator("#stage-dialogue").dispatch_event("click")
         me.run("document.querySelector('#stage-dialogue').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
         if fault == "missing-end":
+            me.until("return trace.acted.length===1")
             me.run("""Object.defineProperty(document,'hidden',{configurable:true,value:true});
               document.dispatchEvent(new Event('visibilitychange'))""")
-            p.wait_for_timeout(230)
+        if fault in ("missing-end", "hidden-before-clock"):
+            me.until("return document.hidden && firstDevice.state==='suspended'")
+            assert me.run("""const paused=firstDevice.currentTime;
+              await wait(230);
+              return firstDevice.currentTime===paused && trace.started.length===1 &&
+                trace.acted.length===value""", int(fault == "missing-end"))
             me.run("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
-        assert me.run("return !trace.interrupted && trace.acted[0].at>=trace.started[0]")
+        # start() queues the sound. In particular after resuming, the first visible
+        # action can only be checked once the audio clock has actually advanced.
+        assert me.run("return !trace.interrupted")
     me.until("return trace.acted.length===3", seconds=17)
     result=me.run("return trace")
     assert [row["id"] for row in result["acted"]] == [FENNI,LIFU,MIYA]
+    if fault != "no-audio":
+        assert result["acted"][0]["at"] >= result["started"][0]
+        assert 0 < result["firstActedClock"] - result["firstClock"] < .88
     assert result["attempts"] == 2 and len(result["started"]) == (1 if fault=="no-audio" else 2)
     assert result["interrupted"] == int(fault=="stalled-clock")
     assert not p.locator("dialog[open]").count()

@@ -1,0 +1,4 @@
+<paths>
+    <cache-path name="cards" path="mobile-cards/" />
+    <cache-path name="updates" path="verified-updates/" />
+</paths>

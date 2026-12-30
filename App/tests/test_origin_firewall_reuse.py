@@ -55,6 +55,17 @@ def installation(tmp_path, monkeypatch):
     # production flags and metadata are separately asserted below.
     monkeypatch.setattr(firewall.os, "O_NOFOLLOW", getattr(os, "O_NOFOLLOW", 0), raising=False)
     monkeypatch.setattr(firewall.os, "O_NONBLOCK", getattr(os, "O_NONBLOCK", 0), raising=False)
+    if os.name == "nt" and hasattr(os.stat_result, "st_birthtime_ns"):
+        # CPython 3.12 on NTFS exposes creation time through Path.lstat's
+        # st_ctime_ns, but change time through os.fstat's. In this fake
+        # installation compare the explicit creation timestamp on both sides.
+        # Keep the inode, link count, size and modification timestamp checks.
+        identify = firewall.identity
+
+        def windows_identity(info):
+            return (*identify(info)[:-1], info.st_birthtime_ns)
+
+        monkeypatch.setattr(firewall, "identity", windows_identity)
     units = loaded_units()
     calls = []
 

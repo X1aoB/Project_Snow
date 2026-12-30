@@ -16,8 +16,10 @@ $env:PYTHONPATH = $appRoot
 
 Push-Location $appRoot
 try {
-    & $Python -m pytest tests -m 'not runtime_data' --ignore=tests/browser -q
+    & $Python -m pytest tests mobile/tests ios/Tests -m 'not runtime_data' --ignore=tests/browser -q
     if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
+    & $Python -B ios/Tests/line_contract.py
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic iOS session tests failed.' }
     if ($RuntimeData) {
         if (-not (Test-Path -LiteralPath (Join-Path $appRoot 'runtime/manifest.json'))) {
             throw 'A verified private runtime release is required for -RuntimeData.'
@@ -46,7 +48,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The generated frontend bundle differs from its committed sources.' }
     node --check public_frontend/app.js
     if ($LASTEXITCODE -ne 0) { throw 'Public frontend JavaScript validation failed.' }
+    node --check public_frontend/dialogue-context.js
+    if ($LASTEXITCODE -ne 0) { throw 'Dialogue context JavaScript validation failed.' }
+    node --test tests/*.test.mjs mobile/tests/*.test.mjs ios/Tests/*.test.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend and phone bridge tests failed.' }
     if ($Desktop) {
+        npm test --prefix client
+        if ($LASTEXITCODE -ne 0) { throw 'Desktop tests failed. Install the client dependencies first.' }
+        node --test client/mac/*.test.cjs
+        if ($LASTEXITCODE -ne 0) { throw 'Desktop macOS payload tests failed.' }
         npm run smoke:brand --prefix client
         if ($LASTEXITCODE -ne 0) { throw 'Desktop smoke failed. Install the client dependencies first.' }
     }

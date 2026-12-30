@@ -1,19 +1,5 @@
-// 独立场景的专属背景与换场白雪转场。首屏稳定后由 app.js 按需加载；背景注册进 snow-world.js 的场景表，
-// 转场只增强已有的 #snow-scene-veil（覆盖 -> 标题卡场景徽记 -> 中心揭开）。说明见 docs/snow-adv-ui-notes.md。
+// 独立场景的专属背景：没有实景图时才画，注册进 snow-world.js 的场景表。说明见 docs/snow-adv-ui-notes.md。
 import { registerSnowPlaces, setSnowTimeShift, checkSnowTime } from "/modules/snow-world.js";
-import { createSnowIcon } from "/modules/snow-icons.js";
-import { createSceneIcon } from "/modules/snow-scene-icons.js";
-
-const STYLE_URL = "/modules/snow-scenes.css";
-// 场景键 -> [区域编号, 标题卡徽记]。编号与地点胶囊、基地地图一致；附属设施与基地外统一为 EXT。
-export const SCENES = Object.freeze({
-  observation: ["B-01", "mountain-snow"], archive: ["B-02", "book-open"], quarters: ["B-03", "bed-double"], analyst: ["B-03", "monitor"],
-  lounge: ["B-04", "sofa"], canteen: ["B-05", "utensils"], training: ["B-06", "dumbbell"], medical: ["B-07", "stethoscope"],
-  corridor: ["B-08", "door-open"], hot_spring: ["EXT", "bath"], arcade: ["EXT", "gamepad-2"], bar: ["EXT", "glass-water"],
-  healing: ["EXT", "leaf"], beach: ["EXT", "waves"], park: ["EXT", "trees"], street: ["EXT", "store"], mall: ["EXT", "shopping-bag"],
-  generic: ["EXT", "snowflake"],
-});
-export const PLACE_KEYS = Object.freeze(["beach", "hot_spring", "arcade", "bar", "healing", "park", "street", "mall", "analyst"]);
 
 function places(kit) {
   const { mix, f, lg, rg, rr, quad, wall, glass, shaft, floor, tone, lamp, marks } = kit;
@@ -439,94 +425,6 @@ function places(kit) {
   };
 }
 
-let installation = null;
-let stylesReady = false;
-let canOpen = false;
-
-function loadStyles() {
-  if (document.querySelector(`link[href="${STYLE_URL}"]`)) return;
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = STYLE_URL;
-  link.onload = () => { stylesReady = true; };
-  link.onerror = () => link.remove();
-  document.head.append(link);
-}
-function registerOpen() {
-  try { CSS.registerProperty({ name: "--snow-open", syntax: "<percentage>", inherits: false, initialValue: "0%" }); canOpen = true; }
-  catch { canOpen = typeof CSS !== "undefined" && typeof CSS.registerProperty === "function" && CSS.supports?.("(--snow-open: 1%)") === true; }
-}
-// 雪团的位置（百分比）与大小（vmax），从四周向中间堆满。
-const DRIFTS = [[6, 14, 62], [94, 12, 60], [2, 84, 66], [98, 88, 64], [28, 104, 58], [72, 106, 60], [34, -8, 54], [70, -6, 56], [50, 50, 70]];
-
-function fxNodes(root) {
-  let fx = root.querySelector(":scope > .snow-veil-fx");
-  if (fx) return fx;
-  fx = document.createElement("div");
-  fx.className = "snow-veil-fx";
-  fx.setAttribute("aria-hidden", "true");
-  const fill = document.createElement("div");
-  fill.className = "snow-veil-fill";
-  fx.append(fill);
-  for (const [x, y, size] of DRIFTS) {
-    const drift = document.createElement("div");
-    drift.className = "snow-veil-drift";
-    drift.style.cssText = `left:${x}%;top:${y}%;--s:${size}vmax`;
-    fx.append(drift);
-  }
-  for (const kind of ["far", "near"]) {
-    const flakes = document.createElement("div");
-    flakes.className = `snow-veil-flakes snow-veil-flakes-${kind}`;
-    fx.append(flakes);
-  }
-  root.prepend(fx);
-  return fx;
-}
-
-// 完整档位的换场：返回给 app.js 的时长与容器帧；子层动画都挂在 veil 子树上，app.js 的 clearSnowVeil 会一并取消。
-function veil(root, key) {
-  if (!stylesReady || typeof root?.animate !== "function") return null;
-  const [code, emblem] = SCENES[key] || SCENES.generic;
-  const fx = fxNodes(root);
-  const card = root.querySelector(".snow-scene-veil-card");
-  const kicker = card?.querySelector(".snow-scene-veil-kicker");
-  if (kicker) kicker.textContent = code;
-  let mark = card?.querySelector(".snow-scene-veil-emblem");
-  if (card && !mark) {
-    mark = document.createElement("span");
-    mark.className = "snow-scene-veil-emblem";
-    card.prepend(mark);
-  }
-  const icon = emblem === "snowflake" ? createSnowIcon("snowflake") : createSceneIcon(emblem);
-  for (const child of icon.children) child.setAttribute("pathLength", "1");
-  mark?.replaceChildren(icon);
-  root.dataset.scene = key;
-  const fadeIn = 560, hold = 720, fadeOut = 780, total = fadeIn + hold + fadeOut;
-  const ease = "cubic-bezier(.3,.05,.3,1)";
-  const both = { fill: "both" };
-  fx.querySelector(".snow-veil-fill").animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], { duration: fadeIn, easing: "ease-in", ...both });
-  [...fx.querySelectorAll(".snow-veil-drift")].forEach((drift, i) => drift.animate(
-    [{ opacity: 0, transform: "translate(-50%, -50%) scale(.15)" }, { opacity: 1, transform: "translate(-50%, -50%) scale(1)" }],
-    { duration: fadeIn * 0.8, delay: (i % 4) * 34, easing: ease, ...both }));
-  fx.querySelectorAll(".snow-veil-flakes").forEach((flakes, i) => flakes.animate(
-    [{ opacity: 0, backgroundPosition: "0px 0px, 0px 0px, 0px 0px" }, { opacity: 1, offset: 0.12 }, { opacity: 0.7, offset: 0.7 },
-      { opacity: 0, backgroundPosition: i ? "90px 520px, 60px 640px, 40px 380px" : "40px 260px, 24px 300px, 16px 200px" }],
-    { duration: total, easing: "linear", ...both }));
-  if (card) card.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
-    { duration: 380, delay: fadeIn * 0.75, easing: "cubic-bezier(.34,1.32,.5,1)", ...both });
-  [...icon.children].forEach((child, i) => child.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }],
-    { duration: 520, delay: fadeIn * 0.75 + i * 70, easing: ease, ...both }));
-  return {
-    fadeIn, hold, fadeOut,
-    inFrames: [{ opacity: 1 }, { opacity: 1 }],
-    outFrames: canOpen ? [{ opacity: 1 }, { opacity: 1, offset: 0.72 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 0 }],
-    down() {
-      if (canOpen) root.animate([{ "--snow-open": "0%" }, { "--snow-open": "140%" }], { duration: fadeOut, easing: "cubic-bezier(.2,.55,.3,1)", ...both });
-      if (card) card.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-8px)" }], { duration: fadeOut * 0.45, easing: "ease-in", ...both });
-    },
-  };
-}
-
 // 时段一变，舞台背景、地点胶囊和界面色调在同一次视图过渡里交叉淡入（看起来是天色慢慢变了），
 // 不再一下子跳过去。不支持视图过渡、页面在后台或动态关闭（含系统「减少动态」）时直接切换。
 // 时段覆盖（<html data-snow-time>，宣传片录制和测试用）一改就切，不等 30 秒一次的检查。
@@ -544,13 +442,11 @@ function installSnowTimeShift() {
   new MutationObserver(checkSnowTime).observe(root, { attributes: true, attributeFilter: ["data-snow-time"] });
 }
 
-/** 注册专属背景并返回换场接口；重复调用返回同一份。 */
+let installed = false;
+/** 注册专属背景。重复调用只生效一次。 */
 export function installSnowScenes() {
-  if (installation) return installation;
+  if (installed) return;
+  installed = true;
   registerSnowPlaces(places);
-  registerOpen();
-  loadStyles();
   installSnowTimeShift();
-  installation = Object.freeze({ veil, keys: PLACE_KEYS, scenes: SCENES });
-  return installation;
 }

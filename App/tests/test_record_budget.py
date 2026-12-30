@@ -53,7 +53,11 @@ def test_edge_and_app_proxy_keep_the_same_bounded_upload_budget(tmp_path):
                 assert post(push, 1000000) == 204
                 assert post("/public/v2/records/clear", 65537) >= 400
                 assert post(push, 2097153) >= 400
-                assert accepted == [(push, 1000000)]
+                image = "/public/v2/chat/image/stream"
+                assert post(image, 14680064) == 204
+                assert post(image, 14680065) >= 400
+                assert post("/public/v2/chat/image/check", 65537) >= 400
+                assert accepted == [(push, 1000000), (image, 14680064)]
         finally:
             server.shutdown()
             worker.join(timeout=3)

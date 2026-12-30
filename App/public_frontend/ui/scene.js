@@ -1,6 +1,7 @@
-// 面对面的舞台：背景跟着地点和时段换，换地方时过一下场，对白框右下角是自动、跳过、回看。
+// 面对面的舞台：背景跟着地点和时段换，换地方时过一下场。她名字那一行的右边是活动、声音、自动、跳过和回看。
 // 有画好的背景就用画的（每个地点六个时段）；没有的地点退回 snow-world.js 的手绘场景。
-import { h, icon, loadStyles } from "/ui/dom.js";
+import { setImage } from "/modules/native-ios.mjs";
+import { h, icon, loadStyles, sheet } from "/ui/dom.js";
 import { installSnowPager } from "/modules/snow-pager.js";
 
 const PAGER_ICONS = { "chevron-left": "back", play: "auto" };
@@ -41,8 +42,8 @@ export async function mountScene(host, { speaking, busy }) {
       layer = null;
     }
     if (!art) return fallback();
-    const image = h("img", { src: art.src, alt: "", decoding: "async", style: { "object-position": art.focus } });
-    try { await image.decode(); }
+    const image = h("img", { alt: "", decoding: "async", style: { "object-position": art.focus } });
+    try { await setImage(image, art.src); await image.decode(); }
     catch { if (run === sequence) await fallback(); return; }
     if (run !== sequence) return;
     const next = h("div.backdrop", { "aria-hidden": "true" }, image, art.tint && h("i.tint", { dataset: { period: art.tint } })), last = layer;
@@ -98,19 +99,38 @@ export async function mountScene(host, { speaking, busy }) {
   }
 
   // ---------- 对白框 ----------
-  const advance = h("span.stage-advance", { id: "stage-advance", "aria-hidden": "true" }, icon("down"));
-  const skip = h("button", { dataset: { stageQuick: "skip" }, hidden: true, title: "显示当前台词并停止语音", onclick: event => { event.stopPropagation(); if (logic.reading.preferences().skipEnabled) host.finishReceivedPresentation(); } }, icon("skip", true), h("span", {}, "跳过"));
-  const back = h("button", { dataset: { stageQuick: "backlog" }, title: "回看对话", onclick: event => { event.stopPropagation(); host.openDrawer("transcript-panel"); } }, icon("hist"), h("span", {}, "回看"));
+  const narration = $("stage-narration"), more = $("stage-action-more");
+  function syncDirection() {
+    if (!narration.textContent || !narration.clientHeight) { more.hidden = true; return; }
+    // Test at the full width, so the button never keeps itself visible.
+    if (!more.hidden && narration.scrollHeight <= narration.clientHeight + 1) more.hidden = true;
+    more.hidden = narration.scrollHeight <= narration.clientHeight + 1;
+  }
+  new MutationObserver(() => { narration.scrollTop = 0; syncDirection(); })
+    .observe(narration, { childList: true, characterData: true, subtree: true });
+  new ResizeObserver(syncDirection).observe(narration);
+  more.addEventListener("click", event => {
+    event.stopPropagation();
+    const text = narration.textContent;
+    if (text) sheet({ title: "动作与神态", note: $("stage-speaker").textContent,
+      body: [h("p.stage-action-copy", {}, text)] });
+  });
+  syncDirection();
+  const advance = h("span.stage-advance", { "aria-hidden": "true" }, icon("down"));
+  const skip = h("button", { type: "button", dataset: { stageQuick: "skip" }, hidden: true, title: "显示当前台词并停止语音", onclick: event => { event.stopPropagation(); if (logic.reading.preferences().skipEnabled) host.finishReceivedPresentation(); } }, icon("skip", true), h("span", {}, "跳过"));
+  const back = h("button", { type: "button", dataset: { stageQuick: "backlog" }, title: "回看对话", onclick: event => { event.stopPropagation(); host.openDrawer("transcript-panel"); } }, icon("hist"), h("span", {}, "回看"));
   // Her voice face to face: on unless the visitor turned it off here.
-  const hear = window.projectSnowVoice && h("button", { dataset: { stageQuick: "voice" }, title: "关掉她的声音", hidden: true, "aria-pressed": "true", onclick: event => { event.stopPropagation(); window.projectSnowVoice.toggleStage(); } }, icon("sound"), h("span", {}, "声音"));
+  const hear = window.projectSnowVoice && h("button", { type: "button", dataset: { stageQuick: "voice" }, title: "关掉她的声音", hidden: true, "aria-pressed": "true", onclick: event => { event.stopPropagation(); window.projectSnowVoice.toggleStage(); } }, icon("sound"), h("span", {}, "声音"));
   if (hear) $("stage-speaker").after(h("span.speaking-now", { hidden: true }, h("i"), h("i"), h("i"), "AI 语音"));
-  const quick = h("nav.stage-quick-menu", { id: "stage-quick-menu", "aria-label": "对白" }, hear, skip, back);
   const syncSkip = () => { skip.hidden = !logic.reading.preferences().skipEnabled; };
   host.on("skip-setting", syncSkip);
   syncSkip();
-  dialogue.append(advance, quick);
-  // The marker for "more to read" stands left of the buttons, however wide they are.
-  new ResizeObserver(() => dialogue.style.setProperty("--snow-menu-w", `${quick.offsetWidth}px`)).observe(quick);
+  // The tools share the line with her name, so a short reply needs no second row.
+  $("stage-activities").after(h("nav.stage-quick-menu", { id: "stage-quick-menu", "aria-label": "对白" }, hear, skip, back));
+  dialogue.append(advance);
+  // The box grows with the line. Whatever stands on top of it follows this height.
+  new ResizeObserver(([entry]) => $("talk").style.setProperty("--dialogue-height",
+    `${Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight)}px`)).observe(dialogue);
   window.projectSnowVoice?.paintStage();
   installSnowPager({ logic, stage: { setPager: pager => { logic.reading.setPager(pager); if (pager) host.renderStage(); } } }, { icon: name => icon(PAGER_ICONS[name] || name, name === "play") });
 
@@ -118,7 +138,8 @@ export async function mountScene(host, { speaking, busy }) {
     move, finish,
     playing: () => !card.hidden, waiting: () => Boolean(pending),
     show(on) { visible = on; if (!on) finish(); else if (!sequence) move({ key: host.state.scene?.visual_key || "generic", location: "", activity: "" }, () => {}); },
-    controls({ ready, skippable }) { advance.classList.toggle("is-ready", ready); syncSkip(); skip.disabled = !skippable; },
+    /** `next`: a tap on the box lets the next person speak. */
+    controls({ skippable, next = false }) { dialogue.classList.toggle("can-advance", next); syncSkip(); skip.disabled = !skippable; },
     setPeriod(next) {
       period = next;
       $("stage-time").textContent = ` · ${host.periodNames[next]}`;

@@ -21,7 +21,11 @@ https://:8443 {
 	handle @snow {
 		header -Server
 		@group_calls path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
-		@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push
+		@image_calls path /public/v2/chat/image/stream
+		@other_calls not path /public/v2/group/chat/stream /public/v2/group/chat/summarize /public/v2/records/push /public/v2/chat/image/stream
+		request_body @image_calls {
+			max_size 14680064
+		}
 		request_body @group_calls {
 			max_size 2097152
 		}

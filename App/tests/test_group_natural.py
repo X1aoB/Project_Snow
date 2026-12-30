@@ -41,6 +41,8 @@ def test_shared_sources_overlap_personal_retrieval_without_losing_citations():
                                content_blocks=[{"type": "message", "text": "早安"}])
             state = dict(events(await h.post(req)))["state"]
             assert counts == ["relations"] and len(h.provider.calls) == 1
+            from backend.snow_app.conversation_style import NATURAL_REPLY
+            assert NATURAL_REPLY in h.provider.calls[0]["messages"][0]["content"]
             assert state["utterances"][0]["used_document_ids"] == ["reviewed"]
             prompt = json.loads(h.provider.calls[0]["messages"][-1]["content"])
             assert prompt["evidence"][0]["id"] == "own" and prompt["other_cards"][0]["character_id"] == b

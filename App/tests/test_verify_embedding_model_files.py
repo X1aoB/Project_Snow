@@ -40,6 +40,32 @@ def test_manifest_hashes_all_files_and_is_canonical(tmp_path, monkeypatch):
     assert verify.manifest() != before
 
 
+def test_same_size_replacement_before_open_is_rejected(tmp_path):
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(b"first")
+    before = path.lstat()
+    replacement = tmp_path / "next"
+    replacement.write_bytes(b"other")
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(path)
+    with pytest.raises(ValueError, match="changed before"):
+        verify.hash_file(path, before)
+
+
+def test_metadata_change_on_open_descriptor_is_rejected(tmp_path, monkeypatch):
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(b"model")
+    initial = path.lstat()
+    changed = SimpleNamespace(**{name: getattr(initial, name) for name in (
+        "st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns")}, st_ctime_ns=initial.st_ctime_ns + 1)
+    states = iter((initial, changed))
+    local_os = SimpleNamespace(**vars(os))
+    local_os.fstat = lambda fd: next(states)
+    monkeypatch.setattr(verify, "os", local_os)
+    with pytest.raises(ValueError, match="changed during"):
+        verify.hash_file(path, initial)
+
+
 @pytest.mark.parametrize("filename, value", [(None, None), ("config.json", b"{}"), ("model.safetensors", b"")])
 def test_empty_or_weightless_directory_fails(tmp_path, filename, value):
     if filename:

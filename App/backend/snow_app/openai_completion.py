@@ -18,6 +18,13 @@ from .model_capabilities import immersive_model_policy
 
 _SAMPLING = {"temperature", "top_p", "logprobs", "top_logprobs"}
 _OPTIONAL = _SAMPLING | {"max_tokens", "reasoning_effort", "thinking", "enable_thinking", "response_format", "stream_options"}
+# Public turns consume application-supplied facts. An adapter must not opt
+# a player into a second service (search, plugins or other paid tools).
+_PUBLIC_FIELDS = frozenset({
+    "model", "messages", "temperature", "top_p", "logprobs", "top_logprobs",
+    "max_tokens", "max_completion_tokens", "reasoning_effort", "thinking",
+    "enable_thinking", "response_format", "stream", "stream_options",
+})
 _CODES = {"unsupported_parameter", "unsupported_value", "insufficient_quota", "model_not_found",
           "rate_limit_exceeded", "invalid_api_key", "permission_denied", "server_error", "unsupported_country_region_territory",
           "credit_balance_exhausted", "project_spend_limit_exceeded", "organization_spend_limit_exceeded",
@@ -29,7 +36,7 @@ _LOCK = Lock()
 _LOG = logging.getLogger("snow.public")
 
 NON_RETRYABLE = frozenset({"provider_quota_exhausted", "provider_model_unavailable", "provider_parameter_rejected",
-                           "provider_region_unavailable"})
+                           "provider_region_unavailable", "provider_endpoint_unavailable"})
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,7 @@ class ProviderFailure:
     def public_status(self) -> int:
         return {"provider_quota_exhausted": 429, "provider_rate_limited": 429,
                 "provider_model_unavailable": 403, "provider_region_unavailable": 403, "provider_unavailable": 503,
+                "provider_endpoint_unavailable": 422,
                 "provider_credential_rejected": 401}.get(self.public_code, 502)
 
 
@@ -73,10 +81,18 @@ class CompletionRequest:
     def __init__(self, endpoint: str, body: dict[str, Any], *, required_field: str = "",
                  relay: bool = False, provider: str = ""):
         self.required_field = required_field
+        self.relay = relay
         self.openai = not relay and official_chat_endpoint(endpoint)
         public_compatible = relay or provider in {"deepseek", "dashscope", "zhipu", "moonshot", "anthropic", "gemini", "xai"}
         self.active = (self.openai or public_compatible) and openai_parameter_adapter_enabled()
-        self.body = dict(body)
+        # Unscoped calls include the separate local administrator's explicit
+        # capability tests. Keep their tool-probe contract intact.
+        self.body = ({k: v for k, v in body.items() if k in _PUBLIC_FIELDS}
+                     if provider or relay else dict(body))
+        if relay:
+            # Request only the basic chat contract. The prompt and normal
+            # output guards still require a valid dialogue envelope.
+            self.body.pop("response_format", None)
         self.attempts = 1
         if not self.active:
             return
@@ -123,23 +139,33 @@ class CompletionRequest:
                 self.body.pop(sampling_field, None)
 
     @staticmethod
-    def classify(response: httpx.Response, attempts: int, *, discovery: bool = False) -> ProviderFailure:
+    def classify(response: httpx.Response, attempts: int, *, discovery: bool = False,
+                 relay: bool = False) -> ProviderFailure:
         details = {}
         try:
             data = response.json()
             if isinstance(data, dict) and isinstance(data.get("error"), dict):
                 details = data["error"]
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             pass
         status = response.status_code
         fields = safe_error_fields(details)
         error_type = fields["error_type"]
         code = fields["error_code"]
         param = fields["error_param"]
-        if status == 429:
-            exhausted = code in {"insufficient_quota", "credit_balance_exhausted", "project_spend_limit_exceeded",
-                                 "organization_spend_limit_exceeded", "organization_usage_limit_exceeded"}
-            public = "provider_quota_exhausted" if exhausted or error_type == "insufficient_quota" else "provider_rate_limited"
+        exhausted = code in {"insufficient_quota", "credit_balance_exhausted", "project_spend_limit_exceeded",
+                             "organization_spend_limit_exceeded", "organization_usage_limit_exceeded"}
+        exhausted = exhausted or error_type == "insufficient_quota"
+        if relay and (status == 402 or (status in {400, 403} and exhausted)):
+            public = "provider_quota_exhausted"
+        elif status == 429:
+            public = "provider_quota_exhausted" if exhausted else "provider_rate_limited"
+        elif relay and status in {400, 403} and (code == "invalid_api_key" or error_type == "authentication_error"):
+            public = "provider_credential_rejected"
+        elif relay and status in {400, 404, 422} and code == "model_not_found" and not discovery:
+            public = "provider_model_unavailable"
+        elif relay and status in {404, 405}:
+            public = "provider_endpoint_unavailable"
         elif status == 403 and code == "unsupported_country_region_territory":
             public = "provider_region_unavailable"
         elif status == 403 and discovery:
@@ -148,7 +174,7 @@ class CompletionRequest:
             public = "provider_model_unavailable"
         elif status == 401:
             public = "provider_credential_rejected"
-        elif status == 400 and attempts > 1:
+        elif (status == 400 and attempts > 1) or (relay and not discovery and status in {400, 422}):
             public = "provider_parameter_rejected"
         elif status >= 500:
             public = "provider_unavailable"
@@ -159,7 +185,15 @@ class CompletionRequest:
     def retry_validation(self, response: httpx.Response, *, budget_available=True) -> bool:
         if not self.active or response.status_code != 400 or self.attempts != 1:
             return False
-        failure = self.classify(response, self.attempts)
+        if self.relay:
+            from .relay_completion import echoes_credential
+
+            # Even an otherwise fixable rejection must not authorize another
+            # submission to a station that reflected the outgoing credential.
+            key = response.request.headers.get("Authorization", "").removeprefix("Bearer ")
+            if echoes_credential(response.content.decode("utf-8", errors="replace"), key):
+                return False
+        failure = self.classify(response, self.attempts, relay=self.relay)
         field = failure.error_param
         if (failure.error_type != "invalid_request_error" or failure.error_code not in
                 {"unsupported_parameter", "unsupported_value"} or not field or field not in self.body):
@@ -182,7 +216,7 @@ class CompletionRequest:
         return True
 
     def logged_failure(self, response: httpx.Response) -> ProviderFailure:
-        error = self.classify(response, self.attempts)
+        error = self.classify(response, self.attempts, relay=self.relay)
         if self.openai:
             error.log(self.profile)
         return error

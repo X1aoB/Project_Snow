@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小吉终端 USB</string>
+    <string name="connecting">正在连接电脑上的小吉终端…</string>
+    <string name="disconnected">没有连上这台电脑。请接好 USB，在电脑运行 Start-Phone.cmd 并点击重新连接。无需开启无线调试。</string>
+</resources>

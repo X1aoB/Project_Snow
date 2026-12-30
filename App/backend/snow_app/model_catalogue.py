@@ -6,10 +6,93 @@ import hashlib
 import re
 import time
 from collections import OrderedDict
-from datetime import datetime
+from datetime import UTC, datetime
 from weakref import WeakValueDictionary
 
 from .model_capabilities import public_model_profiles
+
+
+# Reviewed Chat Completions origins and inline image inputs. Evidence and
+# review dates live in docs/2.1.0/chat-images.md. Keep model IDs literal.
+_IMAGE_ORIGINS = {
+    "openai": "https://api.openai.com/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "moonshot": "https://api.moonshot.cn/v1",
+    "zhipu": "https://open.bigmodel.cn/api/paas/v4",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "anthropic": "https://api.anthropic.com/v1/",
+    "xai": "https://api.x.ai/v1",
+}
+_VERIFIED_IMAGE_INPUT = frozenset(
+    (provider, model)
+    for provider, models in {
+        "openai": ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.5", "gpt-5-mini",
+                   "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"),
+        "deepseek": ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"),
+        "dashscope": ("qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus",
+                      "qwen3.7-flash", "qwen3.6-plus", "qwen3.6-flash", "qwen3.5-plus", "qwen3.5-flash"),
+        "moonshot": ("kimi-k3", "kimi-k3.1-pro"),
+        "zhipu": ("glm-4.6v", "glm-4.6v-flash"),
+        "gemini": ("gemini-helium", "gemini-3.5-flash"),
+        "xai": ("grok-4.7",),
+    }.items()
+    for model in models
+)
+_NO_IMAGE_INPUT = {"deepseek": ("deepseek-v4-pro",), "moonshot": ("kimi-k3.2-flash",)}
+_OPENAI_4_SHUTDOWN = datetime(2027, 1, 14, tzinfo=UTC)
+
+
+def _disabled_image_models(provider: str) -> tuple[str, ...]:
+    if provider == "openai" and datetime.now(UTC) >= _OPENAI_4_SHUTDOWN:
+        return ("gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini")
+    return _NO_IMAGE_INPUT.get(provider, ())
+
+
+def supports_public_image_input(provider: str, model: str) -> bool:
+    """Use this same check at dispatch, including for manually entered IDs."""
+    return (provider not in {"relay", "codex_subscription"} and (provider, model) in _VERIFIED_IMAGE_INPUT
+            and model not in _disabled_image_models(provider))
+
+
+def image_input_config(spec) -> dict:
+    official = spec.kind == "official" and _IMAGE_ORIGINS.get(spec.provider_id) == spec.base_url
+    relay = spec.kind == "relay" and spec.provider_id == "relay"
+    disabled = _disabled_image_models(spec.provider_id)
+    return {
+        "image_input_models": sorted(model for vendor, model in _VERIFIED_IMAGE_INPUT
+                                     if vendor == spec.provider_id and official and model not in disabled),
+        "image_input_probe": official or relay,
+        "image_input_unsupported_models": list(disabled),
+    }
+
+
+def image_capability(spec, model: str) -> str:
+    """Recheck the resolved line. A relay cannot impersonate an official origin."""
+    config = image_input_config(spec)
+    if not config["image_input_probe"] or not model.strip() or model != model.strip():
+        return "unsupported"
+    if model in config["image_input_models"] and supports_public_image_input(spec.provider_id, model):
+        return "official"
+    if model in config["image_input_unsupported_models"] or incompatible_model(model):
+        return "unsupported"
+    return "probe"
+
+
+def image_chat_parameters(provider: str, model: str, body: dict) -> None:
+    """Prepare the first attempt. Image calls cannot negotiate by resending."""
+    if not supports_public_image_input(provider, model):
+        return
+    if provider in {"moonshot", "openai"}:
+        body.pop("temperature", None)
+        if "max_tokens" in body:
+            body["max_completion_tokens"] = body.pop("max_tokens")
+    if provider == "moonshot":
+        body["reasoning_effort"] = "low"
+    elif provider == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    elif provider == "dashscope":
+        body["enable_thinking"] = False
 
 
 _NON_CHAT = re.compile(
@@ -25,6 +108,12 @@ _CHAT = re.compile(
     re.I,
 )
 _EXPERIMENT = re.compile(r"(?:^|[-_.])(?:preview|exp|experimental)(?:$|[-_.])", re.I)
+# A relay can activate search through the model name alone (e.g. :online).
+# Don't auto-select such a route, even if it is the only option. This is a
+# recommendation rule, not a change to a saved model or capability check.
+_SEARCH_VARIANT = re.compile(
+    r"(?:^|[-_./:+])(?:online|web[-_]?search|search|deep[-_]?research|sonar)(?=$|[-_./:+\d])|联网|搜索", re.I,
+)
 _SNAPSHOT = re.compile(r"[-_](?:20\d{2}[-_]?\d{2}[-_]?\d{2}|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$")
 # Reduced siblings, parameter-size labels and reasoning modes fold into the
 # full model of the same family and version when it is listed.
@@ -161,6 +250,10 @@ def _tier(name):
 
 def _default(provider, details):
     candidates = [item for item in details if item["kind"] == "chat"]
+    if candidates:
+        candidates = [item for item in candidates if not _SEARCH_VARIANT.search(item["id"])]
+        if not candidates:
+            return None, "这些型号可能产生额外的联网搜索费用，请核对后手动选择。"
     own = _OWN_FAMILY.get(provider)
     if own:
         candidates = [item for item in candidates if _family(item["id"]) in own] or candidates
@@ -202,7 +295,7 @@ def model_catalogue(provider, records, *, reviewed_first):
         if not isinstance(record, dict) or not isinstance(record.get("id"), str):
             continue
         name = record["id"].strip()
-        if not 0 < len(name) <= 200 or re.search(r"[\x00-\x1f\x7f]", name):
+        if not 0 < len(name) <= 200 or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", name):
             continue
         if provider == "gemini":
             name = name.removeprefix("models/")
@@ -222,8 +315,11 @@ def model_catalogue(provider, records, *, reviewed_first):
     eligible.sort(key=lambda d: (d["id"] not in reviewed, d["id"]))
     eligible = eligible[:500]
     suggestion, _ = _default(provider, eligible)
+    chat = [d["id"] for d in eligible]
+    images = [name for name in chat if supports_public_image_input(provider, name)]
     return {"models": names, "model_details": details, "default_model": default, "default_reason": reason,
-            "chat_models": [d["id"] for d in eligible], "recommended_chat": suggestion}
+            "chat_models": chat, "recommended_chat": suggestion,
+            **({"image_input_models": images} if images else {})}
 
 
 class ModelCatalogueCache:

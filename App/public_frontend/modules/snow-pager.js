@@ -51,32 +51,42 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
   const hint = Object.assign(document.createElement("span"), { id: "snow-pager-hint", className: "sr-only",
     textContent: "点对白框展开本页，再点继续。可用上一页、下一页或方向键翻页，不会打断台词。" });
   dialogue.setAttribute("aria-describedby", hint.id);
-  // 页码前面是「上一页」：没有上一页时只隐藏不移除，右下角留位的宽度不随翻页变化。
+  // 翻页键单独一行，只在有第二页时出现；同一段台词的每一页一样高，所以按键不会跟着翻页移动。
   const meter = Object.assign(document.createElement("span"), { className: "snow-page-meter is-single" });
-  const prev = Object.assign(document.createElement("button"), { type: "button", className: "snow-page-prev", title: "上一页", disabled: true });
+  const prev = Object.assign(document.createElement("button"), { type: "button", className: "snow-page-prev", title: "上一页（←）", disabled: true });
   prev.setAttribute("aria-label", "上一页");
   prev.append(icon("chevron-left"));
   prev.addEventListener("click", event => { event.stopPropagation(); back(); });
   const count = Object.assign(document.createElement("span"), { className: "snow-page-count" });
-  count.setAttribute("aria-hidden", "true");
-  const next = Object.assign(document.createElement("button"), { type: "button", className: "snow-page-next", title: "下一页", disabled: true });
+  count.setAttribute("role", "status");
+  count.setAttribute("aria-atomic", "true");
+  const next = Object.assign(document.createElement("button"), { type: "button", className: "snow-page-next", title: "下一页（→）", disabled: true });
   next.setAttribute("aria-label", "下一页");
   next.append(icon("chevron-left"));
   next.addEventListener("click", event => { event.stopPropagation(); advance(true); });
   meter.append(prev, count, next);
+  // A page turn while composing must not blur the editor. Blur drops the
+  // keyboard frame and repaginates the words between two taps. Keep the
+  // native click and keyboard navigation, suppress only the focus transfer.
+  meter.addEventListener("pointerdown", event => {
+    if (event.isPrimary && event.button === 0 && event.target.closest("button") &&
+        document.activeElement?.matches(".composer textarea")) event.preventDefault();
+  });
   const progress = document.createElement("span");
   progress.className = "snow-auto-progress";
   progress.hidden = true;
   progress.setAttribute("aria-hidden", "true");
   progress.append(document.createElement("i"));
-  dialogue.append(hint, meter, progress);
+  // 看不见的尺子：高度就是一页最多能有多高（--speech-max），变了就重新分页。
+  const capacity = Object.assign(document.createElement("i"), { className: "snow-capacity" });
+  capacity.setAttribute("aria-hidden", "true");
+  copy.append(meter, capacity);
+  dialogue.append(hint, progress);
 
   const page = document.createElement("p");
   page.className = "snow-page";
-  const spacer = Object.assign(document.createElement("span"), { className: "snow-reserve-spacer" });
-  const reserve = Object.assign(document.createElement("span"), { className: "snow-reserve" });
   const words = document.createTextNode("");
-  page.append(spacer, reserve, words);
+  page.append(words);
 
   // ---------- 快捷菜单里的「自动」 ----------
   const autoButton = document.createElement("button");
@@ -100,76 +110,29 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
 
   // ---------- 排版测量 ----------
   function px(value) { return Number.parseFloat(value) || 0; }
-  function measureBox() {
-    const style = getComputedStyle(speech);
-    return { width: speech.offsetWidth, height: speech.clientHeight - px(style.paddingTop) - px(style.paddingBottom) };
-  }
-  // 右下角留给 ▼、页码和快捷菜单的区域（相对台词内容区）；最后一行从它左边绕过去。
-  function reservedCorner() {
-    const menu = $("stage-quick-menu");
-    dialogue.style.setProperty("--snow-menu-w", `${menu?.offsetWidth || 0}px`);
-    const style = getComputedStyle(speech), box = speech.getBoundingClientRect();
-    const right = box.right - px(style.paddingRight), bottom = box.bottom - px(style.paddingBottom);
-    // 页码按最宽的样子（两位页数 + 已读）留位，翻页时正文不会因为页码变宽而重排。
-    const shown = { text: count.textContent, single: meter.classList.contains("is-single") };
-    count.textContent = "10 / 10 · 已读";
-    meter.classList.remove("is-single");
-    let left = Infinity, top = Infinity;
-    for (const node of [menu, $("stage-advance"), meter]) {
-      if (!node || !node.getClientRects().length) continue;
-      const rect = node.getBoundingClientRect();
-      if (rect.width <= 0 || rect.bottom <= box.top) continue;
-      left = Math.min(left, rect.left); top = Math.min(top, rect.top);
-    }
-    count.textContent = shown.text;
-    meter.classList.toggle("is-single", shown.single);
-    if (!Number.isFinite(left) || top >= bottom) return { width: 0, height: 0 };
-    return { width: Math.max(0, Math.ceil(right - left + 10)), height: Math.max(0, Math.ceil(bottom - top + 4)) };
-  }
-  function measureGeometry() {
-    const rest = dialogue.classList.contains("snow-page-rest");
-    speech.classList.add("snow-paged");
-    dialogue.classList.remove("snow-page-rest");
-    const first = measureBox();
-    // 旁白显示不全（超出它自己的最大高度）时整段放到旁白页，不让动作描写藏在框里的滚动条后面。
-    const narration = $("stage-narration");
-    const narrationShown = Boolean(narration?.textContent && narration.getClientRects().length);
-    const narrationClipped = narrationShown && narration.scrollHeight > narration.clientHeight + 1;
-    const narrationLines = narrationShown ? Math.round(narration.scrollHeight / (px(getComputedStyle(narration).lineHeight) || 22)) : 0;
-    dialogue.classList.add("snow-page-rest");
-    const later = measureBox();
-    dialogue.classList.toggle("snow-page-rest", rest);
-    const corner = reservedCorner();
-    const style = getComputedStyle(speech), lineHeight = px(style.lineHeight) || 32, fontSize = px(style.fontSize) || 18;
-    // 浮动只要碰到一行就会把整行变窄：角落上沿按整行对齐。字形不占行高上下的留白，所以允许角落伸进上一行的留白里。
-    const slack = Math.max(0, (lineHeight - fontSize * 1.3) / 2);
-    const heights = [first.height, later.height];
-    const spacers = heights.map(height => corner.height <= 0 ? height
-      : Math.min(height, Math.max(0, Math.floor((height - corner.height + slack) / lineHeight)) * lineHeight));
-    return { width: first.width, heights, spacers, corner, narrationClipped, narrationLines };
-  }
-  function shapeReserve(fill, corner, height, spacer) {
-    fill.style.height = `${spacer}px`;
-    corner.style.width = `${geometry.corner.width}px`;
-    corner.style.height = `${Math.max(0, height - spacer)}px`;
-  }
-  function measurer(width, height, spacer, lead = false) {
+  // The box hugs the words, so its present height says nothing about how much
+  // would fit. Only the ruler does, and the width.
+  const measureBox = () => ({ width: speech.offsetWidth, height: capacity.getBoundingClientRect().height });
+  // Every page of one line uses the exact same text rectangle, including the
+  // last page and manual rereading.
+  function measurer(width, height, lineHeight) {
     const box = document.createElement("div");
     box.className = "stage-speech snow-paged snow-measure";
+    // The real row has an id-specific line height when the IME is open.
+    // A taller measuring row would make every single character a page.
+    box.style.lineHeight = lineHeight;
     box.setAttribute("aria-hidden", "true");
     Object.assign(box.style, { position: "absolute", left: "0", top: "0", width: `${width}px`, height: "auto",
       boxSizing: "border-box", visibility: "hidden", pointerEvents: "none", overflow: "visible", contain: "layout style" });
     const p = document.createElement("p");
-    p.className = lead ? "snow-page is-lead" : "snow-page";
+    p.className = "snow-page";
     p.style.height = `${height}px`;
-    const fill = document.createElement("span"), corner = document.createElement("span");
-    fill.className = "snow-reserve-spacer"; corner.className = "snow-reserve";
-    shapeReserve(fill, corner, height, spacer);
     const node = document.createTextNode("");
-    p.append(fill, corner, node);
+    p.append(node);
     box.append(p);
     copy.append(box);
-    return { fits: value => { node.data = value; return p.scrollHeight <= height + 0.5; }, remove: () => box.remove() };
+    return { fits: value => { node.data = value; return p.scrollHeight <= height + 0.5 && p.scrollWidth <= width + 1; },
+      remove: () => box.remove() };
   }
 
   // 按「放得下」逐页切开 value；fitFor(第几页) 给出那一页用的测量器。
@@ -178,7 +141,7 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     let first = 0;
     while (first < parts.length) {
       const fit = fitFor(pages.length);
-        const startOffset = first ? ends[first - 1] : 0;
+      const startOffset = first ? ends[first - 1] : 0;
       let low = first, high = parts.length - 1, best = first;
       if (fit(value.slice(startOffset, ends[high]))) best = high;
       else {
@@ -195,40 +158,42 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     }
     return pages;
   }
-  // options.lead 是这句的动作描写（旁白）。旁白只有一行时照旧和台词共用第一页；两行以上且台词在第一页放不下，
-  // 或旁白本身显示不全时，把旁白单独排成前面的「旁白页」（{start:0,end:0,lead:{start,end}}），台词从下一页起用整框。
-  function paginate(text, options) {
-    const value = String(text || ""), lead = String(options?.lead || "");
+  function paginate(text) {
+    const value = String(text || "");
     if (!value) return [{ start: 0, end: 0 }];
-    geometry = measureGeometry();
-    const lineHeight = px(getComputedStyle(speech).lineHeight) || 32;
-    // 对白框没有排版（隐藏、未进入面对面）时整段作为一页，显示出来后再由 reflow 重新分页。
-    if (geometry.width < 80 || geometry.heights[1] < lineHeight || (!lead && geometry.heights[0] < lineHeight)) {
-      geometry.pending = true; return [{ start: 0, end: value.length }];
+    speech.classList.add("snow-paged");
+    geometry = measureBox();
+    const lineHeight = getComputedStyle(speech).lineHeight, line = px(lineHeight) || 32;
+    if (geometry.width < 60 || geometry.height + 0.5 < line) {
+      geometry.pending = true;
+      return [{ start: 0, end: value.length }];
     }
-    const tools = geometry.heights.map((height, index) => measurer(geometry.width, height, geometry.spacers[index]));
-    try {
-      geometry.lead = Boolean(lead) && (geometry.narrationClipped || geometry.heights[0] < lineHeight
-        || (geometry.narrationLines >= 2 && !tools[0].fits(value)));
-      if (!geometry.lead) return split(value, index => tools[index ? 1 : 0].fits);
-      const narration = measurer(geometry.width, geometry.heights[1], geometry.spacers[1], true);
-      try {
-        const leads = split(lead, () => narration.fits).map(range => ({ start: 0, end: 0, lead: range }));
-        return [...leads, ...split(value, () => tools[1].fits)];
-      } finally { narration.remove(); }
-    } finally { tools.forEach(tool => tool.remove()); }
+    const pagesOf = rows => {
+      const tool = measurer(geometry.width, rows * line, lineHeight);
+      try { return split(value, () => tool.fits); } finally { tool.remove(); }
+    };
+    let rows = Math.max(1, Math.floor((geometry.height + 0.5) / line)), pages = pagesOf(rows);
+    // Two even pages read better than a full one and a single leftover word,
+    // and the lower box shows more of her.
+    while (pages.length > 1 && rows > 2) {
+      const lower = pagesOf(rows - 1);
+      if (lower.length > pages.length) break;
+      pages = lower;
+      rows -= 1;
+    }
+    speech.style.setProperty("--page-rows", rows);
+    return pages;
   }
 
   // ---------- 绘制 ----------
-  function setReady(ready) { $("stage-advance")?.classList.toggle("is-ready", ready); }
   // 「已读」只标这段台词这次出现之前就读过的页。logic 在一页显示完就记已读，
   // 若照搬 state.read，第一次读的每一页读完也会写「已读」。freshFrom 是这次出现时第一处未读的位置。
   let readText = null, freshFrom = Infinity;
   function render(state) {
     if (disposed) return;
-    const current = state.pages[state.index], lead = current.lead || null, leadMode = Boolean(state.pages[0]?.lead);
-    const revealing = !lead && state.revealedEnd < current.end;
-    if (state.text !== readText) { readText = state.text; freshFrom = Infinity; }
+    const current = state.pages[state.index];
+    const revealing = state.revealedEnd < current.end;
+    if (state.key !== readText) { readText = state.key; freshFrom = Infinity; }
     if (!state.read) freshFrom = Math.min(freshFrom, current.start);
     const readBefore = state.read && current.end <= freshFrom;
     last = { ...state, current };
@@ -237,26 +202,25 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     speech.classList.add("snow-paged");
     speech.classList.remove("is-typing");
     speech.classList.toggle("is-revealing", revealing);
+    speech.dataset.page = state.waitingForSound ? "" : state.text.slice(current.start, current.end).trimEnd();
     page.classList.toggle("is-revealing", revealing);
     speech.setAttribute("aria-busy", String(revealing));
-    // 有旁白页时旁白不再和台词挤在第一页：每一页都用收起旁白后的整框。
-    const rest = state.index > 0 || leadMode;
-    dialogue.classList.toggle("snow-page-rest", rest);
-    page.classList.toggle("is-lead", Boolean(lead));
-    // 本页用的角落尺寸与分页测量时一致（第一页与后续页的台词区高度不同）。
-    if (geometry?.spacers) { const kind = rest ? 1 : 0; shapeReserve(spacer, reserve, geometry.heights[kind], geometry.spacers[kind]); }
-    words.data = state.waitingForSound ? "正在准备声音…" : lead ? String(state.lead || "").slice(lead.start, lead.end) : state.text.slice(current.start, state.revealedEnd);
+    words.data = state.waitingForSound ? "正在准备声音…" : state.text.slice(current.start, state.revealedEnd);
     const multi = state.pages.length > 1;
     meter.classList.toggle("is-single", !multi);
-    count.textContent = multi ? `${state.index + 1} / ${state.pages.length}${readBefore ? " · 已读" : ""}` : "";
+    dialogue.classList.toggle("has-pages", multi);
+    const position = `${state.index + 1} / ${state.pages.length}`;
+    const label = multi ? `第 ${state.index + 1} 页，共 ${state.pages.length} 页${readBefore ? "，已读" : ""}` : "";
+    if (count.textContent !== (multi ? position : "")) count.textContent = multi ? position : "";
+    count.setAttribute("aria-label", label);
+    meter.classList.toggle("read-before", Boolean(readBefore));
     prev.disabled = state.index === 0;
     next.disabled = state.index === state.pages.length - 1;
-    setReady(!revealing);
     autoButton.setAttribute("aria-pressed", String(state.auto));
-    const showProgress = state.auto && !revealing && state.index < state.pages.length - 1;
+    const showProgress = state.auto && !state.browsing && !revealing && state.index < state.pages.length - 1;
     progress.hidden = !showProgress;
     progress.style.setProperty("--snow-auto", String(showProgress ? Math.max(0, Math.min(1, state.autoProgress || 0)) : 0));
-    const key = `${state.text.length}:${current.start}:${current.end}:${lead ? lead.start : ""}`;
+    const key = `${state.key || ""}:${current.start}:${current.end}`;
     if (key !== pageKey) { pageKey = key; onPage(currentPage()); }
   }
   // 当前页在原文中的位置（canonical 文字的 UTF-16 偏移），给收藏「当前这一页」用。
@@ -268,22 +232,22 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
   function reset() {
     last = null;
     speech.classList.remove("snow-paged");
-    dialogue.classList.remove("snow-page-rest");
+    delete speech.dataset.page;
+    dialogue.classList.remove("has-pages");
     meter.classList.add("is-single"); count.textContent = ""; prev.disabled = next.disabled = true;
-    page.classList.remove("is-lead");
+    meter.classList.remove("read-before");
+    count.removeAttribute("aria-label");
     progress.hidden = true;
     if (pageKey) { pageKey = ""; onPage(null); }
   }
   const speechObserver = new MutationObserver(() => { if (speech.firstElementChild !== page) reset(); });
   speechObserver.observe(speech, { childList: true });
-  const menuObserver = new MutationObserver(mountAuto);
-  menuObserver.observe(dialogue, { childList: true });
 
   // ---------- 翻页输入 ----------
   function advance(nextPage = false) { for (const listener of advanceListeners) listener(nextPage); }
   function back() { for (const listener of backListeners) listener(); }
   function onClick(event) {
-    if (event.target.closest("button, a, input, textarea, select, details, summary, label, .snow-pop")) return;
+    if (event.target.closest("button, a, input, textarea, select, details, summary, label, .snow-pop, .stage-direction, .snow-page-meter, .stage-quick-menu")) return;
     const selection = getSelection?.();
     if (selection && !selection.isCollapsed && dialogue.contains(selection.anchorNode) && String(selection).trim()) return;
     advance();
@@ -295,23 +259,36 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     event.preventDefault();
     advance(event.key === "ArrowRight" || event.key === "PageDown");
   }
+  // The page keys need no press on the words first. They also work from an empty message box, where the focus stays after sending.
+  function onAnyKey(event) {
+    const field = document.activeElement, free = !field || field === document.body, shell = $("chat-app");
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || dialogue.dataset.play ||
+      shell.dataset.channel !== "in_person" || shell.classList.contains("ui-hidden") || document.querySelector("dialog[open], .menu")) return;
+    if (!free && (field.value || !field.closest("#talk"))) return;
+    if (!/^(Arrow(Left|Right)|Page(Up|Down))$/.test(event.key) && !(free && /^(Enter| )$/.test(event.key))) return;
+    event.preventDefault();
+    dialogue.dispatchEvent(new KeyboardEvent("keydown", { key: event.key }));
+  }
   dialogue.addEventListener("click", onClick);
   dialogue.addEventListener("keydown", onKey);
+  window.addEventListener("keydown", onAnyKey);
 
   // ---------- 尺寸或字体变化后重新分页 ----------
   let size = "";
   function reflowSoon() {
-    if (frame) return;
+    if (frame || disposed) return;
     frame = requestAnimationFrame(() => { frame = 0; if (last || geometry?.pending) host.logic.reading.reflow(); });
   }
-  const resizeObserver = new ResizeObserver(entries => {
-    const rect = entries.at(-1)?.contentRect;
-    const next = rect ? `${Math.round(rect.width)}x${Math.round(rect.height)}` : "";
+  // Her words resize the row all the time. Only a new width, line height or
+  // ruler (text size, keyboard, rotation) can change where a page ends.
+  const resizeObserver = new ResizeObserver(() => {
+    const next = `${speech.clientWidth}x${Math.round(capacity.getBoundingClientRect().height)}:${getComputedStyle(speech).lineHeight}`;
     if (next === size) return;
     size = next;
     reflowSoon();
   });
-  resizeObserver.observe(dialogue);
+  resizeObserver.observe(speech);
+  resizeObserver.observe(capacity);
   const fonts = document.fonts;
   fonts?.addEventListener?.("loadingdone", reflowSoon);
   fonts?.ready?.then(reflowSoon).catch(() => {});
@@ -329,13 +306,14 @@ export function installSnowPager(host, { icon, onPage = () => {} }) {
     dispose() {
       disposed = true;
       host.stage.setPager(null);
-      speechObserver.disconnect(); menuObserver.disconnect(); resizeObserver.disconnect();
+      speechObserver.disconnect(); resizeObserver.disconnect();
       fonts?.removeEventListener?.("loadingdone", reflowSoon);
       dialogue.removeEventListener("click", onClick);
       dialogue.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onAnyKey);
       cancelAnimationFrame(frame);
       reset();
-      autoButton.remove(); meter.remove(); progress.remove(); hint.remove();
+      autoButton.remove(); meter.remove(); capacity.remove(); progress.remove(); hint.remove();
       surface?.removeAttribute("data-snow-pager");
     },
   };

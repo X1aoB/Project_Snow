@@ -1,4 +1,5 @@
 // 群聊：和单聊同一套气泡、头部和输入栏。请求、存储和协议在 modules/group-*.mjs，这里只管界面。
+import { imageAttr } from "/modules/native-ios.mjs";
 import { h, icon, iconMarkup, toast, menu, ask, sheet, loadStyles, fullTime, clock, dateLabel, dayLabel, ownDay, dayKey } from "/ui/dom.js";
 import { reconcileMarkup } from "/modules/runtime.js";
 import { typingDelay } from "/modules/reply-pace.mjs";
@@ -10,6 +11,7 @@ import { mountGroupComposer } from "/ui/group-composer.js";
 
 const $ = id => document.getElementById(id);
 const PROBLEMS = {
+  invalid_look: "有成员的装甲暂时不可用。请换回原装或刷新衣橱后再发。",
   gathering_closed: "小聚已结束，只能回看。", subject_generation_busy: "还有一轮没有说完，等一下再发。", history_busy: "另一个标签页正在使用，请在那边继续。", group_missing: "这个群已经不在了。",
   invalid_group_members: "至少要选两位。", invalid_group_mention: "她不在这次的人里面，换一位再 @。", invalid_request: "写点什么再发，最多 2,000 字。",
   group_day_changed: "刚刚过了零点，请再发一次。", proactive_messages_disabled: "主动说话已经关掉了。", credential_invalid: "线路断了，请重新接通。",
@@ -129,7 +131,10 @@ export async function installGroups(host) {
     await client.refresh();
     return true;
   }));
-  const working = () => Boolean(client.active || client.unresolved);
+  // A pending receipt only owns the original conversation, not every
+  // composer. An actual transfer still holds the shared network lock.
+  const pendingChat = () => client.pendingChat(selected, gathering?.id);
+  const working = () => Boolean(client.active || pendingChat());
   /** Only the first round of a new day can still choose how the day begins. */
   const dayOpen = item => Boolean(host.capability()?.day_continuity && item?.messages.length && item.group.siteDay !== host.day());
   const chooseDay = (groupId, decision) => client.store.updateLocal(groupId, group => { group.dayChoice = { day: host.day(), decision }; });
@@ -158,6 +163,13 @@ export async function installGroups(host) {
   const surface = h("section.group-surface", { "aria-label": "群聊", hidden: true }, header, h("div.timeline-wrap", {}, timeline, newer), round, actions);
   const draftWrites = new WeakMap();
   const composer = mountGroupComposer(ui, { feature, nameOf,
+    photoScope: () => {
+      const group = current()?.group;
+      if (!visible || !group || gathering?.replay) return null;
+      const members = gathering?.participants || group.members;
+      return {stamp:[openSequence,selected,group.epoch,group.membershipRevision,gathering?.id,...members],
+        label:(gathering ? "小聚 · " : "群聊 · ") + members.map(nameOf).join("、")};
+    },
     send: (blocks, selection, trigger) => send(blocks, selection, trigger),
     edited: (id, channel) => {
       // Editing again, even to identical text, starts a different draft.
@@ -173,14 +185,14 @@ export async function installGroups(host) {
   composer.form.hidden = true;
   $("text-surface").after(surface);
   $("composer").after(composer.form, announcer);
-  cleanups.push(() => { surface.remove(); composer.form.remove(); announcer.remove(); });
+  cleanups.push(() => { composer.destroy(); surface.remove(); composer.form.remove(); announcer.remove(); });
 
   // ---------- 一行一行的消息 ----------
   const stickers = new Map();
   function stickerMarkup(block) {
     const known = ui.state.stickerCatalog.get(block.asset_id) || ui.state.favoriteStickers.get(block.asset_id) || stickers.get(block.asset_id);
     const src = known?.thumbnail_src || known?.display_src || known?.src, label = escapeHtml(block.caption || "表情");
-    if (src && src.startsWith("/")) return `<div class="content-sticker"><img src="${escapeHtml(src)}" alt="${label}" loading="lazy" decoding="async" /></div>`;
+    if (src && src.startsWith("/")) return `<div class="content-sticker"><img ${imageAttr}="${escapeHtml(src)}" alt="${label}" loading="lazy" decoding="async" /></div>`;
     if (!stickers.has(block.asset_id) && /^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/.test(block.asset_id)) {
       stickers.set(block.asset_id, null);
       void ui.api(`/stickers?${new URLSearchParams({ q: block.asset_id, limit: "60" })}`, { headers: {} })
@@ -232,19 +244,48 @@ export async function installGroups(host) {
     if (chat.gathering_id !== gathering?.id || gathering && (gathering.replay ||
         chat.participants?.length !== gathering.participants.length ||
         !chat.participants?.every(id => gathering.participants.includes(id)))) return "gathering_closed";
+    if (record.imageAttached) return "image_pick_required";
     return "";
+  }
+  const keptNotice = record => client.retainedFailure?.(record) ? "本轮未完成，已保留记录。上次可能已计费，未重新发送。" : "";
+  // Only the player's lookup can open this prompt. Closing a meeting must
+  // leave its receipt accessible without restarting it or sending an opener.
+  function recoverRound(requestId, memoryOpen) {
+    const item = current(), epoch = ui.state.historyEpoch, session = ui.state.account?.session_id;
+    if (!memoryOpen && !item?.requests?.has(requestId)) return;
+    const scope = memoryOpen || roundScope(item.group);
+    return attempt(() => client.recover(requestId, {
+      current: () => !ui.state.changingAccount && epoch === ui.state.historyEpoch &&
+        session === ui.state.account?.session_id && scope(),
+      confirmFailure: () => ask({
+        title: "已查到本轮失败记录",
+        note: "上次可能已计费，请以服务商账单为准。确认后会保留记录，不会重发。另发新消息需手动发送，可能产生新的费用。",
+        action: "保留本轮记录，另发新消息", cancel: "暂不处理", danger: true,
+      }),
+    }));
   }
   function troubleMarkup(record) {
     if (!record || record.imported) return "";
     const box = (text, ...fixes) => `<div class="trouble round-trouble" data-ui-key="round:${escapeHtml(record.requestId)}"><span>${escapeHtml(text)}</span>${fixes.length ? `<span class="fix">${fixes.join("")}</span>` : ""}</div>`;
     const act = (kind, label, primary = false) => `<button type="button" class="btn sm${primary ? " primary" : ""}" data-round="${kind}" data-request="${escapeHtml(record.requestId)}">${label}</button>`;
+    if (pending(record)) {
+      if (client.active?.record.requestId === record.requestId) return "";
+      const label = record.operation === "summary" ? "群聊前情" : chatOf(record)?.gathering_id ? "小聚" : "上一轮";
+      const note = offline() ? "的模拟结果还没有取回。" : "的结果还没有确认，可能已经产生费用。";
+      return box(label + note, ...(client.active || !host.isWriter() ? [] : [act("recover", "看看结果", true)]));
+    }
     if (record.stopped) return `<div class="message-time" data-ui-key="round:${escapeHtml(record.requestId)}">这一轮停下了</div>`;
-    if (pending(record)) return client.active ? "" : box(offline() ? "上一轮的模拟回复还没有取回。" : "上一轮的结果还没有确认，可能已经产生费用。", act("recover", "看看结果", true));
     if (record.operation !== "chat" || record.phase === "committed" && !record.errorCode) return "";
+    if (keptNotice(record)) return box(keptNotice(record));
     if (record.phase === "expired" || record.phase === "committed") return problem(record.errorCode) ? box(problem(record.errorCode)) : "";
     const reason = retryBlock(record);
     if (reason) return box(problem(reason));
     return box(problem(record.errorCode), ...(LINE_PROBLEMS.has(record.errorCode) ? [act("connect", "重新接通", true)] : []), act("again", "再发一次"));
+  }
+  function resultMarkup(item, last) {
+    // An earlier summary or stopped meeting can be unresolved even after
+    // later chat messages have committed. Never turn a lookup into a retry.
+    return item.records.filter(row => pending(row) && row !== last).map(troubleMarkup).join("") + troubleMarkup(last);
   }
   function roomNotes(group) {
     const type = dedicated(group) ? "meeting" : "group";
@@ -253,6 +294,7 @@ export async function installGroups(host) {
         && entry.room.members.length === group.members.length && entry.room.members.every(id => group.members.includes(id))));
   }
   function timelineMarkup(item, notes) {
+    const last = item.records.filter(record => record.operation === "chat").at(-1), active = client.active?.record;
     const today = host.day(), fresh = host.dayDecision(item.group) === "start_today" || item.group.segmentStartDay === today, parts = [];
     let day = "", shown = "", previous = 0, scene = "";
     const markNotes = until => {
@@ -273,12 +315,17 @@ export async function installGroups(host) {
       scene = place;
       if (at - previous > 5 * 60000) parts.push(`<div class="message-time" data-ui-key="time:${escapeHtml(message.id)}">${escapeHtml(clock(at))}</div>`);
       previous = at;
+      if (message.role === "user" && recordOf(message)?.imageAttached)
+        parts.push(`<div class="message-time" data-ui-key="photo:${escapeHtml(message.id)}">本轮附图 · 未保留原图</div>`);
       parts.push(messageMarkup(message, item.group, fresh && key < today));
+      if (message.role === "user") {
+        const record = recordOf(message);
+        if (record !== last && keptNotice(record)) parts.push(troubleMarkup(record));
+      }
     }
     markNotes(Infinity);
     if (day && day < today) parts.push(dayMarkup(item));
-    const last = item.records.filter(record => record.operation === "chat").at(-1), active = client.active?.record;
-    parts.push(troubleMarkup(last));
+    parts.push(resultMarkup(item, last));
     const waiting = concealed.values().next().value;
     if (waiting) parts.push(typingMarkup(waiting.record, item, waiting.utterance.character_id));
     else if (active?.groupId === selected && active.operation === "chat") parts.push(typingMarkup(active, item));
@@ -358,21 +405,30 @@ export async function installGroups(host) {
 
   // ---------- 画出来 ----------
   const nearEnd = () => timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 72;
+  // The keyboard and a growing input take height away. Keep the last line in sight.
+  let atEnd = true;
+  timeline.addEventListener("scroll", () => { atEnd = nearEnd(); }, { passive: true });
+  const timelineResize = new ResizeObserver(() => { if (visible && !gathering && atEnd) timeline.scrollTop = timeline.scrollHeight; });
+  timelineResize.observe(timeline);
+  cleanups.push(() => timelineResize.disconnect());
   let shownId = "", seen = new Set();
   function render({ end = false } = {}) {
     if (!visible) return;
     let item = current();
     if (!item) return void leave();
-    const { group } = item, active = client.active?.record, mine = active?.groupId === selected && active.operation === "chat";
+    const { group } = item, active = client.active?.record;
+    const mine = active?.groupId === selected && active.operation === "chat" &&
+      (chatOf(active)?.gathering_id || null) === (gathering?.id || null);
     renderRound(item, mine ? active : null);
-    composer.update({ locked: !host.isWriter() || stage?.presenting() || working() || !!queued || !(gathering ? caps().gathering : caps().text),
+    composer.update({ locked: !host.isWriter() || stage?.presenting() || working() || !!inFlight || !!queued || !(gathering ? caps().gathering : caps().text),
       interruptible: !stage?.presenting() && mine && canInterrupt(), ready: ui.configured() });
-    if (gathering) return stage?.refresh(item, mine);
+    if (gathering) return stage?.refresh(item, mine, pendingChat());
     if (dedicated(group)) return void leave();
     item = { ...item, messages:visibleChat(item.messages),
       records:item.records.filter(r => !local() || chatOf(r)?.communication_channel !== "in_person") };
     gameButton.hidden = !local();
-    memoryButton.hidden = !local() || !data.messages.some(m => !inChat(m));
+    memoryButton.hidden = !local() || !(data.messages.some(m => !inChat(m)) ||
+      data.records.some(row => pending(row) && chatOf(row)?.gathering_id));
     actions.hidden = !local() && !caps().gathering;
     gameButton.disabled = working();
     meetButton.hidden = !caps().gathering;
@@ -382,7 +438,7 @@ export async function installGroups(host) {
     const changed = shownId !== selected, follow = end || changed || nearEnd(), ids = spoken(item.messages).map(message => message.id);
     const arrived = changed ? [] : ids.filter(id => !seen.has(id));
     const notes = roomNotes(group);
-    if (!timeline.querySelector(".play-chat-feed")) reconcileMarkup(timeline, ids.length || notes.length ? timelineMarkup(item, notes) : `${emptyMarkup(group)}${troubleMarkup(item.records.at(-1))}${mine ? typingMarkup(active, item) : ""}`);
+    if (!timeline.querySelector(".play-chat-feed")) reconcileMarkup(timeline, ids.length || notes.length ? timelineMarkup(item, notes) : `${emptyMarkup(group)}${resultMarkup(item, item.records.at(-1))}${mine ? typingMarkup(active, item) : ""}`);
     ui.bindAvatarImages(surface);
     if (!document.hidden) for (const id of arrived) timeline.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.classList.add("is-new");
     shownId = selected;
@@ -411,7 +467,7 @@ export async function installGroups(host) {
     else if (hear) window.projectSnowVoice?.toggle(current()?.messages.find(item => item.id === target.closest("[data-message-id]").dataset.messageId));
     else if (member) memberMenu(target, member);
     else if (day) void attempt(async () => { await chooseDay(selected, day); await client.refresh(); });
-    else if (kind === "recover") void attempt(() => client.recover(request));
+    else if (kind === "recover") void recoverRound(request);
     else if (kind === "connect") void ui.openConnect();
     else if (kind === "continue") void send([], {}, "continue");
     else if (kind === "again") void sendAgain(request);
@@ -442,6 +498,13 @@ export async function installGroups(host) {
       const room = gathering, stamp = composer.stamp();
       if (!await confirmRoster(group, room?.participants) || room !== gathering || stamp !== composer.stamp() ||
           !visible || current()?.group.groupId !== group.groupId || !ui.configured()) return;
+    }
+    let picture=null;
+    if (selection.attachment) {
+      const current = roundScope(group), stamp = composer.stamp();
+      picture = await selection.attachment.approve();
+      if (!picture || !picture.valid() || !current() || !host.isWriter() || stamp !== composer.stamp() ||
+          !ui.configured() || stage?.presenting() || queued) return;
     }
     revealReady();
     if (gathering && trigger === "user") window.projectSnowVoice?.prime();
@@ -482,7 +545,7 @@ export async function installGroups(host) {
       if (local() && mentions.length > 3 && (!selection.everyone ||
           new Set(blocks.flatMap(block => groupTags(block.text, group.members, nameOf))
             .filter(tag => group.members.includes(tag.id)).map(tag => tag.id)).size > 3)) return toast(PROBLEMS.group_call_limit);
-      round.work = attempt(() => client.send(group.groupId, { blocks, ownsDraft:() => !!round.draft, revision:group.membershipRevision, mentions: local() ? mentions.slice(0,3) : mentions,
+      round.work = attempt(() => client.send(group.groupId, { blocks, picture, ownsDraft:() => !!round.draft, revision:group.membershipRevision, mentions: local() ? mentions.slice(0,3) : mentions,
         opening: selection.opening, voiceMembers: selection.voiceMembers,
         quote: selection.quote || null, gathering, topic: selection.result || (selection.opening ? "小聚开场，和刚到的大家打声招呼" : gathering ? "" : group.topic || ""), trigger }, followUp));
       return await round.work;
@@ -679,7 +742,7 @@ export async function installGroups(host) {
   // A new room is created only at the explicit start action. In particular a
   // meeting opened by an activity has no separate, billable greeting round.
   async function startActivityRoom(members, meet, from) {
-    if (!local() || !host.isWriter() || working() || ui.busy() || !members.every(id => ui.characterById(id))
+    if (!local() || !host.isWriter() || client.active || ui.busy() || !members.every(id => ui.characterById(id))
         || !(meet ? caps().gathering && feature("invite") : caps().text)) throw Error("activity_busy");
     // A new visitor may have a signed world before they have moved. Use the
     // same real venue as the invitation picker, never a synthetic "基地" ID.
@@ -727,7 +790,8 @@ export async function installGroups(host) {
     composer.open(item.group, "in_person", participants);
     changed();
     const next = await mountGathering({ ...context, host, ui, gathering, messages: () => current()?.messages || [], chatOf, recordOf, end: () => void endGathering(), stop: stopRound, stopping: () => stopping,
-      playbackChanged: () => render(), address: person => composer.mention(person), recover: id => attempt(() => client.recover(id)), again: sendAgain, retryBlock, adjust: async () => (await forms()).openInvitation(context, current()) });
+      playbackChanged: () => render(), address: person => composer.mention(person), recover: recoverRound, keptNotice,
+      again: sendAgain, retryBlock, adjust: async () => (await forms()).openInvitation(context, current()) });
     if (!next) return;
     if (gathering !== session || !visible) { next.dispose(); return; }
     stage = next;
@@ -780,6 +844,17 @@ export async function installGroups(host) {
         const entry = sessions.get(id);
         entry.rows.push(row);
         if (record && pending(record)) entry.pending = record.requestId;
+        if (keptNotice(record)) entry.failure = keptNotice(record);
+      }
+      // Opening rounds may leave no utterance at all. Keep their receipt
+      // reachable in memories even if there isn't a message to link from.
+      if (local()) for (const record of records) {
+        const chat = chatOf(record);
+        if (!pending(record) || !chat?.gathering_id) continue;
+        const key = dedicated(group) ? group.groupId : chat.gathering_id;
+        const entry = sessions.get(key) || { group, rows: [], place: chat.location, people: chat.participants || group.members };
+        entry.pending ||= record.requestId;
+        sessions.set(key, entry);
       }
     }
     for (const {group} of byGroup.values()) {
@@ -819,14 +894,15 @@ export async function installGroups(host) {
           box.body.append(h("button.sr.door", { onclick:() => { box.close(); void ui.openActivities({ entry }); } },
             h("div", {}, h("b", {}, entry.kind === "story" ? "故事接龙" : "活动手账"), h("small", {}, entry.title)), icon("chev")));
         }
+        if (item.failure) box.body.append(h("p", {role:"status"}, item.failure));
         if (item.pending) {
           if (client.active?.record.requestId === item.pending) box.body.append(h("p", {role:"status"}, "正在收好这一轮已确认的发言……"));
           else box.body.append(h("button.btn", {onclick:async event=>{
             event.currentTarget.disabled = true;
-            await attempt(()=>client.recover(item.pending));
+            await recoverRound(item.pending, () => box.dialog.open && entry?.pending === item.pending);
             if (box.dialog.open) refreshMeeting();
           }}, "核对本轮结果"));
-        } else if (!spoken(rows).length && !item.notes?.length) box.body.append(h("p", {}, "这次没有收到发言。"));
+        } else if (!item.failure && !spoken(rows).length && !item.notes?.length) box.body.append(h("p", {}, "这次没有收到发言。"));
         box.foot.append(h("button.btn", {onclick:()=>show(null)}, "全部回忆"));
         if (dedicated(group) && !item.pending) box.foot.append(h("button.link",
           {onclick:()=>void forget(true, group.groupId)}, "移除记录"));
@@ -846,10 +922,13 @@ export async function installGroups(host) {
     show(entry);
   }
 
+  // A late group reply is no evidence that a replacement key works.
+  let liveLineRequest = "";
   // ---------- 引擎来问的 ----------
   client.on((type, value, context) => {
     if (type === "change") { accept(value); host.listChanged(); render(); void readVisible(); ui.emit("group-changed", { fromCloud: context?.fromCloud === true }); }
     else if (type === "pending") {
+      liveLineRequest = value.recovery ? "" : value.record.requestId;
       const chat = chatOf(value.record);
       if (!value.recovery && chat && (!chat.trigger || chat.trigger === "user") && submitting(value.record.groupId, chat.communication_channel)) {
         const owner = byGroup.get(value.record.groupId)?.group;
@@ -860,6 +939,8 @@ export async function installGroups(host) {
       if (chat?.gathering_id && chat.gathering_id === gathering?.id) stage?.roundStarted(value.record.requestId);
       render({ end: !value.recovery });
     } else if (type === "utterance") {
+      const used = chatOf(value.record);
+      if (value.live && liveLineRequest === value.record.requestId && used?.provider === ui.state.provider && used.model === ui.state.model) ui.state.lineAnswered = true;
       if (value.record.groupId === selected && visible) {
         if (stage && chatOf(value.record)?.gathering_id === gathering?.id) stage.say(value);
         else if (!stage && chatOf(value.record)?.communication_channel === "text") pace(value);
@@ -882,6 +963,12 @@ export async function installGroups(host) {
       if (value.record.groupId === selected && away.length) toast(`${away.map(item => nameOf(item.character_id)).join("、")}这一轮没有发言。`);
       if (value.record.groupId === selected && gathering?.id === chatOf(value.record)?.gathering_id) stage?.roundEnded(value.record.requestId);
     } else if (type === "writer" && !value && gathering) void endGathering();
+    // The transport clears active before its final IndexedDB refresh. Retire the
+    // interrupt action now, keeping the next draft editable until send() settles.
+    if ((type === "complete" || type === "failure") && visible && value.record.groupId === selected) {
+      composer.update({ locked: true, interruptible: false, ready: ui.configured() });
+      stopButton.disabled = true;
+    }
   });
   const wake = () => { if (!document.hidden) void readVisible(); };
   document.addEventListener("visibilitychange", wake);
@@ -891,7 +978,7 @@ export async function installGroups(host) {
     () => document.removeEventListener("close", wake, true), ui.on("phone-visibility", wake), ui.on("inbox-visible", wake),
     ui.on("group-speech-changed", () => { host.listChanged(); if (visible) render(); }),
     ui.on("activities-changed", () => { if (visible && !gathering) render(); }),
-    ui.on("line-changed", () => render()), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
+    ui.on("line-changed", () => { liveLineRequest = ""; render(); }), ui.on("voice-changed", () => { if (visible && !gathering) render(); }), ui.on("busy-changed", () => composer.refresh()), ui.on("world-changed", () => { if (visible && !gathering) render(); }));
   accept(await client.store.state());
 
   return { client, openGroup, composeGroup, leave, endGathering, memories, activityRoom, startActivityRoom, confirmRoster,

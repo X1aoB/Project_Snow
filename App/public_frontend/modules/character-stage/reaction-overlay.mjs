@@ -18,7 +18,7 @@ export function restoreReactionBones(saved) {
   for (const {bone,values} of saved) fields.forEach((key,i) => {bone[key] = values[i];});
 }
 
-export function createReactionOverlay(spine, reader, data, entry, rules) {
+export function createReactionOverlay(spine, reader, data, entry, rules, currentEyes = () => null) {
   const bodies = new Map(), faces = new Map();
   const replace = spine.MixBlend.replace, add = spine.MixBlend.add, direction = spine.MixDirection.mixIn;
   const group = names => (names || []).map(name => data.findSlotIndex(name)).filter(i => i >= 0);
@@ -41,6 +41,25 @@ export function createReactionOverlay(spine, reader, data, entry, rules) {
       hide: slots.filter(index => !Object.hasOwn(visible, data.slots[index].name)),
     };
   }
+  function ownEyes(expression) {
+    // A null rule explicitly keeps the existing face. Bring its native blink
+    // forward without ever replacing the art or touching the mouth.
+    const sample = currentEyes(expression);
+    if (!sample) return null;
+    if (!faces.has(sample)) {
+      const {time,tracks} = sample;
+      function part(brow) {
+        const select = group => Object.fromEntries(Object.entries(group).filter(([name])=>name.includes('meimao')===brow));
+        const bones=select(tracks.bones),deform={};
+        for (const [skin, meshes] of Object.entries(tracks.deform)) deform[skin]=select(meshes);
+        const slots=group([...new Set(Object.values(deform).flatMap(skin=>Object.keys(skin)))]);
+        if(!slots.length&&!Object.keys(bones).length)return null;
+        return {slots,bones:boneIndices({bones}),continuous:compile({bones,deform},expression+(brow?'_brow':'_blink'))};
+      }
+      faces.set(sample, {time, native:true, eyes:part(false), brows:part(true)});
+    }
+    return faces.get(sample);
+  }
   function prepare(motion, expression, variant = 'standard') {
     const row = rules[motion]?.[expression];
     if (!row || !Object.hasOwn(row, variant) || !entry.motions[motion]) return null;
@@ -58,7 +77,8 @@ export function createReactionOverlay(spine, reader, data, entry, rules) {
         mouth: facePart(donor.mouth, state + '_mouth', mouthSlots),
       });
     }
-    return {body: bodies.get(motion), face: faces.get(state), timing: entry.timing[motion]};
+    const face = state === null && entry.gameId === '020' ? ownEyes(expression) : faces.get(state);
+    return {body: bodies.get(motion), face, timing: entry.timing[motion]};
   }
   function applyPart(part, skeleton, time, weight) {
     if (!part) return;
@@ -69,7 +89,7 @@ export function createReactionOverlay(spine, reader, data, entry, rules) {
     }
     // A swap of eyelashes or a mouth must take all of its mutually exclusive layers in
     // one frame. The brow/eye bones and meshes on the same attachment still mix continuously.
-    if (weight >= 0.5) {
+    if (part.discrete && weight >= 0.5) {
       part.discrete.apply(skeleton, 0, time, false, null, 1, replace, direction);
       for (const index of part.hide) skeleton.slots[index].color.a = 0;
     }
@@ -96,7 +116,15 @@ export function createReactionOverlay(spine, reader, data, entry, rules) {
     }
     const weight = reactionWeight(time, timing);
     if (face && weight) {
-      applyPart(face.eyes, skeleton, face.time, weight);
+      if (face.native) {
+        // Keep the gaze open at the peak of a startle or recoil. Only the
+        // eyebrows hold through the gesture; the eyelids flinch and release.
+        const blink = reactionWeight(time, {attack:.075,releaseStart:.09,end:.19});
+        const focus = motion === 'lean_in' ? weight * .28 : motion === 'tremble' ? weight * .15 : 0;
+        const lids = motion === 'lean_in' ? focus : Math.max(focus,blink);
+        if(lids)applyPart(face.eyes, skeleton, face.time, lids);
+        applyPart(face.brows, skeleton, face.time, weight);
+      } else applyPart(face.eyes, skeleton, face.time, weight);
       if (!speaking && !mouthDisabled && !['007','015'].includes(entry.gameId)) {
         applyPart(face.mouth, skeleton, face.time, weight);
       }

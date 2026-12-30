@@ -118,6 +118,8 @@ def test_ranked_annotated_evidence_and_character_prompt_use_mainline(monkeypatch
     assert docs == [{"id": doc["document_id"], "text": "（旁白）雪落下了。"}]
     assert service._rerank_hits.called
     rules, guard = source.speaker_rules(fenny.character_id, data, docs)
+    assert "own_birthday_today" in rules["today_context"]
+    assert "occasion" not in rules["today_context"]
     assert "芬妮" in rules["identity_rule"] and rules["identity_rule"] == service._self_knowledge_rule(fenny)
     assert rules["voice_rule"] == service._character_voice_rule(fenny)
     assert rules["character_expression_reference"]["voice_evidence"][0]["speaker"] == "芬妮"

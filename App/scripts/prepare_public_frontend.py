@@ -27,6 +27,7 @@ STATIC_ROOTS = ("public_frontend", "frontend/shared", "frontend/assets/immersive
 IDENTITY_FILE = "frontend-identity.json"
 MANIFEST_FILE = "frontend-bundle-manifest.json"
 SELECTOR = "config/public_frontend_release.json"
+CANDIDATE_210_SELECTOR = "ops/candidate-flags/2.1.0-ui.json"
 FINGERPRINT = "scripts/fingerprint_public_frontend.py"
 SCHEMA = "project-snow-frontend-identity-1"
 BUNDLE_SCHEMA = "project-snow-public-frontend-bundle-1"
@@ -306,13 +307,32 @@ def verify_bundle(output: Path, *, expected_source_commit: str | None = None) ->
 
 def prepare(app_root: Path, output: Path) -> dict:
     """Build committed selector at checkout HEAD. Output must not already exist."""
+    identity, _ = _prepare(app_root, output, candidate_210=False)
+    return identity
+
+
+def prepare_candidate_210(app_root: Path, output: Path) -> tuple[dict, bytes]:
+    """Isolated preview only. Neither the release CLI nor the signing path accepts a selector argument."""
+    return _prepare(app_root, output, candidate_210=True)
+
+
+def _prepare(app_root: Path, output: Path, *, candidate_210: bool) -> tuple[dict, bytes]:
     app_root, output = Path(app_root).resolve(), Path(output).absolute()
     repo = Path(_git(app_root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
     _require(app_root == repo / "App", "App root must belong to the trusted checkout")
     source_commit = _git(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     _require(bool(re.fullmatch(r"[0-9a-f]{40}", source_commit)), "invalid source commit")
     _require(not output.exists() and not output.is_symlink(), "bundle output already exists")
-    config = _json(_blob(repo, source_commit, "App/" + SELECTOR))
+    selector = _blob(repo, source_commit, "App/" + SELECTOR)
+    config = _json(selector)
+    if candidate_210:
+        selector = _blob(repo, source_commit, "App/" + CANDIDATE_210_SELECTOR)
+        candidate = _json(selector)
+        # Preserve a distinct selector hash when the two builds contain
+        # identical static files. Release binding checks this input as well.
+        _require(config.get("edition") == "current" and config.get("current_version") == "2.1.0"
+                 and candidate == {**config, "preview_only": True}
+                 and candidate.get("preview_only") is True, "invalid 2.1.0 preview selector")
     _require(
         set(config) == {"schema_version", "edition", "compat_version", "current_version"},
         "invalid UI selector fields",
@@ -346,7 +366,7 @@ def prepare(app_root: Path, output: Path) -> dict:
         )
         inputs = {
             "static_commit": static_commit,
-            "selector_sha256": _sha(_blob(repo, source_commit, "App/" + SELECTOR)),
+            "selector_sha256": _sha(selector),
         }
         if compat:
             inputs["compatibility"] = _patch(
@@ -358,7 +378,7 @@ def prepare(app_root: Path, output: Path) -> dict:
                 repo, source_commit, workspace, "public-0.9.6-r1.manifest.json", delta=True
             )
         selected = workspace / "App"
-        subprocess.run(
+        fingerprints = subprocess.run(
             [sys.executable, "-I", str(selected / FINGERPRINT), "--app-root", str(selected)],
             check=True,
             capture_output=True,
@@ -388,7 +408,7 @@ def prepare(app_root: Path, output: Path) -> dict:
         else:
             from build_output import finish_directory
         finish_directory(bundle, output)
-    return identity
+    return identity, fingerprints.stdout
 
 
 def main() -> int:

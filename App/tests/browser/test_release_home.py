@@ -38,12 +38,13 @@ def test_home_does_not_compete_with_the_hidden_contact_list(visitor, phone):
     page.locator(".map-key").wait_for()
     images = page.locator("#character-list img[data-contact-src]")
     assert images.count() >= 20 and not page.locator("#character-list img[src]").count()
-    assert len(photos) <= 3
+    # The next birthday and three small faces on the map card. The first scene read may move people once.
+    assert len(photos) <= 7
     if phone:
         page.set_viewport_size({"width": 820, "height": 900})
         page.wait_for_timeout(900)
         assert page.locator("#contact-panel").is_hidden()
-        assert not page.locator("#character-list img[src]").count() and len(photos) <= 3
+        assert not page.locator("#character-list img[src]").count() and len(photos) <= 7
     else:
         assert page.locator("#contact-panel").is_visible()
         me.until("return !!document.querySelector('#character-list .portrait.has-image img[src]')")
@@ -186,7 +187,8 @@ def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
     assert not sent and not site.spent
 
 
-@pytest.mark.parametrize(("link", "warm"), [
+LINKS = [
+    (None, True),
     ({"effectiveType": "4g"}, True),
     ({"effectiveType": "4g", "saveData": True}, False),
     ({"effectiveType": "3g", "rtt": 400, "downlink": 1.4}, True),
@@ -197,12 +199,17 @@ def test_missing_line_opens_setup_and_no_simulated_round(visitor, site, phone):
     ({"effectiveType": "3g"}, False),
     ({"effectiveType": "2g", "rtt": 400, "downlink": 1.4}, False),
     ({"effectiveType": "slow-2g"}, False),
-])
+]
+
+
+@pytest.mark.parametrize(("link", "warm"), [LINKS[1], LINKS[5]], ids=["fast", "saving"])
 def test_home_warms_only_code_and_respects_data_saver(visitor, site, link, warm):
     me = visitor()
     page = me.page
     requests = []
     me.scene_settled()
+    assert me.run("""const {roomToSpare} = await import('/ui/home.js');
+        return value.map(roomToSpare)""", [link for link, _ in LINKS]) == [room for _, room in LINKS]
     page.add_init_script("Object.defineProperty(navigator,'connection',{value:" + json.dumps(link) + "})")
     page.on("request", lambda r: requests.append(r.url.rsplit("/", 1)[-1])
             if r.url.endswith(("/ui/map.js", "/ui/feedback.js")) else None)
@@ -230,6 +237,7 @@ def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width)
     p = me.page
     p.set_viewport_size({"width": width, "height": 780})
     p.locator(".birthday-note").wait_for()
+    me.scene_settled()
     assert me.run("""const list=host.state.birthdayCalendar;
         return list.length===22 && list.every((x,i)=>!i||list[i-1].days<=x.days)""")
     assert me.run("""const {daysUntil}=await import('/ui/feed.js');
@@ -238,7 +246,13 @@ def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width)
            daysUntil(leap,Date.parse('2028-02-28T15:00:00Z'))]""") == [1, 0, 1]
     assert p.locator(".home-tiles .map-key").evaluate("node=>getComputedStyle(node).backgroundImage!=='none'")
     assert p.locator("#home-surface").get_by_role("button", name="基地地图").count() == 1
-    assert p.locator("#home-surface .hello").bounding_box()["height"] < 130
+    # A scene/feed update can replace the header between resolving a locator
+    # and measuring the old handle. Check the live, unique title in one frame.
+    height = me.run("""const titles = document.querySelectorAll('#home-surface .hello');
+        const e = titles[0];
+        return titles.length === 1 && e.isConnected && getComputedStyle(e).visibility === 'visible'
+            && e.getClientRects().length ? e.getBoundingClientRect().height : null""")
+    assert height is not None and 0 < height < 130
     assert not p.locator("#home-surface .where-all").count()
     assert me.run("""return [...document.querySelectorAll('.home-tiles small')].every(
         e=>!e.clientWidth||e.scrollWidth<=e.clientWidth+1)""")
@@ -248,6 +262,7 @@ def test_next_birthday_starts_a_draft_and_the_caption_fits(visitor, site, width)
         else:
             p.locator(".birthday-note").press("Enter")
         roster = p.locator("dialog.roster-sheet[open]")
+        roster.wait_for()
         assert roster.locator(".access-point").count() == 22
         roster.get_by_text("芬妮", exact=True).click()
         field = p.locator("#message-input")

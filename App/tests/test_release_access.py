@@ -4,10 +4,11 @@ from hashlib import sha256
 from http.client import HTTPConnection
 import json
 import shutil
+import subprocess
 
 import pytest
 
-from ops import owner_access
+from ops import owner_access, release_access, smoke_audience
 from ops.release_access import APK, FILMS, FORMAL_APK, LAST_APK, OLD_APK, POSTER, Audience, render
 from scripts.open_owner_console import COOKIE
 from tests.test_owner_deployment import APP, FIXTURE, HOST, SAMPLE, gateway, request
@@ -16,6 +17,13 @@ from tests.test_private_routes import MIME, SITE, SITE_CSP
 VALID = f"{COOKIE}={SAMPLE}"
 STALE = f"{COOKIE}={'0' * 64}"
 INDEX = "/downloads/android/current.json"
+NOINDEX = ["noindex, nofollow, noarchive"]
+INSTALLER_TYPES = {
+    "/downloads/android/Xiaoji-2.1.0-13.apk": MIME["apk"],
+    "/downloads/desktop/Xiaoji-2.1.0-win32-x64.exe": "application/vnd.microsoft.portable-executable",
+    "/downloads/desktop/Xiaoji-2.1.0-darwin-arm64.dmg": "application/x-apple-diskimage",
+    "/downloads/desktop/Xiaoji-2.1.0-darwin-x64.dmg": "application/x-apple-diskimage",
+}
 
 
 @pytest.fixture
@@ -67,6 +75,138 @@ def fetch(port, path, cookie="", method="GET", **headers):
         http.request(method, path, headers=actual)
         response = http.getresponse()
         return response.status, response.headers, response.read()
+
+
+@pytest.mark.parametrize("formal,restricted_hash,public_hash", [
+    (False, "8aa2d146002a93691c35d0c767ea47babe98b6728f4d93b158de49b5da8eb6d9",
+     "c4f70c0c111632131cde6eff7187dace8d02b4da22e7a4465173ffd58565390c"),
+    (True, "7b64723edb4e60e6121a131dfd130900f05ea97f876210664fed829eaf079896",
+     "8f346efd15a2312bf2adcddc766f3409a656ba6f55cd4998775971dbee8d8d66"),
+])
+def test_exact_rollback_profiles_remain_recognizable(fixtures, formal, restricted_hash, public_hash):
+    # Synthetic policies rendered at fc748950, before the public document exception.
+    restricted = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.RESTRICTED, formal=formal)
+    previous = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=formal, legacy_public=True)
+    assert sha256(restricted["access.caddy"]).hexdigest() == restricted_hash
+    assert sha256(previous["access.caddy"]).hexdigest() == public_hash
+    assert smoke_audience.identify(restricted) == "restricted"
+    assert smoke_audience.identify(previous) == "public"
+    current = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=formal)
+    assert current["access.caddy"].endswith(previous["access.caddy"])
+    assert smoke_audience.identify(current) == "public"
+    current["access.caddy"] = current["access.caddy"].replace(b"'/privacy/'", b"'/official/'")
+    seals = json.loads(current["sealed.json"])
+    seals["access.caddy"] = sha256(current["access.caddy"]).hexdigest()
+    current["sealed.json"] = (json.dumps(seals, sort_keys=True) + "\n").encode()
+    with pytest.raises(ValueError, match="Unrecognized"):
+        smoke_audience.identify(current)
+
+
+def document(handler):
+    status = int(handler.headers.get("Test-Status", "200"))
+    handler.send_response(status)
+    handler.send_header("Content-Type", handler.headers.get("Test-Type", "text/html; charset=utf-8"))
+    handler.send_header("X-Robots-Tag", "noindex")
+    handler.send_header("Cache-Control", "public, max-age=31536000")
+    if status in (301, 302, 307, 308):
+        handler.send_header("Location", "/privacy/")
+    handler.end_headers()
+    if handler.command != "HEAD" and status not in (204, 304):
+        handler.wfile.write(b"<title>synthetic</title>")
+
+
+@pytest.mark.parametrize("audience", list(Audience))
+def test_previous_sealed_gateway_is_recognized_only_with_its_exact_policy(fixtures, monkeypatch, audience):
+    previous = policy(audience)
+    previous["Caddyfile"] = b"synthetic reviewed 2.0 gateway"
+    digest = sha256(previous["Caddyfile"]).hexdigest()
+    monkeypatch.setattr(release_access, "GATEWAY_2_0", digest)
+    with pytest.raises(ValueError, match="Unrecognized"):
+        smoke_audience.identify(previous)
+    seals = json.loads(previous["sealed.json"])
+    seals["Caddyfile"] = digest
+    previous["sealed.json"] = (json.dumps(seals, sort_keys=True) + "\n").encode()
+    assert smoke_audience.identify(previous) == audience.value
+    previous["Caddyfile"] += b"\n"
+    seals["Caddyfile"] = sha256(previous["Caddyfile"]).hexdigest()
+    previous["sealed.json"] = (json.dumps(seals, sort_keys=True) + "\n").encode()
+    with pytest.raises(ValueError, match="Unrecognized"):
+        smoke_audience.identify(previous)
+
+
+@pytest.mark.parametrize("audience", list(Audience))
+def test_image_binary_transport_is_isolated_and_respects_sealed_access(tmp_path, fixtures, audience):
+    image = "/public/v2/chat/image/stream"
+    check = "/public/v2/chat/image/check"
+    origin = "https://" + HOST
+    binary = {"Content-Type": "application/octet-stream"}
+    cookie = VALID if audience is Audience.RESTRICTED else ""
+    with gateway(tmp_path, rendered=policy(audience)) as (port, calls):
+        calls.clear()  # gateway() checks readiness with GET /
+        if audience is Audience.RESTRICTED:
+            assert fetch(port, image, method="POST", Origin=origin, **binary)[0] != 200
+        assert fetch(port, image, cookie, "POST", Origin="https://invalid.example", **binary)[0] == 403
+        assert request(port, image, cookie, "POST")[0] == 415
+        for path in (check, "/public/v1/chat/stream", "/public/v2/records/push", image + "/"):
+            assert fetch(port, path, cookie, "POST", Origin=origin, **binary)[0] == 415
+        assert not calls
+        for status, headers, _ in (request(port, check, cookie, "POST"),
+                                   fetch(port, image, cookie, "POST", Origin=origin, **binary)):
+            assert status == 200 and "no-store" in headers["Cache-Control"]
+            assert headers.get_all("X-Robots-Tag") == NOINDEX
+        assert calls == [(check, ""), (image, "")]
+
+
+@pytest.mark.parametrize("formal,installers_210", [(False, False), (True, False), (True, True)])
+def test_only_public_successful_canonical_html_is_indexable(tmp_path, fixtures, formal, installers_210):
+    files = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=formal,
+                   installers_210=installers_210)
+    canonical = ("/", "/privacy/")
+    excluded = ("/index.html", "/privacy", "/privacy/index.html", "/Privacy/", "/%70rivacy/",
+                "/privacy//", "/privacy/../", "/?x=1", "/privacy/?x=1", "/public/v1/config", "/sitemap.xml")
+    with gateway(tmp_path, rendered=files, responses=dict.fromkeys(canonical + excluded, document)) as (port, calls):
+        for method in ("GET", "HEAD"):
+            for path in canonical:
+                for mime in ("text/html", "text/html; charset=utf-8"):
+                    status, headers, body = fetch(port, path, method=method, **{"Test-Type": mime})
+                    assert status == 200 and headers.get_all("X-Robots-Tag") is None
+                    assert body == (b"" if method == "HEAD" else b"<title>synthetic</title>")
+                    assert headers["Content-Type"] == mime
+                    assert headers.get_all("Cache-Control") == ["private, no-store, max-age=0"]
+                    assert "Cookie" in headers.get_all("Vary")
+                    no_shared_caching(headers)
+                for code in (204, 206, 301, 302, 304, 307, 308, 403, 404, 500, 503):
+                    status, headers, _ = fetch(port, path, method=method, **{"Test-Status": str(code)})
+                    assert status == code and headers.get_all("X-Robots-Tag") == NOINDEX
+                    if code in (301, 302, 307, 308):
+                        assert headers["Location"] == "/privacy/"
+                for mime in ("application/json", "text/htmlx", "text/plain"):
+                    status, headers, _ = fetch(port, path, method=method, **{"Test-Type": mime})
+                    assert status == 200 and headers.get_all("X-Robots-Tag") == NOINDEX
+            for path in (*excluded, "/official/", APK, "/app.6d125ef8d8ea621e.js"):
+                status, headers, _ = fetch(port, path, method=method)
+                assert status == 200 and headers.get_all("X-Robots-Tag") == NOINDEX
+            for path in ("/internal", "/api", "/_owner/prepare", LAST_APK):
+                status, headers, _ = fetch(port, path, method=method)
+                assert status == 404 and headers.get_all("X-Robots-Tag") == NOINDEX
+        for path in canonical:
+            status, headers, _ = request(port, path, method="POST")
+            assert status == 200 and headers.get_all("X-Robots-Tag") == NOINDEX
+
+
+@pytest.mark.parametrize("audience", list(Audience))
+def test_restricted_and_previous_public_pages_keep_noindex(tmp_path, fixtures, audience):
+    files = render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True,
+                   legacy_public=audience is Audience.PUBLIC)
+    pages = {"/": document, "/privacy/": document}
+    with gateway(tmp_path, rendered=files, responses=pages) as (port, calls):
+        for path in pages:
+            for cookie in ("", VALID):
+                for method in ("GET", "HEAD"):
+                    status, headers, _ = fetch(port, path, cookie, method)
+                    assert status == (503 if audience is Audience.RESTRICTED and not cookie else 200)
+                    assert headers.get_all("X-Robots-Tag") == NOINDEX
+                    no_shared_caching(headers)
 
 
 def test_restricted_stage_keeps_release_11_and_site_behind_the_gate(tmp_path, fixtures):
@@ -185,8 +325,9 @@ def formal_files(tmp_path, fixtures):
     return {**fixtures, **release}
 
 
-def formal_policy(audience):
-    result = render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True)
+def formal_policy(audience, *, installers_210=False):
+    result = render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True,
+                    installers_210=installers_210)
     original = policy(audience)
     assert {k for k, v in result.items() if v != original[k]} == {"sealed.json", "access.caddy"}
     assert json.loads(result["sealed.json"]) == {
@@ -201,9 +342,128 @@ def no_shared_caching(headers):
     assert not headers["Location"] and not headers["Set-Cookie"]
 
 
+def test_installer_profile_requires_an_explicit_current_formal_release(fixtures):
+    assert release_access.INSTALLERS_210 == tuple(INSTALLER_TYPES)
+    for options in ({"formal": False, "installers_210": True},
+                    {"formal": True, "legacy_public": True, "installers_210": True},
+                    {"formal": True, "installers_210": 1},
+                    {"formal": True, "installers_210": "false"}):
+        with pytest.raises(ValueError, match="installer profile"):
+            render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, **options)
+
+
+def resealed(files, name, data):
+    seals = json.loads(files["sealed.json"])
+    seals[name] = sha256(data).hexdigest()
+    return {**files, name: data, "sealed.json": (json.dumps(seals, sort_keys=True) + "\n").encode()}
+
+
+@pytest.mark.parametrize("audience,old_seal", [
+    (Audience.RESTRICTED, "e6a1945331d1990d4904c30a1ef4e9e48cbb2ce6b8a9f6a665a110027d229bdb"),
+    (Audience.PUBLIC, "43456da360a29c7dc72bc0f3f6e946400cc54544d0392441747657b0a1e0af33"),
+])
+def test_installer_profile_and_genuine_rollback_seals_cannot_be_mixed(fixtures, audience, old_seal):
+    # Pinned synthetic seals produced by the 2.0.0 renderer and its actual gateway.
+    revision = "fc74895023d46093d51fa695264dbb482815ef33"
+    old_gateway = subprocess.check_output(["git", "show", revision + ":App/infra/Caddyfile"], cwd=APP.parent)
+    assert sha256(old_gateway).hexdigest() == release_access.GATEWAY_2_0
+    previous = render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True,
+                      legacy_public=audience is Audience.PUBLIC)
+    rollback = resealed(previous, "Caddyfile", old_gateway)
+    assert sha256(rollback["sealed.json"]).hexdigest() == old_seal
+    current = formal_policy(audience, installers_210=True)
+    for files in (rollback, current, rollback):
+        assert smoke_audience.identify(files) == audience.value
+    widened = current["access.caddy"].replace(b"-arm64.dmg", b"-arm64-adhoc.dmg")
+    for mixed in (resealed(current, "Caddyfile", old_gateway), resealed(current, "access.caddy", widened)):
+        with pytest.raises(ValueError, match="Unrecognized"):
+            smoke_audience.identify(mixed)
+
+
 @pytest.mark.parametrize("audience", list(Audience))
-def test_only_two_trailer_files_allow_seeking(tmp_path, formal_files, audience):
-    with gateway(tmp_path, rendered=formal_policy(audience)) as (port, calls):
+def test_installer_downloads_are_exact_whole_files_behind_the_selected_gate(tmp_path, formal_files, audience):
+    files = formal_policy(audience, installers_210=True)
+    restricted = audience is Audience.RESTRICTED
+    cookies = (VALID,) if restricted else ("", STALE, VALID)
+    with gateway(tmp_path, rendered=files, responses={"/": document, "/privacy/": document}) as (port, calls):
+        if restricted:
+            for path in ("/", "/privacy/"):
+                for cookie in ("", VALID):
+                    status, headers, _ = fetch(port, path, cookie)
+                    assert status == (200 if cookie else 503) and headers.get_all("X-Robots-Tag") == NOINDEX
+        calls.clear()
+        for path, mime in INSTALLER_TYPES.items():
+            dest = tmp_path / "private" / path[1:]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            payload = bytes(range(256)) * 8 + path.encode()
+            assert fetch(port, path, cookies[0])[0] == 404
+            dest.write_bytes(payload)
+            if restricted:
+                for cookie in ("", STALE):
+                    status, headers, body = fetch(port, path, cookie, Range="bytes=0-1")
+                    assert status == 503 and body == b'{"code":"site_waiting"}'
+                    assert headers.get_all("X-Robots-Tag") == NOINDEX and not headers["Content-Range"]
+                    no_shared_caching(headers)
+            for cookie in cookies:
+                for method in ("GET", "HEAD"):
+                    status, headers, body = fetch(port, path, cookie, method, Range="bytes=0-1",
+                                                  **{"Accept-Encoding": "gzip, zstd"})
+                    assert status == 200 and body == (payload if method == "GET" else b"")
+                    assert headers.get_all("Content-Type") == [mime]
+                    assert headers.get_all("Content-Disposition") == [f"attachment; filename={dest.name}"]
+                    assert headers.get_all("X-Robots-Tag") == NOINDEX
+                    assert headers["X-Content-Type-Options"] == "nosniff"
+                    assert int(headers["Content-Length"]) == len(payload) and not headers["Content-Encoding"]
+                    assert headers["Accept-Ranges"] == "none" and not headers["Content-Range"]
+                    no_shared_caching(headers)
+                assert request(port, path, cookie, "POST")[0] == 405
+            for alias in (path + "?", path + "?x=1", path + "/", path.lower(), path.replace(".", "%2E", 1),
+                          path.replace("/Xiaoji", "//Xiaoji"), path.replace("/Xiaoji", "/./Xiaoji"),
+                          path.replace("/Xiaoji", "%2FXiaoji"), "/other/.." + path):
+                assert fetch(port, alias, cookies[0])[0] == 404
+            dest.unlink()
+            assert fetch(port, path, cookies[0])[0] == 404
+            dest.mkdir()
+            (dest / "index.html").write_bytes(b"unreviewed directory index")
+            assert fetch(port, path, cookies[0])[0] == 404
+        assert not calls
+
+
+def test_unapproved_files_never_fall_through_to_the_application(tmp_path, formal_files):
+    unlisted = (
+        "/downloads/desktop/Xiaoji-2.1.0-win32-x64-unsigned.exe",
+        "/downloads/desktop/Xiaoji-2.1.0-darwin-arm64-adhoc.dmg",
+        "/downloads/desktop/Xiaoji-2.1.0-darwin-x64-adhoc.dmg",
+        "/downloads/desktop/Xiaoji-2.1.0-darwin-x64.dmg.json",
+        "/downloads/desktop/Xiaoji-2.1.0-win32-x64.exe.part",
+        "/downloads/desktop/win32/x64/current.json",
+        "/downloads/desktop/darwin/arm64/current.json",
+        "/downloads/android/Xiaoji-2.1.0-13-unsigned.apk",
+        "/downloads/android/Xiaoji-2.1.0-14.apk",
+        "/downloads/android/current.json.next",
+    )
+    for path in unlisted:
+        dest = tmp_path / "private" / path[1:]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"unreviewed")
+    with gateway(tmp_path, rendered=formal_policy(Audience.PUBLIC, installers_210=True)) as (port, calls):
+        calls.clear()
+        for path in (*unlisted, "/downloads/desktop", "/downloads/desktop/", "/downloads/desktop/../"):
+            for cookie in ("", VALID):
+                status, headers, body = fetch(port, path, cookie)
+                assert status == 404 and not body and headers.get_all("X-Robots-Tag") == NOINDEX
+                no_shared_caching(headers)
+        assert not calls
+        connector = "/downloads/snow-codex-connector.mjs"
+        assert fetch(port, connector, VALID)[0] == 200
+        assert calls == [(connector, "")]
+
+
+@pytest.mark.parametrize("audience", list(Audience))
+@pytest.mark.parametrize("installers_210", [False, True])
+def test_only_two_trailer_files_allow_seeking(tmp_path, formal_files, audience, installers_210):
+    files = formal_policy(audience, installers_210=installers_210)
+    with gateway(tmp_path, rendered=files) as (port, calls):
         calls.clear()
         if audience is Audience.RESTRICTED:
             for path in (*FILMS, POSTER, FORMAL_APK):
@@ -246,8 +506,16 @@ def test_only_two_trailer_files_allow_seeking(tmp_path, formal_files, audience):
         assert not calls
 
 
-def test_formal_manifest_swap_and_public_rollback_keep_the_old_client_working(tmp_path, formal_files):
-    with gateway(tmp_path, rendered=formal_policy(Audience.PUBLIC)) as (port, calls):
+@pytest.mark.parametrize("installers_210", [False, True])
+def test_formal_manifest_swap_and_public_rollback_keep_the_old_client_working(
+    tmp_path, formal_files, installers_210
+):
+    files = formal_policy(Audience.PUBLIC, installers_210=installers_210)
+    apk = release_access.INSTALLERS_210[0]
+    if installers_210:
+        formal_files[apk] = b"synthetic-package-13"
+        (tmp_path / "private" / apk[1:]).write_bytes(formal_files[apk])
+    with gateway(tmp_path, rendered=files) as (port, calls):
         calls.clear()
         current = tmp_path / "private" / INDEX[1:]
         for path, expected in formal_files.items():
@@ -267,11 +535,11 @@ def test_formal_manifest_swap_and_public_rollback_keep_the_old_client_working(tm
             if path == FORMAL_APK:
                 assert headers["Content-Disposition"] == "attachment; filename=Xiaoji-2.0.0.apk"
             assert fetch(port, path, method="HEAD")[::2] == (200, b"")
-        # Keep 11 available until its replacement can be downloaded in full.
+        # Keep the previous releases available across the feed change and rollback.
         assert fetch(port, "/official/")[2] == formal_files["/official/index.html"]
         assert not calls
-        for code in (11, 12, 11):
-            if code != 11 or json.loads(current.read_bytes())["code"] != 11:
+        for code in ((12, 13, 12) if installers_210 else (11, 12, 11)):
+            if json.loads(current.read_bytes())["code"] != code:
                 staged = tmp_path / "current.next"
                 staged.write_bytes(json.dumps({"code": code}).encode())
                 staged.replace(current)
@@ -279,7 +547,7 @@ def test_formal_manifest_swap_and_public_rollback_keep_the_old_client_working(tm
                 status, headers, body = fetch(port, INDEX, cookie)
                 assert status == 200 and json.loads(body)["code"] == code
                 no_shared_caching(headers)
-                path = f"/downloads/android/Xiaoji-2.0.0-{code}.apk"
+                path = apk if code == 13 else f"/downloads/android/Xiaoji-2.0.0-{code}.apk"
                 assert fetch(port, path, cookie)[::2] == (200, formal_files[path])
             assert fetch(port, "/")[0] == 200
             assert fetch(port, "/_owner/prepare")[0] == 404

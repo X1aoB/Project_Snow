@@ -587,12 +587,13 @@ def test_acceptance_directory_rejects_symlink_and_writable_parent(tmp_path):
         acceptance.directory(tmp_path)
 
 
-def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(staged, monkeypatch):
+@pytest.mark.parametrize("release", ["2.0.0", "2.1.0"])
+def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(staged, monkeypatch, release):
     paths, execute, runtime, build, evidence, calls, write = staged
-    flags, release_pin = acceptance.communicator_settings()
+    flags, release_pin = acceptance.communicator_settings(release)
     assert acceptance.HASH.fullmatch(release_pin)
     seal = acceptance.sha256(b"sealed-fixture")
-    monkeypatch.setattr(acceptance, "communicator_settings", lambda: (flags, seal))
+    monkeypatch.setattr(acceptance, "communicator_settings", lambda version: (flags, seal) if version == release else None)
     pinned = "/srv/project-snow/media/spine/releases/" + CANDIDATE + "/public"
     def verify_assets(root, expected):
         assert root == Path(pinned).parent and expected == seal
@@ -604,16 +605,19 @@ def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(sta
     monkeypatch.setattr(acceptance, "verify_scene_art_release", lambda root, expected: checked.append((root, expected)))
     manifest_file = "releases/colours/green-manifest.json"
     manifest = json.loads((paths.root / manifest_file).read_text(encoding="utf-8"))
-    manifest.update(app_version="2.0.0", data_version="fixture.story")
+    manifest.update(app_version=release, data_version="fixture.story")
     write(manifest_file, acceptance.encoded(manifest).decode())
     pending_file = "releases/pending-candidate.json"
     pending = json.loads((paths.root / pending_file).read_text(encoding="utf-8"))
     pending["manifest_sha256"] = acceptance.sha256((paths.root / manifest_file).read_bytes())
     write(pending_file, json.dumps(pending))
-    build.update(app_version="2.0.0", data_version=manifest["data_version"])
+    build.update(app_version=release, data_version=manifest["data_version"])
     assert flags["PUBLIC_ACCOUNTS_V1"] == flags["PUBLIC_CLOUD_RECORDS_V1"] == "true"
     saved = dict(flags, PUBLIC_SPINE_STAGE_ROOT=pinned, PUBLIC_SCENE_ART_ROOT=scenes, PUBLIC_ACCOUNT_EMAIL_FROM="admin@xiaob.dev",
                  PUBLIC_CLOUD_OBJECT_ROOT="/srv/project-snow/cloud-records", PUBLIC_DATA_VERSION=manifest["data_version"])
+    if release == "2.1.0":
+        assert acceptance.PROFILE_210.items() <= flags.items()
+        saved.update(PUBLIC_PRIVACY_POLICY_VERSION=release, PUBLIC_PRIVACY_EFFECTIVE_AT="2026-12-30")
     public_file = "runtime/public-candidate.env"
     write(public_file, "".join(f"{k}={v}\n" for k, v in saved.items()))
     for key, value in saved.items():
@@ -641,6 +645,12 @@ def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(sta
 
     args = (paths, "green", CANDIDATE, CURRENT, evidence)
     acceptance.prepare(*args, now=NOW, execute=probe)
+    if release == "2.1.0":
+        for key in (*acceptance.PROFILE_210, "PUBLIC_PRIVACY_POLICY_VERSION", "PUBLIC_PRIVACY_EFFECTIVE_AT"):
+            with monkeypatch.context() as altered:
+                altered.setenv(key, "true" if saved[key] == "false" else "false")
+                with pytest.raises(maintenance.MaintenanceError, match="Running communicator settings"):
+                    acceptance.prepare(*args, now=NOW, execute=probe)
     build["data_version"] = "stale.story"
     with pytest.raises(maintenance.MaintenanceError, match="data version"):
         acceptance.prepare(*args, now=NOW, execute=probe)

@@ -287,8 +287,9 @@ class DialogueV2RouteTests(TestCase):
             generated_at=now.isoformat(), expires_at=(now + timedelta(hours=12)).isoformat())
         return sign_state(self.settings, world.model_dump(mode="json"))
 
-    async def generate(self, envelope, subject, provider, api_key, *, gate_reserved=False):
+    async def generate(self, envelope, subject, provider, api_key, *, gate_reserved=False, worn_look=None):
         self.calls += 1
+        self.worn = worn_look
         return {"request_id": str(envelope.chat.request_id), "character_id": self.character,
                 "answer": "synthetic reply", "content_blocks": [{"type": "message", "text": "synthetic reply"}],
                 "communication_channel": "text", "state_package": self.world_package(subject, 1),
@@ -313,6 +314,27 @@ class DialogueV2RouteTests(TestCase):
             result.append({"memory": memory.model_dump(mode="json"), "proof": sign_session_memory(
                 self.settings, memory, subject_hash=self.subject, character_id=self.character)})
         return result
+
+    def test_selected_look_requires_current_owner_and_replays_the_original_snapshot(self):
+        from tests.worn_look_fixtures import selections
+        body = {**self.envelope(), "look_id": "look-test-0"}
+        self.assertNotIn("worn_looks", self.client.get("/public/v1/config").json().get("wardrobe") or {})
+        self.assertEqual(self.post(body).json()["detail"]["code"], "invalid_look")
+        self.app.state.wardrobe = selections(self.character, MVP_CHARACTERS[1].character_id)
+        with patch.object(self.store, "claim_request", wraps=self.store.claim_request) as claim:
+            for bad in ("look-test-1", "look-stale", " look-test-0", "look-test-0 ", "look-Test",
+                        "look-" + "a" * 37, "look-", {"title": "自定义"}, 12, None):
+                with self.subTest(bad=bad):
+                    self.assertEqual(self.post({**body, "look_id": bad}).status_code, 422)
+            self.assertEqual(self.post({**body, "title": "自定义"}).status_code, 422)
+            claim.assert_not_called()
+        self.assertEqual(self.post(body).status_code, 200)
+        self.assertEqual(self.worn, self.app.state.wardrobe.looks["look-test-0"])
+        self.app.state.wardrobe = None
+        self.assertIn("synthetic reply", self.post(body, recovery=True).text)
+        body.pop("look_id")
+        self.assertEqual(self.post(body, recovery=True).status_code, 409)
+        self.assertEqual(self.calls, 1)
 
     def test_oversize_context_chat_and_scene_are_rejected_before_claim_or_model(self):
         candidates = self.large_candidates()

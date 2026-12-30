@@ -13,7 +13,10 @@ select = ["E", "F", "I", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test that hangs (a page that never answers has no time limit of its own) prints where every thread
+# stands and ends its process after five minutes. The slowest real test needs a little more than one.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 markers = [
-  "nightly: frozen legacy visual snapshots",
   "runtime_data: requires the private/generated full runtime data release",
 ]

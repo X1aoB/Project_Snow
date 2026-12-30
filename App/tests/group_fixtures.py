@@ -51,7 +51,9 @@ class Sources:
     def speaker_rules(self, cid, data, docs):
         return {}, {}
 
-    def evidence(self, cid, text, channel):
+    def evidence(self, cid, text, channel, *, worn_look=None):
+        if worn_look:
+            assert worn_look.character_id == cid
         return [{"id": "doc-" + cid, "text": "合成证据"}]
 
     def relations(self, scope):

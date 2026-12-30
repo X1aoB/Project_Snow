@@ -74,14 +74,17 @@ export async function exportAll(host, encrypted = false) {
     if (missing.length && !await ask({ title: "只导出能读取的记录？",
       note: `${missing.join("。")}。请保留原有备份，恢复后再导出完整记录。`, action: "导出部分记录" })) return;
     const plain = new TextEncoder().encode(json);
+    let file;
     try {
       if (plain.length > MAX_BYTES) throw Error("backup_too_large");
-      const file = encrypted ? await withPassword(true, password => sealBackup(plain, password)) : new Blob([plain], { type: "application/json" });
-      if (!file) return;
-      saveFile(file, `小吉终端-${missing.length ? "部分记录" : "记录"}-${fileStamp()}.${encrypted ? "snow" : "json"}`);
-      toast(missing.length ? `只导出了部分记录。${encrypted ? "请单独保管密码。" : "文件含明文聊天，请自己收好。"}`
-        : encrypted ? "已导出加密备份，请单独保管密码。" : "导出好了。里面是明文聊天，请自己收好。");
+      file = encrypted ? await withPassword(true, password => sealBackup(plain, password)) : new Blob([plain], { type: "application/json" });
     } finally { plain.fill(0); }
+    if (!file) return;
+    const result = await saveFile(file, `小吉终端-${missing.length ? "部分记录" : "记录"}-${fileStamp()}.${encrypted ? "snow" : "json"}`);
+    if (!result) return;
+    const status = result === "saved" ? "已保存备份。" : "已请求下载，请确认文件已保存。";
+    toast(status + (missing.length ? "仅含部分记录。" : "") +
+      (encrypted ? "请单独保管密码。" : "文件含明文聊天，请自己收好。"));
   } catch (error) { toast(PROBLEMS[error?.message] || "没有导出成功，请再试一次。"); }
 }
 

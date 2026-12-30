@@ -237,11 +237,16 @@ class ProactiveStoreMixin:
             # Serialize a revocation against the reservation itself, across workers.
             if check_hosted and not check_hosted(connection):
                 return "invalid_proactive_authorization", None
+            # The existing subject lock serializes both background and live
+            # letters. An uncertain earlier send also consumes the day's cue.
+            prior = connection.execute(text("""SELECT 1 FROM public_proactive_attempt
+                WHERE subject_hash=:subject AND schedule_date=:day AND character_id=:character
+                AND substr(rendezvous_id,1,7)='letter:' LIMIT 1"""), params).first()
             params.update(rid="letter:" + request_id, used=len(window["recent"]))
             connection.execute(text("""UPDATE public_proactive_day SET reserved=:used,expires_at=:visit_ends
                 WHERE subject_hash=:subject AND schedule_date=:counter"""), params)
             self._open_attempt(connection, params)
-            return "claimed", None
+            return "claimed", day if prior is None else None
 
     @staticmethod
     def _open_attempt(connection, params):
@@ -256,7 +261,7 @@ class ProactiveStoreMixin:
         connection.execute(text("""INSERT INTO public_request_leases
             (request_id,owner_token,lease_expires_at) VALUES (:request_id,:owner,:lease)"""), params)
 
-    def complete_proactive(self, request_id, result, *, owner_token):
+    def complete_proactive(self, request_id, result, *, owner_token, publish=None):
         now = _now()
         with self.begin() as connection:
             # Reuse the ordinary ownership fence. A late worker cannot replace
@@ -272,6 +277,10 @@ class ProactiveStoreMixin:
                  AND owner_token=:owner AND lease_expires_at>:now)"""), params)
             if updated.rowcount != 1:
                 raise RuntimeError("proactive request ownership lost")
+            if publish:
+                # A server letter seals its one deliverable copy here. Only a
+                # content-free outcome goes into the shared HTTP result cache.
+                publish(connection)
             connection.execute(text("""UPDATE public_proactive_attempt SET status=:status
                 WHERE request_id=:id AND status='processing'"""), params)
             connection.execute(text("DELETE FROM public_request_leases WHERE request_id=:id"), params)

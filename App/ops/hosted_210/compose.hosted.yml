@@ -1,0 +1,103 @@
+# Separate project, never an overlay for regular staging. No service has an active default profile.
+# Even an explicitly selected service runs only a read check. See docs/2.1.0/hosted-rehearsal.md.
+name: project-snow-hosted-210
+
+x-hosted-env: &hosted-env
+  PYTHON_DOTENV_DISABLED: "1"
+  PUBLIC_APP_VERSION: "2.1.0"
+  PUBLIC_ALLOW_INSECURE_DEV: "false"
+  PUBLIC_SUBSCRIPTION_ENABLED: "false"
+  PUBLIC_ACCOUNTS_V1: "true"
+  PUBLIC_DATABASE_URL: ""
+  PUBLIC_DATABASE_URL_FILE: ""
+  PUBLIC_DATABASE_USER: project_snow_api
+  PUBLIC_DATABASE_HOST: postgres
+  PUBLIC_DATABASE_PORT: "5432"
+  PUBLIC_DATABASE_NAME: project_snow
+  PUBLIC_DATABASE_PASSWORD_FILE: /run/project-snow-secrets/api_database_password
+  PUBLIC_ACCOUNT_KEYS_FILE: /run/project-snow-secrets/public_account_keys
+  PUBLIC_STATE_HMAC_KEY_FILE: /run/project-snow-secrets/public_state_hmac_key
+  PUBLIC_STATE_KEY_ID: "${HOSTED_210_STATE_KEY_ID:?Match the accepted API state key ID}"
+  PUBLIC_ENABLED_PROVIDERS: "${HOSTED_210_PROVIDERS:?Match the approved non-subscription providers}"
+  PUBLIC_DATA_VERSION: "${HOSTED_210_DATA_VERSION:?Match the accepted API data version}"
+  PUBLIC_DATA_ROOT: /srv/project-snow-hosted/data
+  DATA_ROOT: /srv/project-snow-hosted/data
+  APP_RUNTIME: /srv/project-snow-hosted/data
+  HTTPS_PROXY: http://egress-proxy:3128
+
+x-hosted: &hosted
+  image: "ghcr.io/x1aob/project_snow-public@sha256:${HOSTED_210_API_SHA256:?Provide the accepted API digest hex}"
+  pull_policy: never
+  restart: "no"
+  stop_grace_period: 3m
+  networks: [data, egress-client]
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=64m
+    - /run/project-snow-secrets:rw,noexec,nosuid,nodev,size=1m,mode=0700
+  volumes:
+    - type: bind
+      source: "${HOSTED_210_DATA_ROOT:?Use the immutable accepted release directory}"
+      target: /srv/project-snow-hosted/data
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: /etc/project-snow/secrets/api_database_password
+      target: /run/host-secrets/api_database_password
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: /etc/project-snow/secrets/accounts/public_account_keys
+      target: /run/host-secrets/accounts/public_account_keys
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: /etc/project-snow/secrets/public_state_hmac_key
+      target: /run/host-secrets/public_state_hmac_key
+      read_only: true
+      bind:
+        create_host_path: false
+  cpus: 0.5
+  mem_limit: "${HOSTED_210_MEMORY:?Set a measured memory limit per worker}"
+  pids_limit: 64
+  logging:
+    driver: local
+    options:
+      max-size: 2m
+      max-file: "2"
+
+services:
+  hosted-letters:
+    <<: *hosted
+    profiles: [hosted-letters]
+    command: ["python", "-B", "-s", "-m", "backend.snow_app.accounts.letter_worker", "--check"]
+    environment:
+      <<: *hosted-env
+      PUBLIC_SCENE_ACTIONS_V2: "true"
+      PUBLIC_PROACTIVE_MESSAGES_ENABLED: "true"
+      PUBLIC_BACKGROUND_LETTERS_ENABLED: "${HOSTED_210_LETTERS_ENABLED:-false}"
+  hosted-heim:
+    <<: *hosted
+    profiles: [hosted-heim]
+    command: ["python", "-B", "-s", "-m", "backend.snow_app.heim_circle.worker", "--check"]
+    environment:
+      <<: *hosted-env
+      PUBLIC_HEIM_CIRCLE_V1: "true"
+      PUBLIC_HEIM_AUTO_V1: "true"
+      PUBLIC_HEIM_AUTO_WORKER_V1: "${HOSTED_210_HEIM_ENABLED:-false}"
+      PUBLIC_WEATHER_V1: "${HOSTED_210_WEATHER:?Explicitly match the API weather switch}"
+      PUBLIC_WORLD_CIRCLE_V1: "true"
+      PUBLIC_WORLD_DIRECT_V1: "true"
+
+# Verify both existing networks are internal and belong to the accepted deployment.
+networks:
+  data:
+    external: true
+    name: "${HOSTED_210_DATA_NETWORK:?Use the existing internal data network}"
+  egress-client:
+    external: true
+    name: "${HOSTED_210_EGRESS_NETWORK:?Use the existing internal egress-client network}"

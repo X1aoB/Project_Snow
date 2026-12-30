@@ -21,6 +21,10 @@ CASES = [
      "if (!mouthDisabled &&", "spine-reaction-overlay", "speech and both closed-mouth"),
     ("seek_accumulates_bones", "reaction-overlay.mjs", "restoreReactionBones(savedBones);",
      "", "spine-stage-renderer", "reviewed bone cue"),
+    ("bubu_loses_brows", "reaction-overlay.mjs", "applyPart(face.brows, skeleton, face.time, weight);",
+     "", "spine-bubu-expression", "020 repeated"),
+    ("bubu_crosses_looks", "animation.mjs", "['look-020','look-020a'].includes(lookId)",
+     "true", "spine-bubu-expression", "both approved outfits"),
 ]
 
 
@@ -38,6 +42,7 @@ def verify(output):
         root = Path(temp)
         stage = root / "public_frontend/modules/character-stage"
         shutil.copytree(APP / "public_frontend/modules/character-stage", stage)
+        shutil.copyfile(APP / "public_frontend/modules/ios-bridge.mjs", stage.parent / "ios-bridge.mjs")
         source = root / "public_frontend_src"
         shutil.copytree(APP / "public_frontend_src/spine-stage", source / "spine-stage",
                         ignore=shutil.ignore_patterns("preview", "phone-review", "motion-review"))

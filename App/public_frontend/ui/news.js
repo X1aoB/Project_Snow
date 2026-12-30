@@ -1,5 +1,6 @@
 // 她们先来找你：空闲时聊两句、群里先开口、约定到点，还有系统通知。
 import { h, icon, loadOptionalModule, toast, clock, greetingPeriod, loadStyles } from "/ui/dom.js";
+import { desktopName } from "/modules/client-device.mjs";
 import { daysUntil, loadFeed, unreadUpdate } from "/ui/feed.js";
 import { allowGroupSpeech, groupSpeechAllowed, saveSpeechChoice, sendEligibleGroupRound } from "/modules/group-proactive.mjs";
 
@@ -24,6 +25,11 @@ const tell = (host, channel, enabled) => host.v2("/proactive/preference", { meth
 /** 「她们主动发消息」covers the invitations to chat and the one before a rendezvous. The server is told first: it is the one that would ask the model. */
 export async function setWriting(host, on) {
   const { proactive } = await host.features();
+  if (!on && host.state.account?.signed_in) {
+    if (host.deviceLetters && !await host.deviceLetters.stop())
+      toast("本机后台许可尚待核对，请到「通讯线路」重新检查。");
+    if (host.background && host.state.account.line) await host.background.set(false);
+  }
   await tell(host, "letter", on);
   await tell(host, "single", on);
   if (!on) return void await proactive.disable();
@@ -50,7 +56,10 @@ export async function setGroupWriting(host, on) {
 export const notificationsReady = () => "Notification" in window;
 export const notificationsOn = host => notificationsReady() && Notification.permission === "granted" && host.state.featurePreferences?.viewPreferences?.notify === true;
 export async function setNotifications(host, on) {
-  if (on && await Notification.requestPermission() !== "granted") { toast("浏览器不让发通知，请在地址栏左边的网站设置里打开。"); return false; }
+  if (on && await Notification.requestPermission() !== "granted") {
+    toast(desktopName() ? "未获通知许可。请回到小吉终端窗口重试，并检查系统通知设置。" : "浏览器不让发通知，请在地址栏左边的网站设置里打开。");
+    return false;
+  }
   await host.saveUiPreferences({ viewPreferences: { ...host.state.featurePreferences?.viewPreferences, notify: on } });
   return true;
 }
@@ -71,10 +80,13 @@ let writing = false, recovered = null;
 
 // Check only while the user can receive it. The native background reader never calls this.
 const activeChecks = new WeakSet();
+// Defer foreground wakes while the phone is committing a new permission.
+// Starting one now would invalidate its in-flight response.
+const registeringPhone = new WeakSet();
 export async function groupInvitation(host, reserve) {
   const calm = () => Boolean(host.groups() && foreground(host) && navigator.onLine !== false && !quiet(host) && !host.state.changingAccount
     && !host.state.staleProactiveWorld && host.state.writerOwned && host.state.storageAvailable && !interrupted(host) && !writing);
-  if (activeChecks.has(host) || !calm() || !host.state.config?.group_chat?.features?.proactive) return;
+  if (registeringPhone.has(host) || activeChecks.has(host) || !calm() || !host.state.config?.group_chat?.features?.proactive) return;
   activeChecks.add(host);
   try { await sendEligibleGroupRound(host.groups(), groupRules(host), calm, reserve); }
   finally { activeChecks.delete(host); }
@@ -88,7 +100,7 @@ export async function letters(host, proactive, reserve) {
     && credential === host.state.credential && writingOn(host) && host.configured() && host.state.writerOwned;
   const active = () => current() && foreground(host) && (!host.phoneLetters || document.hasFocus()) &&
     navigator.onLine !== false && !quiet(host) && !interrupted(host);
-  if (writing || activeChecks.has(host) || !limits?.enabled || !active()) return;
+  if (registeringPhone.has(host) || writing || activeChecks.has(host) || !limits?.enabled || !active()) return;
   writing = true;
   const planned = nextAt => { if (current()) host.emit("letter-planned", { nextAt }); };
   const plan = async nextAt => {
@@ -102,6 +114,9 @@ export async function letters(host, proactive, reserve) {
       if (!active()) return;
       recovered = { runtime: proactive, historyEpoch, session: account?.session_id };
     }
+    // An account worker owns generation while its grant is on or uncertain.
+    // Receipt reconciliation above always remains available.
+    if (host.deviceLetters?.view().pending || await host.background?.reserve() || !active()) return;
     const before = await host.storeGet("app_state", VISIT), nextAt = nextInvitation(before);
     if (!active()) return;
     // A worker may have closed after the paid claim but before receiving its receipt.
@@ -145,7 +160,7 @@ export async function letters(host, proactive, reserve) {
     if (!id || !schedule.remaining) return;
     const thread = await host.dbGetThread(id);
     const history = letterHistory(host, thread);
-    const stillEligible = () => active() && freeToWrite(host, id);
+    const stillEligible = () => active() && !host.background?.view().changing && !host.background?.view().enabled && freeToWrite(host, id);
     if (!stillEligible()) return;
     const gap = Math.max(30, limits.minimum_gap_minutes || 0);
     await plan(Date.now() + gap * MINUTE + delayMinutes(3, 23));
@@ -278,6 +293,7 @@ export async function startNews(host) {
     installPhoneLetters(host, {
       busy: () => activeChecks.has(host) || interrupted(host),
       idle: () => !writing && !activeChecks.has(host),
+      registering: on => on ? registeringPhone.add(host) : registeringPhone.delete(host),
       async run(check) {
         if (writing || activeChecks.has(host)) return "busy";
         writing = true;

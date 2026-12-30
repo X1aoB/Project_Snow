@@ -28,6 +28,7 @@ jobs:
       actions: read
       pull-requests: read
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       run_contracts: ${{ steps.classify.outputs.run_contracts }}
       run_browser: ${{ steps.classify.outputs.run_browser }}
@@ -78,6 +79,7 @@ jobs:
 
   security:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -98,6 +100,7 @@ jobs:
       needs.changes.outputs.run_contracts == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'contracts')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: App
@@ -130,13 +133,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     needs: changes
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
       needs.changes.outputs.run_browser == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'ui')
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       PROJECT_SNOW_PLAYWRIGHT_CHANNEL: chrome
     defaults:
@@ -155,6 +159,18 @@ jobs:
             App/requirements-test.txt
       - run: pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
       - run: pip install playwright numpy pillow
+      - name: Install Chinese fonts for the real line wrapping and pagination checks
+        run: |
+          # Do not block the browser lane on unrelated PPAs in the hosted runner.
+          opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            opts+=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          fi
+          if ! dpkg-query -W -f='${db:Status-Status}' fonts-noto-cjk 2>/dev/null | grep -qx installed; then
+            sudo apt-get "${opts[@]}" update -qq
+            sudo apt-get "${opts[@]}" install -y --no-install-recommends fonts-noto-cjk
+          fi
+          fc-match -f '%{family}\n' 'sans-serif:lang=zh-cn' | grep -i 'CJK'
       - name: Verify preinstalled Chrome for Playwright
         run: |
           command -v google-chrome
@@ -168,7 +184,7 @@ jobs:
       - name: Prepare artwork-free UI contract fixture
         run: python scripts/prepare_ci_runtime.py --avatars
       - name: Browser and native media contracts (parallel by module)
-        run: python scripts/ci_suites.py browser --shard ${{ matrix.part }}/3 --junit browser.xml ${{ github.event_name == 'schedule' && '--nightly' || '' }}
+        run: python scripts/ci_suites.py browser --shard ${{ matrix.part }}/5 --junit browser.xml
       - name: First screen stays below its limit
         if: matrix.part == 1
         run: python scripts/measure_first_screen.py
@@ -188,6 +204,7 @@ jobs:
       needs.changes.outputs.run_data == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'data')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: App
@@ -228,6 +245,7 @@ jobs:
       (needs.changes.outputs.deploy == 'true' || needs.changes.outputs.full == 'true') &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'deploy')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -252,6 +270,20 @@ jobs:
           install -m 600 /dev/null /tmp/project-snow-public.env
           install -m 600 /dev/null /tmp/project-snow-mailer.env
           docker compose -f compose.prod.yml --profile blue --profile admin config --quiet
+      - name: Validate both optional worker profiles without starting any services
+        working-directory: App
+        env:
+          HOSTED_210_API_SHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          HOSTED_210_STATE_KEY_ID: ci-fixture
+          HOSTED_210_PROVIDERS: deepseek
+          HOSTED_210_DATA_ROOT: /srv/project-snow/data/releases/ci-fixture
+          HOSTED_210_DATA_VERSION: ci-fixture
+          HOSTED_210_MEMORY: 512m
+          HOSTED_210_DATA_NETWORK: ci-data
+          HOSTED_210_EGRESS_NETWORK: ci-egress
+          HOSTED_210_WEATHER: "true"
+        run: |
+          docker compose -f ops/hosted_210/compose.hosted.yml --profile hosted-letters --profile hosted-heim config --quiet
       - name: Check owner access and an active SSE across reload and restart
         working-directory: App
         env:
@@ -259,7 +291,7 @@ jobs:
           SNOW_TEST_CADDY_IMAGE: caddy@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
           SNOW_TEST_PYTHON_IMAGE: python@sha256:09f7da3bc104798d0afb40bc08d23ab2da20a76130cec1f2ef170848f5d85217
         run: |
-          pip install --require-hashes -r requirements-test.txt
+          pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
           python -m pytest -q tests/test_caddy_routing_integration.py
       - name: Validate shell and deployment contracts
         run: |
@@ -272,6 +304,7 @@ jobs:
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'egress-proxy') &&
       (needs.changes.outputs.egress == 'true' || needs.changes.outputs.full == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: App
@@ -285,8 +318,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: App/requirements-test.txt
-      - run: pip install --require-hashes -r requirements-test.txt
+          cache-dependency-path: |
+            App/requirements-public.txt
+            App/requirements-test.txt
+      - run: pip install --require-hashes -r requirements-public.txt -r requirements-test.txt
       - name: Pull the production squid image by digest
         run: docker pull "$SNOW_TEST_SQUID_IMAGE"
       - name: Egress ACLs through a real squid with no network
@@ -300,6 +335,7 @@ jobs:
       needs.changes.outputs.app_image == 'true'
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -340,11 +376,10 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
       - name: Public container live check
+        shell: bash
         if: ${{ always() && !cancelled() && steps.public-build.outcome == 'success' }}
         run: |
-          cleanup() { docker rm -f snow-public >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
-          docker run -d --name snow-public -p 18000:8000 \
+          container=$(docker create --pull never --network none \
             -e PUBLIC_ALLOW_INSECURE_DEV=true \
             -e PUBLIC_AUTO_CREATE_SCHEMA=true \
             -e PUBLIC_DATABASE_URL=sqlite+pysqlite:////tmp/public.db \
@@ -354,9 +389,16 @@ jobs:
             -e PUBLIC_IP_HMAC_KEY=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg \
             -e PUBLIC_QQ_KEY=eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg \
             -e PUBLIC_ADMIN_TOKEN=ci-only \
-            project-snow-public:ci
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:18000/public/v1/health/live && exit 0; sleep 1; done
-          docker logs snow-public
+            project-snow-public:ci)
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker start "$container" >/dev/null
+          for ((i=0; i<30; i++)); do
+            if docker exec -i "$container" python -I -B - < App/scripts/check_public_liveness.py 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
           exit 1
       - name: Enforce public image vulnerability gate
         if: ${{ always() && !cancelled() && steps.public-scan.outcome == 'success' }}
@@ -369,6 +411,7 @@ jobs:
       github.event_name == 'workflow_dispatch'
     needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -443,6 +486,7 @@ jobs:
               exit 1
             fi
           done
+          docker exec -i snow-embedding python -I -B - probe < App/scripts/compare_embedding_vectors.py
           python App/scripts/compare_embedding_vectors.py payload > payload.json
           curl -fsS -H 'Content-Type: application/json' -d @payload.json \
             http://127.0.0.1:18001/embed > embed-new.json
@@ -458,6 +502,7 @@ jobs:
   production-health:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Check the deployed public liveness endpoint
@@ -470,6 +515,7 @@ jobs:
       needs.changes.outputs.run_portable == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'full-validation')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: App
@@ -484,8 +530,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: App/requirements-ci.txt
+          cache-dependency-path: |
+            App/requirements-ci.txt
+            App/requirements-ios-test.txt
       - run: pip install -r requirements-ci.txt
+      - run: pip install --require-hashes -r requirements-ios-test.txt
       - name: Install local inference only for an attached runtime
         if: hashFiles('App/runtime/manifest.json') != ''
         run: pip install -r requirements.txt
@@ -494,9 +543,13 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
+      - name: Check iOS project structure, Swift syntax and synthetic line envelopes
+        run: |
+          python -B ios/Tools/check_project.py
+          python -B ios/Tests/line_contract.py
       - name: Full portable Python suite
         id: portable-python
-        run: python scripts/ci_suites.py portable --junit portable-python-junit.xml ${{ github.event_name == 'schedule' && '--nightly' || '' }}
+        run: python scripts/ci_suites.py portable --junit portable-python-junit.xml
       - name: Upload portable Python failure report
         if: ${{ always() && steps.portable-python.outcome == 'failure' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -524,6 +577,7 @@ jobs:
       needs.changes.outputs.run_postgres == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'postgres-contracts')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-bookworm
@@ -575,6 +629,7 @@ jobs:
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.docs_only == 'false'
     needs: [changes, security, contracts, ui, data, deploy, full-validation, postgres-contracts, egress-proxy, frontend-contracts, desktop-smoke]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - name: Require fresh or proven exact-tree results for every release prerequisite
@@ -599,6 +654,7 @@ jobs:
       needs.changes.outputs.run_frontend == 'true' &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'frontend-contracts')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: App
@@ -614,6 +670,8 @@ jobs:
       - run: npm run test --prefix public_frontend_src
       - run: node --check public_frontend/app.js && node --check public_frontend/dialogue-context.js
       - run: node --test tests/*.test.mjs
+      - name: Android and iOS bridge tests with synthetic browser contexts
+        run: node --test mobile/tests/*.test.mjs ios/Tests/*.test.mjs
       - run: npm run build --prefix public_frontend_src
       - run: git diff --exit-code -- public_frontend/modules
 
@@ -624,6 +682,7 @@ jobs:
       (needs.changes.outputs.desktop == 'true') &&
       !contains(fromJSON(needs.changes.outputs.reuse || '[]'), 'desktop-smoke')
     runs-on: windows-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: App/client
@@ -649,7 +708,10 @@ jobs:
             Start-Sleep -Seconds (10 * $attempt)
           }
       - run: npm audit --audit-level=high
-      - run: node --test test/desktop-archive.test.cjs
+      - name: Desktop archive, policy, resident pack and update tests
+        run: npm test
+      - name: Verify both macOS payload architectures with synthetic bundles
+        run: node --test mac/*.test.cjs
       - run: npm run smoke:brand
 
   gate:
@@ -672,6 +734,7 @@ jobs:
       - release-validation
       - release
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:

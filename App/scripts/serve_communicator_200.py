@@ -11,7 +11,6 @@ import logging
 import os
 from pathlib import Path
 import re
-import subprocess
 import secrets
 import sys
 import tarfile
@@ -558,25 +557,6 @@ def build_app(args):
     return app,origin
 
 
-def install_frozen_companion(app, origin, sidecar, receipt_path, expected_id):
-    import importlib.util
-    from scripts.prepare_communicator_205 import verify_sidecar
-
-    # Only the frozen child has this layout. Bind the optional module to
-    # the exact candidate receipt before importing any of its Python code.
-    candidate = APP.parent.parent
-    if not expected_id or receipt_path != candidate / "candidate-receipt.json" or APP.parent != candidate / "source":
-        raise ValueError("the companion requires a frozen candidate and an exact receipt")
-    directory = verify_sidecar(candidate, sidecar.resolve(strict=True), expected_id)
-    name = "_snow_review_companion"
-    spec = importlib.util.spec_from_file_location(name, directory / "__init__.py",
-                                                  submodule_search_locations=[str(directory)])
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    module.install(app, origin)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=8876)
@@ -585,51 +565,16 @@ def main():
     parser.add_argument("--media",type=Path,default=MEDIA)
     parser.add_argument("--stickers",type=Path,default=STICKERS)
     parser.add_argument("--spine",type=Path,default=APP/"runtime/spine-approved/2026.12.03.05/public")
-    parser.add_argument("--receipt",type=Path,help="Frozen local review receipt for manual records")
     parser.add_argument("--frontend",type=Path,help="Frozen fingerprinted public frontend")
-    parser.add_argument("--candidate",type=Path,help="Run the verified snapshot with its bundled Spine and frontend")
-    parser.add_argument("--voice-sidecar", type=Path, help="Attach the hash-bound local companion to this review candidate")
-    parser.add_argument("--receipt-id",help="Require this local review receipt when opening a frozen candidate")
     parser.add_argument("--motion-root",type=Path)
     parser.add_argument("--comparison-port",type=int,default=8899)
     args=parser.parse_args()
     if args.data_root is None:
-        args.data_root=(APP/"runtime/communicator-2.0.0"/("session-"+args.candidate.name)/"data-2026.12.01.1"
-                        if args.candidate else APP/"runtime/communicator-data/2026.12.01.1")
+        args.data_root=APP/"runtime/communicator-data/2026.12.01.1"
     if not (args.port == 8863 or 8870 <= args.port <= 65535) or (not args.data_root.is_dir() and not args.data_root.resolve().is_relative_to((APP/"runtime").resolve())):
         parser.error("choose a reserved local review port and a versioned directory under App/runtime")
-    if args.candidate:
-        sys.path.insert(0,str(APP))
-        from scripts.prepare_group_main_candidate import digest, inventory
-        from scripts.prepare_communicator_200 import verify_review_bundle
-        base=args.candidate.resolve(strict=True)
-        receipt_path=base/"candidate-receipt.json"
-        rc05 = json.loads(receipt_path.read_bytes()).get("schema") == "communicator-local-review-rc.05"
-        if rc05:
-            from scripts.prepare_communicator_205 import verify_review_bundle
-        elif args.voice_sidecar:
-            parser.error("the local companion requires rc.05")
-        _,receipt=verify_review_bundle(base,args.receipt_id)
-        if not rc05 and (digest(inventory(base/"source"))!=receipt["source_sha256"]
-                or digest(inventory(base/"frontend"))!=receipt["frontend_sha256"]):
-            raise ValueError("local candidate differs from its receipt")
-        data=prepare_data(args.data_archive,args.data_root)
-        for label,path in (("data",data),("media",args.media),("stickers",args.stickers)):
-            if hashlib.sha256((path/"manifest.json").read_bytes()).hexdigest()!=receipt["external_inputs"][label+"_manifest"]:
-                raise ValueError("external release does not match the candidate: "+label)
-        frozen=base/"source/App/scripts/serve_communicator_200.py"
-        command=[sys.executable,"-I","-B",str(frozen),"--port",str(args.port),"--spine",str(base/"spine/public"),
-                  "--data-archive",str(args.data_archive.resolve()),"--data-root",str(data.resolve()),
-                  "--media",str(args.media.resolve()),"--stickers",str(args.stickers.resolve()),"--receipt",str(receipt_path),
-                  "--frontend",str(base/"frontend"),"--motion-root",str(base/"motion-review"),
-                  "--comparison-port",str(args.comparison_port)]
-        if args.voice_sidecar:
-            command.extend(["--voice-sidecar",str(args.voice_sidecar.resolve(strict=True)), "--receipt-id",receipt["receipt_id"]])
-        raise SystemExit(subprocess.run(command,cwd=frozen.parents[2]).returncode)
     logging.disable(logging.CRITICAL)
     app,origin=build_app(args)
-    if args.voice_sidecar:
-        install_frozen_companion(app, origin, args.voice_sidecar, args.receipt, args.receipt_id)
     if args.motion_root:
         from scripts.serve_spine_motion_review import server_for
         comparison=server_for(args.spine.parent,args.motion_root,args.comparison_port)

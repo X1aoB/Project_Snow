@@ -6,8 +6,7 @@ import pytest
 
 from tests.browser.site import KEY
 from tests.browser.test_account import fill_in
-from tests.browser.test_phone_lifecycle import APP, OBSERVE, PHONE, app
-
+from tests.browser.test_phone_lifecycle import APP, OBSERVE, PHONE, app, phone_loopback, phone_visitor  # noqa: F401
 
 NAMES = count(1)
 BRIDGE = PHONE + """
@@ -50,8 +49,12 @@ def request_for(plan, *, recoverable=True):
     return {key: plan[key] for key in ("v", "planId", "at")}
 
 
-def prepared(visitor, *, persistent=True, duration="2h"):
-    me = app(visitor, bridge=BRIDGE, letters=True)
+def prepared(visitor, *, persistent=True, duration="2h", modern=False, local=False):
+    features = "SnowPhone.accountLetters=true;" if modern or local else ""
+    if local:
+        features += """SnowPhone.localLetterConsent=true;
+            SnowPhone.registerLocalLetter=fn=>lettersProbe.decide=fn;"""
+    me = app(visitor, bridge=BRIDGE + features, letters=True)
     # Sample the schedule-day offset once per synthetic device. Recomputing
     # it in a cold page after 22:00 HK rewinds time to before consent.
     me.letter_base = me.run("return lettersProbe.base")
@@ -75,11 +78,23 @@ def prepared(visitor, *, persistent=True, duration="2h"):
         const r=await proactive.enable({acceptedCostNotice:true, duration:value.duration});
         return r.ok && proactive.preferences().enabled""",
                   {"persistent": persistent, "duration": duration if persistent else "tab"})
-    me.run("""const {letters}=await import('/ui/news.js');
+    # Connecting the line may already have announced a plan under the default
+    # consent. The explicit grant can replace its ID at the same deadline.
+    # Only take a plan announced after this sync, even if the old ID still
+    # matches IndexedDB while the new grant is being checked.
+    previous = me.run("""const {letters}=await import('/ui/news.js');
         await letters(host,(await host.features()).proactive);
-        dispatchEvent(new Event("snow:phone-sync"))""")
-    plan = me.until("""const p=lettersProbe.plans.at(-1), v=await host.storeGet('app_state','letters_visit_v1');
-        return p?.at > Date.now() && p.at === v?.nextAt && p.planId===v.phone?.planId && p""")
+        const count=lettersProbe.plans.length;
+        dispatchEvent(new Event("snow:phone-sync"));
+        return count""")
+    if local:
+        me.until("return !!lettersProbe.decide && !!host.state.config.proactive_messages?.letters?.local_notice_version")
+        return me, None
+    plan = me.until("""if (lettersProbe.plans.length <= value) return false;
+        const p=lettersProbe.plans.at(-1), v=await host.storeGet('app_state','letters_visit_v1');
+        return p?.at > Date.now() && p.at === v?.nextAt && p.planId===v.phone?.planId && p""", previous)
+    if modern:
+        assert len(plan.pop("localGrant")) == 36
     plan = request_for(plan, recoverable=persistent and duration != "tab")
     assert me.run("""const log=lettersProbe.events;
         return log.indexOf("scope")>=0 && log.indexOf("scope")<log.indexOf("ready") &&
@@ -88,7 +103,7 @@ def prepared(visitor, *, persistent=True, duration="2h"):
     return me, plan
 
 
-def cold_start(me, plan, *, expected=True, due=False):
+def cold_start(me, plan, *, expected=True, due=False, modern=False, local=False):
     earlier = me.page
     earlier.unroute_all(behavior="wait")
     earlier.close()
@@ -96,7 +111,10 @@ def cold_start(me, plan, *, expected=True, due=False):
     calls = []
     jump = f"probe.delta = {plan['at'] + 1} - clock();" if due else ""
     resume = f"probe.base = probe.delta = {me.letter_base};"
-    page.add_init_script(BRIDGE + resume + jump + """
+    capabilities = "SnowPhone.accountLetters=true;" if modern or local else ""
+    if local:
+        capabilities += "SnowPhone.localLetterConsent=true;"
+    page.add_init_script(BRIDGE + capabilities + resume + jump + """
         SnowPhone.letterWorker = true;
         Object.defineProperty(document,'hidden',{value:true});
         window.requestAnimationFrame = () => 0;  // paused WebView: no frames
@@ -106,9 +124,7 @@ def cold_start(me, plan, *, expected=True, due=False):
         target = urlsplit(route.request.url)
         if target.path.startswith("/public/"):
             calls.append(target.path)
-        response = route.fetch(url=me.site.origin + target.path + ("?" + target.query if target.query else ""),
-                               headers={**route.request.headers, "origin": me.site.origin, "referer": me.site.origin + "/"},
-                               max_redirects=0)
+        response = phone_loopback(route, me.site.origin, target.path, target.query)
         if target.path == "/app.js":
             # Observe completion even when no plan is allowed. Keep the production boot and all gates.
             script = response.text().replace("boot().catch(error =>", "window.workerBoot = boot().catch(error =>")
@@ -381,6 +397,12 @@ def test_an_untrusted_document_never_installs_a_paid_phone_listener(visitor, sit
     assert me.run("""return host.phoneLetters===null && !lettersProbe.events.includes('ready') &&
         !lettersProbe.ask({v:1,planId:crypto.randomUUID(),at:Date.now()})""")
     assert not site.count("letter")
+    # Retire this document while its imports are still routed. A locally
+    # fulfilled blank page keeps storage available without starting another app.
+    blank = site.origin + "/__phone_done__"
+    me.page.route(blank, lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+    me.page.goto(blank, wait_until="load")
+    assert me.page.url == blank
     me.page.unroute_all(behavior="wait")
 
 
