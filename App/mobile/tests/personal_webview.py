@@ -282,11 +282,19 @@ def present_stage_pages(page):
 
 def check_stage_pages(page, height, keyboard):
     """Test the current reply, including any new page boundary after showing or hiding the IME."""
-    page.evaluate("delete testUI.stageCase.first")
+    # Font metrics and keyboard height change the number of rows per page.
+    # Read the counter only to drive taps. The complete original text, disabled
+    # states, geometry, hit testing and reverse trip are checked separately.
+    value = page.locator(".snow-page-count").inner_text()
+    match = re.fullmatch(r"([1-9]) / ([1-9])", value)
+    assert match, value
+    current, total = map(int, match.groups())
+    assert 1 <= current <= total and 2 <= total <= 5, value
+    page.evaluate("() => { testUI.stageCase.parts = []; }")
 
     def check(number):
         bounds, errors = page.evaluate(
-            """([number,bottom,ime]) => {
+            """([number,total,bottom,ime]) => {
             const expected=testUI.stageCase, bounds={}, errors=new Set();
             const get=s=>document.querySelector(s);
             const verify=(ok,reason)=>{ if(!ok)errors.add(reason); };
@@ -315,40 +323,45 @@ def check_stage_pages(page, height, keyboard):
                 edit=visible('#message-input',120,40), send=visible('#send-message',40,40);
             const sideBySide=name.right<=action.left && Math.max(name.bottom,action.bottom)<=speech.top;
             verify((compact ? sideBySide : name.bottom<=action.top && action.bottom<=speech.top) &&
-                speech.bottom<=Math.min(prev.top,next.top) && prev.right<=count.left &&
+                // Layout can round the sum of two CSS coordinates by one Blink
+                // layout unit. Still reject any painted-pixel overlap.
+                speech.bottom<=Math.min(prev.top,next.top)+1/64 && prev.right<=count.left &&
                 count.right<=next.left &&
                 next.right<=get('#stage-quick-menu').getBoundingClientRect().left+1 &&
                 Math.max(prev.bottom,next.bottom)<Math.min(edit.top,send.top) && edit.right<=send.left,
                 'overlap');
             verify(get('#stage-narration').textContent===expected.lead &&
-                get('.snow-page-count').textContent===number+' / 2' &&
+                get('.snow-page-count').textContent===number+' / '+total &&
                 get('.snow-page-prev').disabled===(number===1) &&
-                get('.snow-page-next').disabled===(number===2), 'wrong page or action');
+                get('.snow-page-next').disabled===(number===total), 'wrong page or action');
             const line=get('.snow-page').textContent;
-            if(number===1 && !expected.first)expected.first=line;
-            verify(line.trim() && (number===1 ? line===expected.first :
-                expected.first+line===expected.speech),
-                'speech changed or incomplete');
+            if (expected.parts[number-1]===undefined) expected.parts[number-1]=line;
+            verify(line.trim() && line===expected.parts[number-1], 'speech changed');
+            if (expected.parts.filter(Boolean).length===total)
+                verify(expected.parts.join('')===expected.speech,'speech changed or incomplete');
             verify(!get('#message-input').disabled && get('#message-input').value==='一起出发' &&
                 !get('#send-message').disabled, 'composer unavailable');
             return [bounds,[...errors]];
         }""",
-            [number, height - keyboard, bool(keyboard)],
+            [number, total, height - keyboard, bool(keyboard)],
         )
         if errors:
             print("stage geometry", height, keyboard, number, errors, bounds, flush=True)
             raise AssertionError("stage controls unavailable")
         return bounds
 
-    # Reflow preserves the last read character, which may now be on page two.
-    if page.locator(".snow-page-count").inner_text() == "2 / 2":
+    check(current)
+    for number in range(current - 1, 0, -1):
         page.locator(".snow-page-prev").tap()
-    first = check(1)
-    page.locator(".snow-page-next").tap()
-    second = check(2)
-    page.locator(".snow-page-prev").tap()
-    check(1)
-    return [first, second]
+        check(number)
+    all_pages = [check(1)]
+    for number in range(2, total + 1):
+        page.locator(".snow-page-next").tap()
+        all_pages.append(check(number))
+    for number in range(total - 1, 0, -1):
+        page.locator(".snow-page-prev").tap()
+        check(number)
+    return all_pages
 
 
 def check_stage_draft(page, bottom):
@@ -911,8 +924,8 @@ def browsercase(site, play, args, package, inventory):
                 present_stage_pages(page)
             for kb in [0, round(h * 0.38), round(h * 0.4), 0]:
                 if paged:
-                    # The last page tap blurred the input. Re-arm keyboard
-                    # measurements before delivering the next native inset.
+                    # Focus may survive a page tap or a change of width.
+                    # Keep the field active across native inset changes.
                     page.locator("#message-input").focus()
                     assert page.evaluate("document.activeElement.id==='message-input'")
                 page.evaluate("k=>SnowPhone.insets(40,24,k)", kb)

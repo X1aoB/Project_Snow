@@ -60,6 +60,30 @@ def test_the_words_grow_with_the_line_and_stay_on_the_message_bar(visitor, phone
             me.run("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); document.activeElement.blur(); await wait(480)")
 
 
+def test_focused_editor_resizes_again_after_a_width_change(visitor):
+    me = visitor(phone=True)
+    page = preview(me)
+    assert me.run("return host.visitCharacter(value)", FENNI)
+    page.locator("#arrival-curtain").wait_for(state="hidden")
+    me.until("return (await host.logic()).reading.enabled()")
+    page.set_viewport_size({"width": 320, "height": 640})
+    speak(me, "下雪了。\\n一起走吧。\\n走过小桥。\\n看那边。\\n去公园吧。", "她笑着挥手。")
+    field = page.locator("#message-input")
+    field.fill("一起出发")
+    # Android can preserve focus after paging, rotating or changing split-screen width.
+    # Closing the keyboard need not send a second focusin when it opens again.
+    for width, height, visible in [(320, 640, 395), (390, 844, 523), (320, 640, 384)]:
+        page.set_viewport_size({"width": width, "height": height})
+        me.run("""Object.defineProperty(visualViewport, 'height', {value, configurable: true});
+            visualViewport.dispatchEvent(new Event('resize')); await wait(100)""", visible)
+        assert field.evaluate("n => n === document.activeElement && n.value === '一起出发'")
+        assert page.locator("#chat-app").get_attribute("data-keyboard") == "open"
+        whole(me.run(MEASURE, visible))
+        assert page.locator("#stage-narration").inner_text() == "她笑着挥手。"
+        me.run("""delete visualViewport.height;
+            visualViewport.dispatchEvent(new Event('resize')); await wait(80)""")
+
+
 def test_evening_scenes_use_dark_glass_even_in_the_light_theme(visitor):
     me = visitor()
     page = preview(me)

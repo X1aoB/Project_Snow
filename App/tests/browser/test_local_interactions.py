@@ -93,6 +93,9 @@ def test_map_activation_across_the_first_announcement(visitor, site, when):
     me = visitor(viewport={"width": 1280, "height": 420})  # low enough that the home has to scroll
     page, held = me.page, []
     me.scene_settled()
+    # The initial scene can settle before its optional feed starts. Hold the
+    # new document's only feed request rather than the outgoing document's.
+    me.until("return !!host.state.update && host.state.birthdayCalendar?.length === 22")
     page.route("**/announcements.json", lambda route: held.append(route), times=1)
     try:
         with page.expect_request("**/announcements.json"):

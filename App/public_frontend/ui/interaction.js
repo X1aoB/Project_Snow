@@ -120,11 +120,12 @@ export function installChatViewport(shell) {
   }
   function paint() {
     frame = 0;
+    // Paging can keep focus across a width change. There may be no new focusin.
+    if (saved && (shell.dataset.view !== "chat" || Math.abs(saved.width - innerWidth) >= 16)) clear();
+    if (!saved) capture();
     if (!saved) return;
-    if (shell.dataset.view !== "chat" || Math.abs(saved.width - innerWidth) >= 16) { clear(); return; }
     if (vv && Math.abs(vv.scale - 1) > .05) return;
-    // The Android host supplies only the area still overlaid after a window
-    // resize. visualViewport may already exclude the exact same keyboard.
+    // Account for overlapping Android and visualViewport insets only once.
     const covered = document.documentElement.dataset.snowPhone === "android" ?
       Math.max(0, parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--phone-ime")) || 0) : 0;
     const height = Math.round(Math.min(Math.max(1, innerHeight - covered), vv?.height || innerHeight));
@@ -173,10 +174,8 @@ export function installChatViewport(shell) {
     // Retain the framing for the close animation and when moving between speech and action.
     release = setTimeout(() => { if (!input()) clear(); }, 420);
   });
-  // Some mobile browsers suspend animation frames during IME transitions.
-  // Resize must move the editor before the next keystroke can scroll the page.
+  // IME transitions can pause animation frames. Reflow before typing.
   function resize() {
-    if (!saved) return;
     if (frame) cancelAnimationFrame(frame);
     paint();
   }

@@ -169,9 +169,16 @@ def test_another_tab_releases_previous_owners_content_at_sign_out(visitor):
     me.run(SYNC)
     other = me.open()
     me.until("return (await host.messagesOf(value)).length===2", LIFU, page=other)
+    # Wait until this tab really holds both the private history and a feed.
+    # IndexedDB can finish before the first feed read is authenticated.
+    summary = other.locator('button[data-circle="heim"]')
+    other.locator('button[data-circle="heim"][data-new]').wait_for()
     with other.expect_event("domcontentloaded"):
         sign_out(me)
     me.started(other)
+    summary.get_by_text("登录后查看", exact=True).wait_for()
+    assert summary.get_attribute("data-new") is None
+    assert not summary.locator(".circle-excerpt").count()
     assert me.run("return !host.state.account?.signed_in && !(await host.messagesOf(value)).length", LIFU, page=other)
 
 
