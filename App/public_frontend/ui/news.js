@@ -288,18 +288,27 @@ export async function startNews(host) {
     if (!writingOn(host)) void Promise.all(["letter", "single"].map(channel => tell(host, channel, false))).catch(() => {});
     if (!host.state.account?.group_speech?.all) void groupWritingOn(host).then(on => on ? null : tell(host, "group", false)).catch(() => {});
   }
-  installPhoneInvitation(host, proactive, VISIT);
-  if (host.phoneLetters) void import("/modules/phone-letters.mjs").then(({ installPhoneLetters }) =>
-    installPhoneLetters(host, {
-      busy: () => activeChecks.has(host) || interrupted(host),
-      idle: () => !writing && !activeChecks.has(host),
-      registering: on => on ? registeringPhone.add(host) : registeringPhone.delete(host),
-      async run(check) {
-        if (writing || activeChecks.has(host)) return "busy";
-        writing = true;
-        try { return await check(); } finally { writing = false; }
-      }
-    })).catch(() => {});
+  // Older WebViews attach the installed bridge after loading a new web
+  // entry. Re-read capabilities at sync, never trust the event payload.
+  function connectPhone() {
+    if (!window.SnowPhone && !host.noticeControls) return;
+    window.removeEventListener("snow:phone-sync", connectPhone);
+    installPhoneInvitation(host, proactive, VISIT);
+    if (host.phoneLetters) void import("/modules/phone-letters.mjs").then(({ installPhoneLetters }) =>
+      installPhoneLetters(host, {
+        busy: () => activeChecks.has(host) || interrupted(host),
+        idle: () => !writing && !activeChecks.has(host),
+        registering: on => on ? registeringPhone.add(host) : registeringPhone.delete(host),
+        async run(check) {
+          if (writing || activeChecks.has(host)) return "busy";
+          writing = true;
+          try { return await check(); } finally { writing = false; }
+        }
+      })).catch(() => {});
+  }
+  if (!window.SnowPhone && window === top && typeof window.SnowNative?.postMessage === "function")
+    window.addEventListener("snow:phone-sync", connectPhone);
+  connectPhone();
   const wake = invitationWake({
     visible: () => foreground(host) && navigator.onLine !== false,
     checkLetter: reserve => letters(host, proactive, reserve),

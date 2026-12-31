@@ -50,7 +50,13 @@ def test_slow_wardrobe_does_not_lock_home_or_repeat_fetch(visitor, site, phone, 
     assert len(assets) == len(main) == 1
     assert "/public/v2/account" not in hits and not site.spent
     assert not any(url.endswith(".webp") and url.startswith("/wardrobe/") for url in hits)
-    main[0].continue_()
+    if damage:
+        main[0].continue_()
+    else:
+        notices = []
+        p.route("**/announcements.json", lambda route: notices.append(route), times=1)
+        with p.expect_request("**/announcements.json"):
+            main[0].continue_()
     me.scene_settled()
     assert hits.count("/public/v2/account") == 1
     assert all(hits.count("/public/v1/" + name) == 1 for name in ("config", "characters"))
@@ -70,9 +76,11 @@ def test_slow_wardrobe_does_not_lock_home_or_repeat_fetch(visitor, site, phone, 
                 break
             p.wait_for_timeout(25)
     else:
+        assert len(notices) == 1 and not me.run("return !!host.state.update")
         button.click()
-        # News or a new scene may draw the home again while the wardrobe is on its way. The press still counts.
-        me.run("host.state.update = { ...host.state.update, id: 'later' }; host.renderHome(); await wait(80);")
+        # A late announcement redraws home while the wardrobe is still loading. The press must survive.
+        notices[0].fallback()
+        p.locator(".today-card.update").wait_for(state="attached")
         assert button.is_enabled()  # Another button than the one that was pressed.
     assert len(assets) == 1 + int(damage)
     assets[-1].fulfill(content_type="application/json", body=raw)

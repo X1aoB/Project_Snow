@@ -22,8 +22,13 @@
 }
 @media (max-width:420px) {
   .composer.photos-available .composer-row { gap:4px; }
-  .photos-available #toggle-voice-ask { width:40px; padding:0; }
-  .photos-available #toggle-voice-ask span { display:block; width:2em; white-space:normal; line-height:1.25; }
+  .photos-available #toggle-voice-ask {
+    width:auto; min-width:40px; height:auto; min-height:var(--bar); padding:3px;
+  }
+  .photos-available #toggle-voice-ask > span {
+    display:block; width:min-content; white-space:normal; line-height:1.2;
+  }
+  .photos-available #toggle-voice-ask > span > span { display:inline-block; white-space:nowrap; }
   .photos-available #toggle-voice-ask .i { display:none; }
   .photos-available #message-input { min-width:0; padding-inline:8px; }
   .photos-available #send-message { width:40px; padding-inline:0; }

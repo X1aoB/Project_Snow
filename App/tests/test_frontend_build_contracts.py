@@ -7,7 +7,7 @@ import pytest
 
 from backend.snow_app.config import PublicSettings
 from scripts import build_asset_manifest, measure_first_screen
-from scripts.fingerprint_public_frontend import fingerprint
+from scripts.fingerprint_public_frontend import ANDROID_LETTER_FALLBACK, fingerprint
 
 APP = Path(__file__).resolve().parents[1]
 
@@ -79,6 +79,10 @@ def test_the_real_pages_are_renamed_completely(tmp_path):
     for part in ("public_frontend", "frontend/shared", "frontend/assets/immersive"):
         shutil.copytree(APP / part, tmp_path / part)
     names = fingerprint(tmp_path)["assets"]
+    index = (tmp_path / "public_frontend/index.html").read_text(encoding="utf-8")
+    assert index.count("<script>" + ANDROID_LETTER_FALLBACK + "</script>") == 1
+    assert index.index(ANDROID_LETTER_FALLBACK) < index.index('id="snow-app-entry"')
+    assert ANDROID_LETTER_FALLBACK not in (tmp_path / "public_frontend/privacy/index.html").read_text("utf-8")
     built = {url: (tmp_path / "public_frontend" / new.lstrip("/")).read_text(encoding="utf-8") for url, new in names.items() if url.endswith((".js", ".mjs", ".css"))}
     for url, text in built.items():
         left = build_asset_manifest.references(text, url, set(names))

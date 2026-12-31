@@ -1,13 +1,17 @@
 // A single foreground clock per document. The server owns deadlines, consent, limits and claims.
 import { ask, h, icon, loadStyles, segmented, toast } from "/ui/dom.js";
 import { face, row } from "/ui/parts.js";
-import { providerName } from "/ui/line.js";
+import { needsHostingReview, providerName, reviewHosting } from "/ui/line.js";
 import { AUTO_NOTICE, autoAvailable, autoClient, clockFor, currentLine, quietNow, sameLine } from "/modules/heim-auto.mjs";
 import { recordHeimUsage } from "/ui/heim-invitations.js";
 
 const instances = new WeakMap();
 const failure = {
-  line_expired: "线路或登录已过期，请重新接通并确认。",
+  line_expired: "这条线路已失效，请在「通讯线路」重新接通。",
+  key_hosting_required: "请先确认当前线路的 API Key 托管说明。",
+  key_hosting_revoked: "已撤销托管，请在「通讯线路」核对当前线路。",
+  line_model_required: "请先在「通讯线路」选择对话型号。",
+  record_session_changed: "登录状态已变化，请重新打开海姆圈。",
   credential_invalid: "线路凭据已失效，请重新接通。",
   heim_auto_line_changed: "线路或型号已更换，请重新确认费用。",
   heim_auto_consent_required: "请重新阅读并确认自动互动费用。",
@@ -64,7 +68,7 @@ export function startAuto(host) {
     if (!active()) return;
     timer = setTimeout(() => { void step(); }, after);
   }
-  async function act(path, payload = {}) {
+  async function act(path, payload = {}, fresh = false) {
     if (!connect() || path === "tick" && !active()) return false;
     if (path === "tick" && (verify || !status?.enabled || awaitingStop())) return false;
     if (path === "disable") {
@@ -75,7 +79,8 @@ export function startAuto(host) {
     // Let an explicit preference write supersede that read. Advancing the
     // sequence below prevents its late response from restoring old values.
     // Paid work, consent changes and other writes remain serialized.
-    const supersede = running === "status" && status && (path === "budget" || path === "settings");
+    const supersede = running === "status" && (fresh && path === "status" ||
+      status && (path === "budget" || path === "settings"));
     if (running && path !== "disable" && !supersede) {
       refreshDue = true;
       return false;
@@ -155,15 +160,17 @@ export function startAuto(host) {
       else await act("tick", line);
     } else await act("status");
   }
-  const check = () => {
+  const check = (fresh = false) => {
     if (paused || document.hidden || !connect()) return;
-    if (running) { refreshDue = true; return; }
-    void act("status");
+    if (running && !(fresh === true && running === "status")) { refreshDue = true; return; }
+    void act("status", {}, fresh === true);
   };
   host.on("account-changed", ({ signedIn }) => {
     if (!signedIn || !current()) reset();
-    if (signedIn && state.accountReady) void state.accountReady.then(check);
-    else if (signedIn) check();
+    // Account consent binds the next fee nonce. Ignore a pre-consent status
+    // response even if it arrives after a successful account reload.
+    if (signedIn && state.accountReady) void state.accountReady.then(() => check(true));
+    else if (signedIn) check(true);
   });
   host.on("line-changed", () => {
     const next = currentLine(host);
@@ -244,6 +251,7 @@ export function mountAuto({ host, panel, current, open, warn, updated }) {
   function configure(record, editing) {
     const line = currentLine(host);
     if (!editing && !line) return host.go("page", "line");
+    if (!editing && needsHostingReview(host)) return void reviewHosting(host, current);
     const city = cities(config, cityOf(host, record));
     if (editing && record.city && !config.weather_enabled)
       city.body = [h("p", {}, "城市天气暂不可用。保存设置将清空所选城市，改用海姆模拟天气。")];
@@ -263,7 +271,13 @@ export function mountAuto({ host, panel, current, open, warn, updated }) {
       const ok = await service.act(editing ? "settings" : "enable", payload);
       if (!current()) return;
       if (ok) { host.localPreferences.removeItem(cityKey); box.close(); }
-      else { submit.disabled = !editing && !agree.checked; warn(lastError || "状态正在更新，请稍后再确认。"); }
+      else if (!editing && [failure.key_hosting_required, failure.key_hosting_revoked,
+        failure.heim_auto_line_changed, failure.line_model_required].includes(lastError)) {
+        const message = lastError;
+        box.close();
+        await host.loadAccount();
+        if (current()) toast(message);
+      } else { submit.disabled = !editing && !agree.checked; warn(lastError || "状态正在更新，请稍后再确认。"); }
     } }, editing ? "保存设置" : "确认并开启");
     agree.onchange = () => { submit.disabled = !agree.checked; };
     const box = open({ title: editing ? "自动互动设置" : "开启海姆圈自动互动？",
@@ -300,12 +314,14 @@ export function mountAuto({ host, panel, current, open, warn, updated }) {
     const line = currentLine(host);
     const off = h("button.link", { onclick: () => void service.act("disable"), disabled: running === "disable" }, "关闭自动互动");
     panel.dataset.state = problem ? "failed" : !record.enabled ? "off" : generating ? "generating" : reached ? "limit" : "on";
+    const review = !record.enabled && line && needsHostingReview(host);
     const start = h("button.btn.soft", { onclick: () => configure(record, false), disabled: !!running }, icon("auto"),
-      line ? "开启自动互动" : "先接通通讯线路");
+      review ? "确认线路托管" : line ? "开启自动互动" : host.state.account?.line && !host.state.model ? "先选择对话型号" : "先接通通讯线路");
     const link = (label, onclick, disabled = false) => h("button.link", { onclick, disabled }, label);
     panel.replaceChildren(h("header", {}, h("h2", {}, "自动互动"),
       h("span.heim-state", {}, record.enabled ? record.background ? "后台运行" : "打开时运行" : "未开启")),
       h("p", {}, record.enabled ? (record.tier ? tiers[record.tier] + "档 · " : "") + "线路 " + providerName(host, record.provider) + " · " + record.model
+        : review ? "账号里的线路还需确认托管说明。无需重新填写 Key，确认托管后再单独选择是否开启自动互动。"
         : "开启后，少女们会按自己的日程发动态，也会互相点赞、回复你。会使用你的线路，可能产生费用。"));
     if (record.enabled || today.own_used || today.player_used) panel.append(h("div.heim-today", { "aria-label": "今日用量" }, tallies(today)));
     panel.append(h("div.heim-auto-actions", {}, record.enabled ? [link("自动互动设置", () => configure(record, true), !!running), off] : start,
