@@ -30,7 +30,7 @@
   }
   .photos-available #toggle-voice-ask > span > span { display:inline-block; white-space:nowrap; }
   .photos-available #toggle-voice-ask .i { display:none; }
-  .photos-available #message-input { min-width:0; padding-inline:8px; }
+  .photos-available #message-input { min-width:0; padding-inline:clamp(5px, 50vw - 155px, 8px); }
   .photos-available #send-message { width:40px; padding-inline:0; }
   .photos-available #send-message span { display:none; }
   .photos-available #send-message .i { display:block; }

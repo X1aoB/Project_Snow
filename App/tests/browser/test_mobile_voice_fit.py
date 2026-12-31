@@ -88,6 +88,13 @@ def test_mobile_voice_fit(visitor, site, group):
                 # Narrow group composers switch to a visible sound icon, retaining aria-pressed.
                 assert 1 <= result["lines"] <= 2 or (group and width < 370 and not result["lines"]), context
                 assert result["fits"] and result["reachable"] and result["separate"], context
+                if not group:
+                    # The empty field can scroll to the last placeholder glyph
+                    # when Android text scaling wraps it onto a second line.
+                    assert form.locator("#message-input").evaluate(
+                        """el => !el.value && !!el.placeholder && !el.scrollTop &&
+                            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1"""
+                    ), context
                 if scale == 100:
                     normal = result["font"]
                 else:

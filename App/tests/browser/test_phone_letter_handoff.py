@@ -408,6 +408,9 @@ def test_only_a_real_letter_has_a_native_plan_reference(visitor, site):
 def test_failed_group_draft_holds_the_lock_until_the_replacement_is_saved(visitor, site):
     me, plan = prepared(visitor)
     start_group(me, LIFU, MIYA)
+    me.page.locator(".group-composer textarea[aria-label]").first.wait_for()
+    me.until("""return host.phoneLetters.current() && host.phoneLetters.idle() &&
+        !host.busy() && !host.groups().busy && !host.state.selectionController""")
     register(me, plan)
     me.run("""const log=lettersProbe, store=host.groups().client.store, save=store.saveDraft.bind(store);
         store.saveDraft=(...args)=>{
@@ -417,11 +420,18 @@ def test_failed_group_draft_holds_the_lock_until_the_replacement_is_saved(visito
         log.edit=text=>{
             const field=document.querySelector(".group-composer textarea[aria-label]");
             field.value=text;
-            field.dispatchEvent(new Event("input",{bubbles:true}));
+            // Only hold this edit's debounce. The lock event must flush it
+            // even on a busy runner that takes over 400ms between commands.
+            const later=window.setTimeout;
+            window.setTimeout=(fn,ms,...args)=>later(fn,ms===400?60000:ms,...args);
+            try { field.dispatchEvent(new Event("input",{bubbles:true})); }
+            finally { window.setTimeout=later; }
         };
         log.edit("first"); log.events.length=0""")
+    assert not me.run("return !!lettersProbe.failed")
     asleep(me, "lock")
-    assert me.run("return lettersProbe.failed && lettersProbe.leave()")
+    assert me.run("return lettersProbe.failed")
+    assert me.run("return lettersProbe.leave()")
     me.until("return lettersProbe.events.includes('ready') || lettersProbe.released.length")
     assert me.run("return !lettersProbe.released.length && host.state.writerOwned")
     come_back(me)
