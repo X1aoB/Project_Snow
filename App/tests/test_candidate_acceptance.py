@@ -617,6 +617,8 @@ def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(sta
                  PUBLIC_CLOUD_OBJECT_ROOT="/srv/project-snow/cloud-records", PUBLIC_DATA_VERSION=manifest["data_version"])
     if release == "2.1.0":
         assert acceptance.PROFILE_210.items() <= flags.items()
+        assert flags["PUBLIC_BACKGROUND_LETTERS_ENABLED"] == "true"
+        assert flags["PUBLIC_HEIM_AUTO_WORKER_V1"] == "true"
         saved.update(PUBLIC_PRIVACY_POLICY_VERSION=release, PUBLIC_PRIVACY_EFFECTIVE_AT="2026-12-30")
     public_file = "runtime/public-candidate.env"
     write(public_file, "".join(f"{k}={v}\n" for k, v in saved.items()))
@@ -646,6 +648,16 @@ def test_communicator_candidate_matches_running_bundle_saved_flags_and_spine(sta
     args = (paths, "green", CANDIDATE, CURRENT, evidence)
     acceptance.prepare(*args, now=NOW, execute=probe)
     if release == "2.1.0":
+        old_flags = dict(flags, PUBLIC_BACKGROUND_LETTERS_ENABLED="false", PUBLIC_HEIM_AUTO_WORKER_V1="false")
+        old_receipt = dict(evidence["communicator_release"], flags_sha256=acceptance.sha256(acceptance.encoded(old_flags)))
+        with pytest.raises(maintenance.MaintenanceError, match="Candidate evidence differs from the verified communicator"):
+            acceptance.prepare(*args[:-1], dict(evidence, communicator_release=old_receipt), now=NOW, execute=probe)
+        for key in ("PUBLIC_BACKGROUND_LETTERS_ENABLED", "PUBLIC_HEIM_AUTO_WORKER_V1"):
+            prior = {**saved, key: "false"}
+            write(public_file, "".join(f"{k}={v}\n" for k, v in prior.items()))
+            with pytest.raises(maintenance.MaintenanceError, match="Saved communicator settings"):
+                acceptance.prepare(*args, now=NOW, execute=probe)
+        write(public_file, "".join(f"{k}={v}\n" for k, v in saved.items()))
         for key in (*acceptance.PROFILE_210, "PUBLIC_PRIVACY_POLICY_VERSION", "PUBLIC_PRIVACY_EFFECTIVE_AT"):
             with monkeypatch.context() as altered:
                 altered.setenv(key, "true" if saved[key] == "false" else "false")

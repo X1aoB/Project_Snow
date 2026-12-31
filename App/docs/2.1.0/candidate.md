@@ -1,6 +1,6 @@
 # 小吉终端 2.1.0 隔离候选
 
-本流程在本地准备一个指定提交的网页和 API 配置，供零付费验收。正式版本选择器、普通后端默认值和签名清单仍冻结在 2.0.0。隐私政策沿用 2.0.0（2026-12-20）。新数据流和文案需另行人审。构建或自检成功均不授权公开访问、部署、真实推送或收费。
+本流程在本地准备一个指定提交的网页和 API 配置，供零付费验收。前端、API 和隐私政策版本均为 2.1.0，隐私政策生效日为 2026-12-30。新数据流和文案需另行人审。构建或自检成功均不授权公开访问、部署、真实推送或收费。
 
 ## 从同一个提交构建和复验
 
@@ -13,7 +13,7 @@ python scripts/prepare_candidate_210.py --output runtime/candidate-210 --verify
 python ops/letter_worker/launch.py --validate
 ```
 
-`--verify` 从当前 HEAD 重新构建，核验文件清单、静态资源摘要、前端身份、配置与自检结果。换提交后应先切回原提交复验原件。独立选择器 [2.1.0-ui.json](../../ops/candidate-flags/2.1.0-ui.json) 仅允许在冻结选择器上将当前轨道的版本改成 2.1.0。常规构建仍读取 [正式选择器](../../config/public_frontend_release.json)。正式签名重建时会拒绝这份候选前端。
+`--verify` 从当前 HEAD 重新构建，核验文件清单、静态资源摘要、前端身份、配置与自检结果。换提交后应先切回原提交复验原件。独立选择器 [2.1.0-ui.json](../../ops/candidate-flags/2.1.0-ui.json) 只允许在 2.1.0 [正式选择器](../../config/public_frontend_release.json) 的字段之外增加 `preview_only: true`。正式签名重建时会拒绝这份候选前端。
 
 | 导出文件 | 用途 |
 | --- | --- |
@@ -32,10 +32,10 @@ python ops/letter_worker/launch.py --validate
 
 | API 开关 | 候选值 | 关闭后的行为 |
 | --- | --- | --- |
-| `PUBLIC_BACKGROUND_LETTERS_ENABLED` | false | 关闭新许可，仍可撤销、收件和清除。还要单独停掉已运行的 worker。 |
+| `PUBLIC_BACKGROUND_LETTERS_ENABLED` | true | 关闭新许可，仍可撤销、收件和清除。还要单独停掉已运行的 worker。 |
 | `PUBLIC_HEIM_CIRCLE_V1` | true | 账号服务开启时，只允许本人的 [费用回执查回](heim-circle.md)，不读正文或未读数。 |
 | `PUBLIC_HEIM_AUTO_V1` | true | 关闭新增自动授权和自动执行，保留撤销、核对与历史回执。 |
-| `PUBLIC_HEIM_AUTO_WORKER_V1` | false | 关闭海姆托管，还要单独停进程和自动重启，核对已派发的任务。 |
+| `PUBLIC_HEIM_AUTO_WORKER_V1` | true | 关闭海姆托管，还要单独停进程和自动重启，核对已派发的任务。 |
 | `PUBLIC_WEATHER_V1` | true | 关闭自选城市实时天气。未选城市仍可使用模拟场景。打开后也要等 `PUBLIC_HEIM_AUTO_V1` 打开才起作用。 |
 | `PUBLIC_WORLD_CIRCLE_V1` | true | 不注册 [世界圈](world-circle.md) 接口，独立于海姆圈。 |
 | `PUBLIC_WORLD_DIRECT_V1` | true | 关闭站内直发和站长入口。只有原有词表与私有审核体系完整就绪时旧模式才允许正式发言。 |
@@ -45,7 +45,11 @@ python ops/letter_worker/launch.py --validate
 
 图文聊天从原 JSON 聊天路径查回。图片验证从 `/public/v2/chat/image/check` 查回。两者都使用原主体、原 UUID 和 `X-Snow-Recovery-Only: 1`，不重传图片。详见[识图与计费](chat-images.md)。不确定的结果只凭原回执或账单核对。
 
-后台来信同时要求账号、场景、主动消息、API 开关、独立 worker 在线和用户确认费用。仓库中的 [worker 配置](../../ops/letter_worker/candidate.toml) 关闭调度和 APNs。应用启动不会拉起 worker。本版本隔离库完成 0030 后，按[进程说明](../../ops/letter_worker/README.md)单独校验并显式启用。空库演练不得装入真实线路、许可或设备。停用时先停止新许可，关闭 worker 自动重启，再终止对应进程并等待在途请求收尾。确认在线标记失效、核对未知结果后才回退应用。
+后台来信和海姆圈后台托管的个人开关均默认关闭。两项服务各自要求有效登录、账号托管线路、对应独立进程的有效心跳和本人单独确认费用。后台来信还依赖场景和主动消息。开启服务或收到心跳不会代替个人授权。启用进程前先核对既有授权、待处理任务和费用结果未明的请求。
+
+应用启动不会拉起后台进程。[来信样例](../../ops/letter_worker/candidate.toml) 关闭调度和 APNs。[双进程模板](../../ops/hosted_210/compose.hosted.yml) 保留 `--check`，预检通过即退出，不会写入心跳。在同一隔离库完成 0030 后，按[来信进程说明](../../ops/letter_worker/README.md)和[双进程预演](hosted-rehearsal.md)分别核对配置。海姆托管与 API 的天气开关须一致，天气预检需计入这两个进程。空库演练不得装入真实线路、许可或设备。
+
+停用时先停止新许可，关闭对应进程的自动重启，再终止进程并等待在途请求收尾。确认在线标记失效、核对未知结果后才回退应用。即使版本号相同，切换候选提交或开关也须重新验收，不能复用原验收回执。
 
 ## 数据库和回退
 

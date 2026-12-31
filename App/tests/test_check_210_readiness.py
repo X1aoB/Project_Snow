@@ -77,6 +77,9 @@ def test_default_has_no_ambient_input_and_no_side_effects(monkeypatch, capsys):
     assert report["candidate_switches"]["PUBLIC_HEIM_CIRCLE_V1"]
     assert report["candidate_switches"]["PUBLIC_WORLD_CIRCLE_V1"]
     assert report["candidate_switches"][check.DIRECT]
+    assert report["candidate_switches"]["PUBLIC_BACKGROUND_LETTERS_ENABLED"] is True
+    assert report["candidate_switches"]["PUBLIC_HEIM_AUTO_WORKER_V1"] is True
+    assert not report["letter_apns_configured"]
     assert set(report["features"]) == set(check.FEATURES)
     assert all(row["missing"] and row["manual_checks"] for row in report["features"].values())
     assert "letter_worker.enabled" in report["features"]["letters"]["missing"]
@@ -93,9 +96,15 @@ def test_owner_mode_does_not_open_filter_or_depend_on_mail_or_private_admin(tmp_
     inventory = _write(tmp_path / "direct.json", plan)
     monkeypatch.setattr(check, "_filter", lambda *_: pytest.fail("direct mode must not read the filter"))
     result = check.report(inventory=inventory)["features"]
-    for key in ("world", "heim_auto", "weather"):
+    for key in ("world", "heim_auto"):
         assert result[key]["missing"] == [] and result[key]["manual_checks"]
     assert "world_mail" not in result and result["heim_worker"]["missing"]
+    assert "weather.process_count_missing_or_low" in result["weather"]["missing"]
+    plan["heim_worker"] = [key for key in _plan("a" * 64)["heim_worker"] if key != check.FILTER]
+    plan["weather_processes"] = 2
+    result = check.report(inventory=_write(inventory, plan))["features"]
+    for key in ("heim_worker", "weather"):
+        assert result[key]["missing"] == [] and result[key]["manual_checks"]
     unused = tmp_path / "must-not-open"
     assert check.report(inventory=inventory, world_filter=unused)["features"]["world"]["missing"] == [
         "world.unexpected_filter_configuration"]
@@ -152,7 +161,8 @@ def test_heim_foreground_is_independent_from_hosting_weather_letters_and_forum(t
     plan["api"].remove("PUBLIC_WORLD_FILTER_PATH")
     plan.pop("filter_sha256")
     plan["switches"] = {"PUBLIC_HEIM_AUTO_V1": True, "PUBLIC_WEATHER_V1": False,
-                        "PUBLIC_WORLD_CIRCLE_V1": False}
+                        "PUBLIC_WORLD_CIRCLE_V1": False, "PUBLIC_BACKGROUND_LETTERS_ENABLED": False,
+                        "PUBLIC_HEIM_AUTO_WORKER_V1": False}
     result = check.report(inventory=_write(tmp_path / "partial.json", plan))["features"]
     assert result["heim_auto"]["missing"] == []
     assert "api.PUBLIC_HEIM_AUTO_WORKER_V1" in result["heim_worker"]["missing"]
