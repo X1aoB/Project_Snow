@@ -1,0 +1,146 @@
+#access {
+  box-sizing: border-box;
+  width: min(28rem, calc(100% - 2rem));
+  max-width: none;
+  max-height: min(90vh, 100% - 2rem);
+  max-height: min(90dvh, 100% - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #fff;
+  border-radius: 1.5rem;
+  color: #103760;
+  background: linear-gradient(145deg, #e6f6ff, #fff 55%);
+  text-align: left;
+  box-shadow: 0 1.5rem 6rem #07315b47;
+}
+#access::backdrop {
+  background: rgb(8 38 70 / 48%);
+  backdrop-filter: blur(5px);
+}
+#access .access-card {
+  position: relative;
+  padding: clamp(1.25rem, 6vw, 2rem);
+}
+#access .access-label {
+  margin: .25rem 2.25rem 1.125rem 0;
+  color: #0066ab;
+  font: 700 .875rem/1.5 system-ui, sans-serif;
+  letter-spacing: .05em;
+}
+#access h2 {
+  margin: 0 0 .625rem;
+  color: #103760;
+  font: 800 clamp(1.25rem, 5.8vw, 1.625rem)/1.35 system-ui, sans-serif;
+  letter-spacing: normal;
+  text-wrap: balance;
+}
+#access .access-status {
+  margin: 0;
+  color: #385c7e;
+  font: 500 1rem/1.75 system-ui, sans-serif;
+  text-wrap: balance;
+}
+#access button, #access a {
+  box-sizing: border-box;
+  border: 0;
+  font-family: inherit;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#access [data-close] {
+  position: absolute;
+  top: .875rem;
+  right: .875rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 50%;
+  background: #e2f2fe;
+  color: #103760;
+  font: 500 1.625rem/1 system-ui, sans-serif;
+}
+#access .access-actions > :is(button, a) {
+  display: block;
+  width: 100%;
+  margin: 1.5rem 0 0;
+  padding: .85rem 1rem;
+  min-height: 3rem;
+  color: white;
+  background: #0072be;
+  border-radius: 1rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 700;
+}
+#access .access-actions > :hover {
+  background: #005c9f;
+}
+#access [data-close]:hover {
+  background: #cbe9ff;
+}
+#access :focus-visible {
+  outline: 3px solid #103760;
+  outline-offset: 3px;
+}
+#access progress {
+  margin-top: 1rem;
+  width: 100%;
+  height: .875rem;
+  accent-color: #0077c8;
+}
+#access .devices { display: grid; gap: .7rem; margin-top: 1.15rem }
+#access .devices > button {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  padding: .8rem .9rem;
+  margin: 0;
+  text-align: left;
+  background: #f3f9ff;
+  color: #123e61;
+  border: 1px solid #cde6f8;
+}
+#access .devices .icon { width: 1.55rem; height: 1.55rem; color: #0878b9; flex: none }
+#access .devices > button::after {
+  content: "";
+  flex: none;
+  width: .45rem;
+  height: .45rem;
+  margin: 0 .25rem 0 auto;
+  border: solid currentColor;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+#access .devices small {
+  display: block;
+  color: #476681;
+  font-size: .8rem;
+  font-weight: 520;
+  margin-top: .2rem;
+}
+#access .devices button:is(:focus-visible,:hover) { background: #dfedfb; border-color: #79bce9 }
+#access .mac-builds > a + a { margin-top: .65rem }
+#access .mac-builds > button:not(.other-device) {
+  margin-top: .8rem;
+  background: #e2f2fe;
+  color: #005c9f;
+}
+#access .mac-builds > button:not(.other-device):hover { background: #cbe9ff }
+#access .access-actions .other-device {
+  background: transparent;
+  margin-top: .35rem;
+  color: #0065a6;
+}
+#access .access-actions .other-device:hover { background: #ecf6ff }
+@media (prefers-reduced-motion: no-preference) {
+  #access .devices button { transition: border-color .16s, background-color .16s }
+}
+@media (forced-colors: active) {
+  #access, #access button, #access a {
+    border: 1px solid ButtonText;
+  }
+}

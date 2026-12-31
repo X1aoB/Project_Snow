@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="欢迎回家，分析员！与 22 位角色聊天、见面和小聚，探索基地的每一个角落。">
+  <meta name="film-bvid" content="BV1zSUxzyEER">
+  <meta name="theme-color" content="#ecf8ff">
+  <title>小吉终端 2.1.0 · 欢迎回家，分析员！</title>
+  <link rel="icon" href="./media/xiaoji.png" type="image/png">
+  <link rel="stylesheet" href="./main.css">
+  <link rel="stylesheet" href="./access.css">
+  <script src="./main.js" defer></script>
+  <script src="./access.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m8 4 8 8-8 8"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="M12 0C13 8 16 11 24 12 16 13 13 16 12 24 11 16 8 13 0 12 8 11 11 8 12 0" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="wind" viewBox="0 0 24 24"><path d="M2 8h10a3 3 0 1 0-3-3M3 12h16a3 3 0 1 0-3-3M5 16h9a3 3 0 1 1-3 3"/></symbol>
+    <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
+    <symbol id="install" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="android" viewBox="0 0 30 30"><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M1 22a14 14 0 0 1 28 0zm6.6-5.3a1.45 1.45 0 1 0 2.9 0 1.45 1.45 0 1 0-2.9 0m11.9 0a1.45 1.45 0 1 0 2.9 0 1.45 1.45 0 1 0-2.9 0"/><path d="m6 4 4 7m14-7-4 7"/></symbol>
+    <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 9h5m10 0h5M2 15h5m10 0h5M7 12h10"/></symbol>
+  </svg>
+  <a class="skip" href="#play">跳至玩法介绍</a>
+  <header class="site-header">
+    <a class="brand" href="#home" aria-label="小吉终端首页">
+      <img src="./media/xiaoji.png" width="52" height="52" alt="">
+      <span>小吉终端<small lang="en">PROJECT SNOW</small></span>
+    </a>
+    <nav id="site-nav" aria-label="页内导航">
+      <a href="#home" aria-current="location">首页</a>
+      <a href="#gallery">玩法与画面</a>
+      <a href="#guide">常见问题</a>
+      <button type="button" id="jump-author" hidden>关于作者</button>
+    </nav>
+    <div class="utility">
+      <button type="button" id="motion-toggle" hidden aria-pressed="false" aria-label="开启动效" title="开启动效">
+        <svg class="icon" aria-hidden="true"><use href="#wind"/></svg>
+      </button>
+      <button type="button" id="nav-toggle" hidden aria-controls="site-nav" aria-expanded="false" aria-label="打开导航">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6h20M2 12h20M2 18h20"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="home" aria-labelledby="name">
+      <img class="landscape" src="./media/summit.webp" width="1672" height="941" alt="" fetchpriority="high">
+      <div class="light" aria-hidden="true"></div>
+      <div class="air" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="hero-stage">
+        <div id="character-stage">
+          <img class="mia" data-stage-still src="./media/mia.webp" width="620" height="1024" fetchpriority="high" alt="角色立绘">
+        </div>
+        <aside id="trailer-slot" aria-label="宣传片">
+          <svg class="icon" aria-hidden="true"><use href="#film"/></svg>
+          <span><b>2.0.0 宣传片</b><small>请用浏览器访问</small><small>snow.xiaob.dev/official/#trailer</small></span>
+        </aside>
+      </div>
+      <div class="invitation">
+        <div class="version"><span>2.1.0</span> AI 角色互动</div>
+        <h1 id="name">
+          <span class="sr">小吉终端</span>
+          <svg class="logotype" aria-hidden="true" viewBox="0 0 599 169" fill="currentColor">
+            <g transform="translate(32 13) skewX(-10)">
+              <!-- 小 -->
+              <path d="M55 1h26v118l-12 13H34l-7-23h28ZM19 25h24l-8 48L20 99h-25L11 67ZM92 25h24l9 39 15 32h-27L101 69Z"/>
+              <!-- 吉 -->
+              <path d="M186 1h26v14h52v20h-52v13h45v19H142V48h44V35h-53V15h53Z"/>
+              <path fill-rule="evenodd" d="M144 75h111v56H144Zm23 19v17h65V94Z"/>
+              <!-- 终 -->
+              <g fill="#0078c2">
+                <path d="M289 1h24l-23 37h9l8-12h23l-34 53 21-4v19l-49 10V83l18-27-19 3V41Zm-21 112 47-10v19l-47 11Z"/>
+                <path d="M345 1h23l-5 10h36v19l-22 28 31 12v22l-49-20-43 21V71l25-12-11-10h-13v-2Zm6 29-6 8 13 11 16-19Z" fill-rule="evenodd"/>
+                <path d="m340 82 43 10v18l-43-10Zm-18 23 72 13v17l-72-12Z"/>
+                <!-- 端 -->
+                <path d="M429 3h20l4 19h15v19h-55V22h20Zm-15 45h17l5 54 5-1 7-53h18l-8 50 9-2v20l-56 14v-21l9-2Z"/>
+                <path d="M474 7h18v23h8V1h20v29h8V7h18v41h-72Zm-3 48h78v18h-32l-3 8h33v51h-15V98h-6v32h-13V98h-6v32h-13V98h-6v34h-15V81h21l3-8h-26Z"/>
+              </g>
+              <path d="M-4 142h347l-16 4H-4Z" fill="#2b9ee0"/>
+              <path d="m548 118 18-14-4 27h-14Z" fill="#ffab22"/>
+            </g>
+            <path d="M586 1q0 17 13 19-14 0-19 18 0-16-14-18 14-1 20-19" fill="#ffac21"/>
+          </svg>
+        </h1>
+        <p class="slogan">欢迎回家，<em>分析员！</em></p>
+        <p class="summary">和 22 位角色发消息、面对面聊天，<br class="narrow-only">也可以约一场小聚。</p>
+        <div class="actions">
+          <button class="entry web" type="button" data-web disabled>
+            <svg class="icon" aria-hidden="true"><use href="#screen"/></svg>
+            <span>网页在线游玩<small>浏览器直接进入</small></span>
+            <svg class="icon go" aria-hidden="true"><use href="#chevron"/></svg>
+          </button>
+          <button class="entry apk" type="button" data-android data-platforms disabled>
+            <svg class="icon" aria-hidden="true"><use href="#install"/></svg>
+            <span>下载与安装<small>安卓 · iOS · 电脑</small></span>
+            <svg class="icon go" aria-hidden="true"><use href="#chevron"/></svg>
+          </button>
+        </div>
+        <noscript><p>请启用 JavaScript 后进入终端或下载安装包。</p></noscript>
+      </div>
+      <a class="explore" href="#play">
+        <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> 探索基地
+      </a>
+      <div class="snowdrift" aria-hidden="true"></div>
+    </section>
+
+    <section id="play" class="area" aria-labelledby="play-title">
+      <div class="wrap">
+        <h2 id="play-title" class="sr">玩法与画面</h2>
+        <div id="gallery" class="album entrance" role="region" aria-label="终端画面" aria-roledescription="轮播图" data-rotation="off">
+          <template id="gallery-slides">
+            <div data-slide="web-home" data-chapter="通讯器" data-source="网页端" data-alt="小吉头像和里芙的生日提醒" data-summary="点小吉头像看教程。今天谁过生日？点「说生日快乐」送上祝福。">终端首页</div>
+            <div data-slide="android-home" data-chapter="通讯器" data-source="手机端" data-alt="手机首页的生日卡片与底部消息入口" data-summary="从底栏「消息」打开通讯器，选一位伙伴，聊聊今天的安排。">手机首页</div>
+            <div data-slide="android-chat" data-from="android-home" data-before="消息入口" data-extended data-chapter="通讯器" data-source="手机端" data-alt="手机通讯器中的单人对话" data-summary="选中芬妮，问问她在哪儿看日落。点「去见她」，面对面接着聊。">单人聊天</div>
+            <div data-slide="android-group" data-extended data-chapter="通讯器" data-source="手机端" data-alt="手机通讯器的群聊界面" data-summary="用 @ 请一位伙伴出主意。大家都想去？点「发起小聚」约个地点。">群聊</div>
+            <div data-slide="web-face" data-extended data-chapter="见面与小聚" data-source="网页端" data-alt="黄昏的观景区，和里芙面对面聊起刚才的日落" data-summary="在观景区遇到里芙，顺着她的话追问。点「记入手账」留住这一刻。">面对面</div>
+            <div data-slide="web-gathering" data-extended data-chapter="见面与小聚" data-source="网页端" data-alt="在观景区与里芙、芬妮和米娅小聚" data-summary="约几位伙伴一起看日落。点「对她说」指定谁先接话，听听大家的回答。">小聚</div>
+            <div data-slide="web-poll" data-from="web-gathering" data-before="小聚现场" data-chapter="见面与小聚" data-source="网页端" data-alt="小聚里的票数合计和「接着聊」入口" data-summary="现在散场，还是等晚霞散了再走？投完票点「接着聊」，只分享合计票数。">匿名投票</div>
+            <div data-slide="android-wardrobe" data-chapter="见面与小聚" data-source="手机端" data-alt="手机衣橱中的装束预览" data-summary="打开「切换皮肤」，点不同衣装先试穿。选好后点「穿戴这套」。">衣橱</div>
+            <div data-slide="web-map" data-chapter="基地日常" data-source="网页端" data-alt="基地地图上的地点与找人入口" data-summary="想知道她在哪儿？点「找她们」，选中地点查看在场伙伴。">基地地图</div>
+            <div data-slide="web-scenery" data-from="web-map" data-before="基地地图" data-chapter="基地日常" data-source="网页端" data-alt="基地景色和时段选择器" data-summary="在地图切到「看风景」，选温泉，再切到夜晚，看看雪地里的灯光。">看风景</div>
+            <div data-slide="android-activities" data-chapter="基地日常" data-source="手机端" data-alt="基地日常中的「此刻的偶遇」与地点选择" data-summary="打开「基地日常」，左右滑动「此刻的偶遇」，选一处地点去见她。">偶遇</div>
+            <div data-slide="web-journal" data-extended data-chapter="基地日常" data-source="网页端" data-alt="活动手账中保存的经历" data-summary="打开本机「活动手账」，按地点找回那天的相遇，重读她说过的话。">活动手账</div>
+          </template>
+          <figure class="screen">
+            <div class="shot-frame">
+              <div class="flow-start" hidden>
+                <span class="flow-image"></span>
+                <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+              </div>
+              <button id="gallery-open" type="button" disabled aria-haspopup="dialog" aria-label="放大当前画面">
+                <img id="shot" src="./media/screens/web-home.webp" loading="eager" alt="小吉头像和里芙的生日提醒">
+              </button>
+              <div class="shot-detail" aria-hidden="true" hidden>
+                <span></span><canvas></canvas>
+              </div>
+              <div id="shot-feedback" class="image-feedback" role="status" hidden>
+                <strong>正在加载画面…</strong>
+                <p></p>
+                <div>
+                  <button type="button" data-image-retry>重新加载</button>
+                  <a href="#home">回到顶部</a>
+                </div>
+              </div>
+            </div>
+            <figcaption aria-live="off" aria-atomic="true">
+              <div class="shot-heading">
+                <small id="shot-source">通讯器 · 网页端</small>
+                <b id="shot-title">终端首页</b>
+              </div>
+              <p id="shot-summary">点小吉头像看教程。今天谁过生日？点「说生日快乐」送上祝福。</p>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="guide" class="area" aria-labelledby="guide-title">
+      <div class="wrap briefing entrance">
+        <div>
+          <div class="eyebrow"><span>02</span> 使用指南</div>
+          <h2 id="guide-title">常见问题</h2>
+        </div>
+        <div class="questions">
+          <details open>
+            <summary>第一次打开，从哪里开始聊天？</summary>
+            <p>在<a href="#home">首页</a>选「网页在线游玩」直接进入。在「下载与安装」里，选择 Android、Windows 或 macOS 下载安装包。iPhone 与 iPad 可以通过 Safari 添加到主屏幕。</p>
+            <p>进入终端，点问候旁的小吉头像，选「小吉教程」查看每个按钮怎么用。接通线路后，电脑从左侧列表选一位角色，手机点「消息」找她。想当面聊天，点首页的「去见她」。</p>
+          </details>
+          <details>
+            <summary>在 Mac 上怎么安装和更新？</summary>
+            <p>打开苹果菜单里的「关于本机」。如果「芯片」一栏写着 Apple，选 Apple 芯片版。如果「处理器」一栏写着 Intel，选 Intel 版。打开下载的 DMG，把小吉终端拖到「应用程序」。更新时从官网重新下载对应版本。</p>
+            <p>本版未经过 Apple 公证，macOS 可能会阻止首次打开。也可以用 Safari 进入网页端。使用 macOS Sonoma 14 或更新版本时，在终端首页选择「文件」→「添加到程序坞」即可。</p>
+          </details>
+          <details>
+            <summary>怎么接入模型？API 和聊天会产生哪些费用？</summary>
+            <p id="local-line-info" hidden>本机整合预览使用模拟线路，不用填真实 API Key，关闭预览后会清除临时体验记录。</p>
+            <p>在手机上用自己的 API Key 聊天，无需连接电脑。打开「我的 → 通讯线路」，选择与密钥对应的服务商，填入 Key，选好模型后接通。密钥只填在配置页，别发进聊天。</p>
+            <p>用兼容接口时，填服务商提供的基础地址。例如，服务商给的是 <code>https://api.example.com/v1</code>，就保留 <code>/v1</code>，不用加 <code>/chat/completions</code>。密钥和聊天内容会经过中转站，请只用你信任的服务。</p>
+            <p>先在「消息」里找一位伙伴聊一句，收到回复后再试群聊或小聚。</p>
+            <p>使用 Codex 订阅则需要电脑。功能开放后，把页面上的一次性代码粘贴到自己电脑的连接器里。别把代码发给别人。</p>
+            <p>在线聊天、主动消息、小游戏和「接着聊」都可能消耗额度，按所选线路计费。小聚超过 3 位角色或群聊超过 5 位角色时，一轮可能多次调用模型。可在「用量」查看消耗，在「聊天」设置中关闭主动消息。</p>
+          </details>
+          <details>
+            <summary>在哪里抽取角色声音？试听会消耗额度吗？</summary>
+            <p>在「角色声音」接入自己的阿里云百炼 API Key。选择列表中可用的角色，点「抽一个」，等审核完成后试听。喜欢这版声音，点「就是她了」。可抽取的角色以页面列表为准。</p>
+            <p>试听和合成新语音会消耗你自己的百炼额度，可在「用量」查看语音用量。回放本机已有的语音不会重复合成。不想自动朗读时，在「角色声音」关闭「自动合成语音」。</p>
+          </details>
+          <details>
+            <summary>小聚结束后还能回看吗？</summary>
+            <p>打开「基地日常」里的「小聚回忆」就能回看。已结束的小聚只供回顾，想一起继续聊，可以再次发起邀请。</p>
+          </details>
+          <details>
+            <summary>换设备前，怎样备份和检查同步？</summary>
+            <p>在「账号与记录」导出备份并妥善保管。登录并开启云端记录后，对话和角色手账可以同步。查看上次成功时间，核对账号后可点「现在同步」。基地日常的「活动手账」仅保存在本机。</p>
+            <p>在线对话会把相关内容交给所选服务处理。请勿发送密码和个人隐私。AI 回复可能出错，也可能偏离原作。</p>
+          </details>
+          <details>
+            <summary>iPhone 和 iPad 怎么添加到主屏幕？</summary>
+            <p>在 Safari 打开官网，点「网页在线游玩」。看到终端首页后，打开浏览器的「分享」菜单，选择「添加到主屏幕」。若出现「作为网页 App 打开」，请保持开启，再点「添加」。</p>
+            <p>以后可以直接从主屏幕打开。对话需要联网。换设备或清除网站数据前，请先导出记录或确认同步已完成。</p>
+          </details>
+          <details>
+            <summary>海姆圈和世界圈里谁能看见我？</summary>
+            <p>海姆圈里只有你和角色。你的帖子保留 30 天，角色动态未收藏保留 7 天。收藏后可在收藏中长期查看。自动互动需要另行确认，免打扰期间也可能计费。</p>
+            <p>世界圈是登录玩家的公共文字广场，角色不会参与。帖子保留 30 天，发布后直接公开。遇到问题可以屏蔽或举报，举报与申诉只在终端内处理。</p>
+          </details>
+          <details>
+            <summary>Android 版在哪里更新？需要什么权限？</summary>
+            <p>在 App 的「我的」里打开「手机通知与来信」（旧版叫「手机通知与应用更新」），选择「检查应用更新」。如果已经从官网下载了新版安装包，也可选「从手机文件更新」。</p>
+            <p>应用会核对安装包与签名。更新需要系统确认，若提示安装许可，请核对来源后再决定是否允许。通知权限用于提醒，可在系统设置里管理。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="authors area" aria-labelledby="author-title">
+      <div class="wrap entrance">
+        <div class="eyebrow"><span>03</span> 关于作者</div>
+        <h2 id="author-title" tabindex="-1">小B</h2>
+        <p id="profile-note">选中下方地址即可复制，用浏览器打开。</p>
+        <ul class="author-links">
+          <li><span data-profile><b>小B的开发小站</b><span>https://xiaob.dev/</span></span></li>
+          <li><span data-profile><b>哔哩哔哩</b><span>https://space.bilibili.com/91372056</span></span></li>
+          <li><span data-profile><b>GitHub</b><span>https://github.com/X1aoB</span></span></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <a href="#home" class="back">回到顶部 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <b>小吉终端　2.1.0</b>
+      <p>本作是基于《尘白禁区》公开 Wiki 资料的非官方、非商业同人项目，与游戏官方无隶属关系。<br>相关角色及原作素材的权利归各自权利人所有。</p>
+    </div>
+  </footer>
+
+  <dialog id="film-player" aria-labelledby="film-title">
+    <div class="film-bar">
+      <h2 id="film-title">小吉终端 <span>2.0.0</span></h2>
+      <select aria-label="清晰度">
+        <option value="720p">720p</option>
+        <option value="1080p">1080p</option>
+      </select>
+      <button type="button" aria-label="关闭宣传片" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div class="film-frame"></div>
+    <div class="film-status" hidden>
+      <span role="status"></span><button type="button">重试</button>
+    </div>
+  </dialog>
+  <dialog id="access" aria-labelledby="access-title"></dialog>
+  <dialog id="viewer" aria-labelledby="large-label">
+    <div class="viewer-bar">
+      <p id="large-label" aria-live="polite"></p>
+      <button type="button" data-close aria-label="关闭大图" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div class="preview">
+      <div class="large-frame">
+        <img id="large-shot" alt="">
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

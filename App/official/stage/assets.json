@@ -1,0 +1,44 @@
+{
+  "files": [
+    {
+      "path": "site/media/stage/controller.mjs",
+      "bytes": 112315,
+      "sha256": "c8f42f87f9547cc088dcadef8d9e33f719cc34b3852ae5c5ae66c3591e750581"
+    },
+    {
+      "path": "site/media/stage/fenny.json",
+      "bytes": 567803,
+      "sha256": "0dffb1d3aa52c6032bf181527e93e369ca672dfcc0e4ac7b9f4240f500459d8d"
+    },
+    {
+      "path": "site/media/stage/fenny.webp",
+      "bytes": 673956,
+      "sha256": "29312917d76db69e1586b89a0a695360e19a26a4194d3e1777bd453e4c33fcf3"
+    },
+    {
+      "path": "site/media/stage/mia.json",
+      "bytes": 1069062,
+      "sha256": "9ade984449eda692fadc9ef320adff43a138c2bf3741959c8541f84186a42faf"
+    },
+    {
+      "path": "site/media/stage/mia.webp",
+      "bytes": 687362,
+      "sha256": "ac181b1b8a32b65afddfe9f003b9ff193d7622ab0485bae571764543f1cbafcf"
+    },
+    {
+      "path": "site/media/stage/spine-webgl-3.8.95.mjs",
+      "bytes": 421829,
+      "sha256": "e0569c3886a964d5783067a34a70b1987cfd52828f9d89b76032226a57ca9219"
+    },
+    {
+      "path": "site/media/stage/tess.json",
+      "bytes": 575143,
+      "sha256": "786949a7f4e3e6735e1a748e9808dd51ff575d2e460cfb7139d5e885b27afce2"
+    },
+    {
+      "path": "site/media/stage/tess.webp",
+      "bytes": 618808,
+      "sha256": "4a1b51a5eb631ae35a941df4ee6eb0d6fff16ee8b34efd66233bf82a3409ddee"
+    }
+  ]
+}
