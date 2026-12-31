@@ -1,0 +1,20 @@
+{
+  "sourceSHA256": "849d9093c45adc7a1df47556cbde8b23e33b80bfa4b4da661a8293439631641a",
+  "files": [
+    {
+      "path": "site/media/film/1080p.mp4",
+      "bytes": 104593441,
+      "sha256": "9fa43ffbc1df1a9482fc3ee001b68b53424ae1656ac9fc20e17ebbcaacc64e51"
+    },
+    {
+      "path": "site/media/film/720p.mp4",
+      "bytes": 48062092,
+      "sha256": "6c7aa0a0336d9e65d5d67c231acc18a676d05534ccceeadf0dd38710708e7ce9"
+    },
+    {
+      "path": "site/media/film/poster.webp",
+      "bytes": 73542,
+      "sha256": "95bbf9bde6f14116e679026af5b7046c1362ec9f6a3bfb810c942befd2b75bc8"
+    }
+  ]
+}

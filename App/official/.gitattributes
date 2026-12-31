@@ -1,0 +1,12 @@
+# Reviewed static bytes must match on Windows, Linux and archive exports.
+site/*.css text eol=lf
+site/*.html text eol=lf
+site/*.js text eol=lf
+site/media/**/*.png binary
+site/media/**/*.webp binary
+site.sha256 text eol=lf
+full-site.sha256 text eol=lf
+stage/assets.json text eol=lf
+film/* text eol=lf
+preview/*.mjs text eol=lf
+preview/*.cmd text eol=crlf
