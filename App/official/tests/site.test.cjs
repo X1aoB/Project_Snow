@@ -102,7 +102,22 @@ test('exact private mount, no binaries beyond the approved still images', () => 
   }
 });
 
-test('archived storyboard remains an offline 12-shot, 75-second draft with no embedded music', async t => {
+// The public source export contains only the film inventory. The private
+// editorial archive has its own offline layout and timing tests.
+if (files(join(dir, 'film')).length === 1) {
+  test('published film inventory matches the reviewed release and excludes private drafts', () => {
+    assert.deepEqual(files(join(dir, 'film')), ['assets.json']);
+    const { files: media } = JSON.parse(readFileSync(join(dir, 'film', 'assets.json'), 'utf8'));
+    assert.deepEqual(media.map(item => item.path), [
+      'site/media/film/1080p.mp4', 'site/media/film/720p.mp4', 'site/media/film/poster.webp',
+    ]);
+    const pins = readFileSync(join(dir, 'full-site.sha256'), 'utf8').trimEnd().split(/\r?\n/);
+    assert.deepEqual(pins.filter(line => line.includes('  site/media/film/')),
+      media.map(item => item.sha256 + '  ' + item.path));
+    assert.ok(media.every(item => Number.isSafeInteger(item.bytes) && item.bytes > 0 && /^[a-f0-9]{64}$/.test(item.sha256)));
+    assert.ok(!pins.some(line => /\.(md|txt|cmd)$/i.test(line)));
+  });
+} else test('archived storyboard remains an offline 12-shot, 75-second draft with no embedded music', async t => {
   const film = join(dir, 'film');
   const pick = ending => join(film, files(film).find(name => name.endsWith(ending)));
   const md = readFileSync(pick('.md'), 'utf8');
