@@ -60,6 +60,20 @@ class BackgroundFixture(HostedFixture):
 
 
 class BackgroundTests(BackgroundFixture):
+    async def test_phone_replacement_requires_a_current_cost_confirmation_and_commits_together(self):
+        old = await self.approve()
+        consent = dict(await self.consent(), replace_phone_ticket=True)
+        denied = await self.client.post(PATH, headers=self.headers, json={**consent, "accepted_cost_notice": False})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(await self.status(), old)
+        self.assertFalse((await self.status_v2())["enabled"])
+        issued = await self.client.post(PATH, headers=self.headers, json=consent)
+        self.assertEqual(issued.status_code, 200)
+        self.assertFalse((await self.status())["enabled"])
+        self.assertTrue((await self.status_v2())["enabled"])
+        self.assertEqual((await self.send(self.body(old))).status_code, 403)
+        self.model.assert_not_awaited()
+
     async def test_disabled_or_missing_worker_blocks_confirmation_but_preserves_stop(self):
         pending = await self.consent()
         self.running = False

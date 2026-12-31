@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ..accounts.hosted_letters import locked, require_session
 from ..accounts.routes import DOCUMENTS, problem
-from ..accounts.store import DAY_MS
+from ..accounts.store import DAY_MS, hosted_line
 from ..hosted_letters import _put, _read, _utc
 from ..public_security import PublicSecurityError
 from ..public_subscription import PROVIDER as SUBSCRIPTION
@@ -94,17 +94,25 @@ def line_binding(payload):
 
 
 def _hosted(feed, session_id):
-    return feed.query("""SELECT l.line_id,l.provider,l.model,l.expires_ms,c.accepted_ms FROM acct_line l
-        JOIN acct_consent c ON c.account_id=l.account_id
-        JOIN acct_session s ON s.account_id=l.account_id
-        WHERE l.account_id=:a AND l.expires_ms>:now AND s.session_id=:session AND s.expires_ms>:now
-        AND c.document='key_hosting' AND c.version=:version AND c.withdrawn_ms IS NULL""" + locked(feed.db),
-        now=feed.now, session=session_id, version=DOCUMENTS["key_hosting"]).first()
+    line, reason = hosted_line(feed.db, feed.account, session_id, feed.now, DOCUMENTS["key_hosting"])
+    if line and not line["model"]:
+        return None, "line_model_required"
+    return line, reason
 
 
 def _scope(feed, grant):
-    return _hash(NOTICE, feed.account, feed.session.session_id, grant["grant_id"],
-                 grant["tier"], grant.get("budget_id", ""))
+    scope = (NOTICE, feed.account, feed.session.session_id, grant["grant_id"],
+             grant["tier"], grant.get("budget_id", ""))
+    if not grant["enabled"]:
+        # A fee dialog opened before a hosting renewal or a model selection
+        # cannot turn that separate action into permission to start billing.
+        line = feed.query("""SELECT l.line_id,l.provider,l.model,c.accepted_ms FROM acct_line l
+            LEFT JOIN acct_consent c ON c.account_id=l.account_id AND c.document='key_hosting'
+                AND c.version=:version AND c.withdrawn_ms IS NULL
+            WHERE l.account_id=:a""", version=DOCUMENTS["key_hosting"]).first()
+        if line:
+            return _hash(*scope, *line)
+    return _hash(*scope)
 
 
 def nonce(feed, grant, settings):
@@ -180,11 +188,11 @@ def current(feed, settings):
     if not login:
         return stop(feed, grant, "line_expired")
     if grant["hosted"]:
-        line = _hosted(feed, grant["session_id"])
-        if not line:
-            return stop(feed, grant, "line_expired")
+        line, reason = _hosted(feed, grant["session_id"])
+        if reason:
+            return stop(feed, grant, reason)
         if (grant["line_id"], grant["provider"], grant["model"], grant["accepted_ms"]) != (
-                line.line_id, line.provider, line.model, line.accepted_ms):
+                line["line_id"], line["provider"], line["model"], line["accepted_ms"]):
             return stop(feed, grant, CHANGED)
     return grant
 
@@ -224,13 +232,14 @@ def enable(feed, settings, accounts, payload, expires_ms):
     hosted = payload.credential.startswith("acct1.")
     session = feed.session.session_id
     if hosted:
-        line = _hosted(feed, session)
-        if (not line or not line.model or line.provider == SUBSCRIPTION
-                or payload.credential != "acct1." + line.line_id
-                or (line.provider, line.model) != (payload.provider, payload.model)):
-            raise problem("line_expired", 409)
-        grant.update(line_id=line.line_id, accepted_ms=line.accepted_ms)
-        expires_ms = min(expires_ms, line.expires_ms)
+        line, reason = _hosted(feed, session)
+        if reason:
+            raise problem(reason, 409)
+        if (line["provider"] == SUBSCRIPTION or payload.credential != "acct1." + line["line_id"]
+                or (line["provider"], line["model"]) != (payload.provider, payload.model)):
+            raise problem(CHANGED, 409)
+        grant.update(line_id=line["line_id"], accepted_ms=line["accepted_ms"])
+        expires_ms = min(expires_ms, line["expires_ms"])
     if payload.background and (not hosted or not available(feed, settings, accounts)):
         raise problem("heim_auto_worker_unavailable", 503)
     if expires_ms <= feed.now:
