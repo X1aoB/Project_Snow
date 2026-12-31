@@ -9,10 +9,18 @@ const check = (condition, reason = "invalid_response") => { if (!condition) thro
 const seq = n => Number.isSafeInteger(n) && n >= 0;
 const disabled = () => ({ known: false, enabled: false, available: false, canStart: false, expires: 0 });
 
+// APK 12 can use the account inbox over HTTPS but cannot signal a native
+// account notification. Its own short phone ticket must not run alongside it.
+function legacyPhone(host) {
+  return !!(host.phoneLetters && window.SnowPhone?.letterWorker === false &&
+    window.SnowPhone.accountLetters !== true && typeof window.SnowPhone.letterAllowed === "function");
+}
+
 export function backgroundProtocol(host) {
   const config = host.state.config, feature = config?.proactive_messages?.letters?.background;
   return !!(config?.accounts?.enabled && feature?.notice_version === NOTICE && !config.offline_preview &&
-    !config.local_connected && !config.simulated_review && (!host.phoneLetters || window.SnowPhone?.accountLetters === true));
+    !config.local_connected && !config.simulated_review && (!host.phoneLetters || window.SnowPhone?.accountLetters === true ||
+      feature.enabled === true && legacyPhone(host)));
 }
 
 // Already paid, independently delivered account mail. A receipt can arrive
@@ -172,10 +180,13 @@ export function accountLetters(host, { owner, bridge, commit, idle }) {
       if (info.enabled) return true;
       check(info.available, "worker_unavailable");
       check(info.canStart && typeof access.nonce === "string", "line_expired");
-      if (!await confirm({ provider, model })) return false;
+      const replaceTicket = legacyPhone(host);
+      if (!await confirm({ provider, model, replaceTicket })) return false;
       check(canConfirm(), "record_session_changed");
+      check(replaceTicket === legacyPhone(host), "record_session_changed");
       sent = true;
       const result = await settings(who, clock, "", { provider, model, credential, nonce: access.nonce,
+        ...(replaceTicket ? { replace_phone_ticket: true } : {}),
         reasoning_effort: null, notice_version: NOTICE, accepted_cost_notice: true });
       check(current(), "record_session_changed");
       check(result?.enabled === true && result.provider === provider && result.model === model);

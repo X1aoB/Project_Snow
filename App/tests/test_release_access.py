@@ -1,4 +1,5 @@
 """Public and restricted audiences on the real isolated gateway, using synthetic files."""
+from base64 import b64encode
 from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
@@ -10,6 +11,7 @@ import pytest
 
 from ops import owner_access, release_access, smoke_audience
 from ops.release_access import APK, FILMS, FORMAL_APK, LAST_APK, OLD_APK, POSTER, Audience, render
+from scripts.fingerprint_public_frontend import ANDROID_LETTER_FALLBACK
 from scripts.open_owner_console import COOKIE
 from tests.test_owner_deployment import APP, FIXTURE, HOST, SAMPLE, gateway, request
 from tests.test_private_routes import MIME, SITE, SITE_CSP
@@ -113,6 +115,44 @@ def document(handler):
     handler.end_headers()
     if handler.command != "HEAD" and status not in (204, 304):
         handler.wfile.write(b"<title>synthetic</title>")
+
+
+def test_android_recovery_is_bound_to_one_boot_script_and_a_public_installer_seal(fixtures):
+    pin = "sha256-" + b64encode(sha256(ANDROID_LETTER_FALLBACK.encode()).digest()).decode()
+    assert pin == release_access.ANDROID_LETTER_HASH
+    old = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=True, installers_210=True)
+    new = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=True, installers_210=True,
+                 android_letters=True)
+    assert smoke_audience.identify(old) == smoke_audience.identify(new) == "public"
+    assert new["access.caddy"].endswith(old["access.caddy"])
+    assert {k for k in new if old[k] != new[k]} == {"access.caddy", "sealed.json"}
+    for audience, enabled in [(Audience.RESTRICTED, True), (Audience.PUBLIC, False)]:
+        with pytest.raises(ValueError, match="Android letter"):
+            render(APP / "infra", FIXTURE, SAMPLE, audience=audience, formal=True, installers_210=enabled,
+                   android_letters=True)
+
+
+def test_android_boot_hash_only_on_app_html_never_api_downloads_or_errors(tmp_path, fixtures):
+    files = render(APP / "infra", FIXTURE, SAMPLE, audience=Audience.PUBLIC, formal=True, installers_210=True,
+                   android_letters=True)
+    base, = [line.strip().split('"')[1] for line in files["Caddyfile"].decode().splitlines()
+             if line.strip().startswith("Content-Security-Policy ")]
+    allowed = release_access.android_letter_policy(files["Caddyfile"])
+    assert allowed.replace(" '" + release_access.ANDROID_LETTER_HASH + "'", "") == base
+    documents = ("/", "/index.html")
+    other = ("/privacy/", "/public/v1/config", "/app.0123456789abcdef.js")
+    with gateway(tmp_path, rendered=files, responses=dict.fromkeys(documents + other, document)) as (port, _):
+        for path in documents + other:
+            for method in ("GET", "HEAD"):
+                for mime, code in (("text/html", 200), ("text/html; charset=utf-8", 200),
+                                   ("application/json", 200), ("text/html", 503)):
+                    status, headers, _ = fetch(port, path, method=method,
+                                                **{"Test-Type": mime, "Test-Status": str(code)})
+                    assert status == code
+                    actual = path in documents and mime.startswith("text/html") and code == 200
+                    assert headers.get_all("Content-Security-Policy") == [allowed if actual else base]
+                    indexable = path in ("/", "/privacy/") and code == 200 and mime.startswith("text/html")
+                    assert headers.get_all("X-Robots-Tag") == (None if indexable else NOINDEX)
 
 
 @pytest.mark.parametrize("audience", list(Audience))

@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import text
 
 from backend.snow_app.accounts.keys import KeyRing
+from backend.snow_app.accounts.routes import DOCUMENTS
 from backend.snow_app.accounts.store import DAY_MS
 from backend.snow_app.heim_circle import auto_grants as grants
 from backend.snow_app.heim_circle import auto_queue as queue
@@ -97,6 +98,114 @@ class AutoTests(HostedFixture):
 
     async def tick(self, **changes):
         return await self.send("auto/tick", **(self.route | changes))
+
+    def previous_hosting(self):
+        # Simulate an upgraded account with its original, still-live hosting consent.
+        with self.accounts._begin() as db:
+            db.execute(text("""UPDATE acct_consent SET version='2026-12-08'
+                WHERE account_id=:a AND document='key_hosting'"""), {"a": self.owner.account_id})
+        return {**self.route, "expected_model": self.route["model"],
+                "accepted_key_hosting": DOCUMENTS["key_hosting"], "confirmed": True}
+
+    async def hosting(self, body, status=200, **headers):
+        reply = await self.client.post("/public/v2/account/line/hosting", json=body,
+                                       headers={**self.headers, **headers})
+        self.assertEqual(reply.status_code, status)
+        if status != 200:
+            return reply.json()["detail"]["code"]
+        self.assertEqual(set(reply.json()), {"line", "accepted_key_hosting"})
+        self.assertEqual(reply.json()["accepted_key_hosting"], DOCUMENTS["key_hosting"])
+        return reply.json()["line"]
+
+    async def test_renew_hosting_does_not_enable_or_duplicate_paid_work(self):
+        body = self.previous_hosting()
+        owner = self.owner.account_id
+        before = (await self.client.get("/public/v2/account")).json()
+        self.assertFalse(before["accepted"]["key_hosting"])
+        self.assertEqual(before["line"]["credential"], self.line)
+        old = await self.consent()
+        self.assertEqual(await self.send("auto/enable", 409, **old), "key_hosting_required")
+        prior = self.accounts.consents(owner)
+        renewed = await asyncio.gather(self.hosting(body), self.hosting(body))
+        self.assertTrue(all(line == before["line"] for line in renewed))
+        prior["key_hosting"].add(DOCUMENTS["key_hosting"])
+        self.assertEqual(self.accounts.consents(owner), prior)
+        self.assertFalse((await self.send("auto/status"))["enabled"])
+        self.assertFalse(self.tasks())
+        self.assertEqual(await self.send("auto/enable", 409, **old), "heim_auto_consent_changed")
+        await self.send("auto/enable", 422, **await self.consent(accepted_cost_notice=False))
+        self.assertTrue((await self.enable())["enabled"])
+        grant, tasks = self.tx(grants.load), self.tasks()
+        self.clock.pass_time(seconds=1)
+        self.assertTrue(await self.hosting(body) == before["line"])
+        self.assertEqual(self.tx(grants.load), grant)
+        self.assertEqual(self.tasks(), tasks)
+        self.assertFalse((await self.send("auto/usage"))["items"])
+        self.paid.assert_not_awaited()
+        self.weather.assert_not_awaited()
+
+    async def test_renew_hosting_binds_exact_owner_session_line_model_and_document(self):
+        body = self.previous_hosting()
+        owner = self.owner.account_id
+        before = self.accounts.line(owner)
+        for bad in ({"confirmed": False}, {"confirmed": "true"}, {"accepted_key_hosting": "2026-12-08"},
+                    {"accepted_cost_notice": True}, {"accepted": DOCUMENTS}, {"credential": "not-a-handle"}):
+            await self.hosting(body | bad, 422)
+        for bad in ({"model": "different"}, {"expected_model": "different"},
+                    {"credential": "acct1." + str(uuid4())}, {"provider": "forged"}):
+            await self.hosting(body | bad, 409)
+        self.assertEqual(await self.hosting(body, 409, **{"X-Snow-Record-Session": "stale"}),
+                         "record_session_changed")
+        await self.hosting(body, 422, **{"X-Snow-Recovery-Only": "1"})
+        self.switch(sign_up(self.accounts, "other-hosting@example.test"))
+        await self.hosting(body, 409)
+        self.switch(self.owner)
+        self.assertEqual(self.accounts.line(owner), before)
+        self.assertNotIn(DOCUMENTS["key_hosting"], self.accounts.consents(owner)["key_hosting"])
+        self.connect()
+        self.assertEqual(await self.hosting(body, 409), "heim_auto_line_changed")
+        self.assertNotIn(DOCUMENTS["key_hosting"], self.accounts.consents(owner)["key_hosting"])
+        self.paid.assert_not_awaited()
+
+    async def test_renew_hosting_only_fills_an_explicitly_empty_model(self):
+        body = self.previous_hosting()
+        owner = self.owner.account_id
+        self.accounts.choose_model(owner, "")
+        self.assertEqual(await self.send("auto/enable", 409, **await self.consent()), "line_model_required")
+        await self.hosting(body, 409)
+        body["expected_model"] = ""
+        self.assertEqual(await self.hosting(body | {"model": ""}, 409), "line_model_required")
+        for bad in ("synthetic-tts", " model", "x" * 161, "a\nb"):
+            await self.hosting(body | {"model": bad}, 422)
+        self.assertEqual(self.accounts.line(owner)["model"], "")
+        self.assertNotIn(DOCUMENTS["key_hosting"], self.accounts.consents(owner)["key_hosting"])
+        result = await self.hosting(body)
+        self.assertEqual(result["model"], body["model"])
+        self.assertEqual(await self.hosting(body), result)
+        self.assertFalse((await self.send("auto/status"))["enabled"])
+        self.accounts.choose_model(owner, "different")
+        self.assertEqual(await self.hosting(body, 409), "heim_auto_line_changed")
+        self.assertEqual(self.accounts.line(owner)["model"], "different")
+        self.paid.assert_not_awaited()
+
+    async def test_renew_hosting_cannot_restore_withdrawn_missing_or_expired_lines(self):
+        body = self.previous_hosting()
+        owner = self.owner.account_id
+        body["credential"] = self.connect(120_000)
+        self.clock.pass_time(milliseconds=120_000)
+        self.assertEqual(await self.hosting(body, 409), "line_expired")
+        body["credential"] = self.connect()
+        with self.accounts._begin() as db:
+            db.execute(text("""UPDATE acct_consent SET withdrawn_ms=:now
+                WHERE account_id=:a AND document='key_hosting'"""), {"a": owner, "now": self.now()})
+        self.assertEqual(await self.hosting(body, 409), "key_hosting_revoked")
+        consent = await self.consent(credential=body["credential"])
+        self.assertEqual(await self.send("auto/enable", 409, **consent), "key_hosting_revoked")
+        self.accounts.drop_line(owner, withdraw_consent=True)
+        self.assertEqual(await self.hosting(body, 409), "line_expired")
+        self.assertFalse(self.accounts.consents(owner)["key_hosting"])
+        self.assertIsNone(self.accounts.line(owner))
+        self.paid.assert_not_awaited()
 
     async def test_independent_explicit_consent_original_session_nonce_and_clock(self):
         config = (await self.client.get("/public/v1/config")).json()["heim_circle"]

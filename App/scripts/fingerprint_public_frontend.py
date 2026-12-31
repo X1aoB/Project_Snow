@@ -22,6 +22,41 @@ from typing import Any
 
 FINGERPRINT_LENGTH = 16
 
+# Android APKs 12 and 13 restrict the separate, cold letter view
+# to their own bundled entry and dependencies. The cold view cannot load
+# a new external recovery script. Only this exact block gets a CSP hash
+# on the public app document. It never selects a URL from runtime input.
+ANDROID_LETTER_FALLBACK = """(() => {
+  if (window !== top || location.origin !== "https://snow.xiaob.dev" || location.pathname !== "/" ||
+      location.search || location.hash || typeof window.SnowNative?.postMessage !== "function") return;
+  let failed = false, started = false;
+  function recover() {
+    if (!failed || started || window.SnowPhone?.letterWorker !== true || window.SnowPhone.pendingBridge ||
+        typeof window.SnowNative?.postMessage !== "function") return;
+    started = true;
+    removeEventListener("snow:phone-sync", recover);
+    if (window.SnowPhone.accountLetters === true) {
+      import("/app.1f423f033ff39782.js").catch(() => {});
+      return;
+    }
+    const bin = document.createElement("div");
+    bin.hidden = bin.inert = true;
+    for (const id of ["build-update-banner", "build-update-copy", "apply-build-update", "dismiss-build-update"]) {
+      const control = document.createElement(id.endsWith("-update") ? "button" : "span");
+      control.id = id;
+      bin.append(control);
+    }
+    document.body.append(bin);
+    import("/app.d5b4db52fe7918f4.js").catch(() => {});
+  }
+  addEventListener("snow:phone-sync", recover);
+  addEventListener("error", event => {
+    if (event.target !== document.getElementById("snow-app-entry") || !event.target) return;
+    failed = true;
+    recover();
+  }, true);
+})();"""
+
 
 @dataclass(frozen=True)
 class Asset:
@@ -172,6 +207,9 @@ def fingerprint(app_root: Path) -> dict[str, Any]:
                 referenced_urls.add(old_url)
             elif new_url in document:
                 referenced_urls.add(old_url)
+        if relative_path == "public_frontend/index.html":
+            document = document.replace("<!-- snow-android-letter-fallback -->",
+                                        "<script>" + ANDROID_LETTER_FALLBACK + "</script>", 1)
         if changed:
             temporary = path.with_name(f".{path.name}.fingerprint.tmp")
             temporary.write_text(document, encoding="utf-8", newline="")

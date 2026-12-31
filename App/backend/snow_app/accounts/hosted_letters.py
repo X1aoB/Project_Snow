@@ -64,6 +64,7 @@ class Consent(StrictModel):
     nonce: str = Field(min_length=1, max_length=1024)
     notice_version: Literal["background-letter-cost-1"]
     accepted_cost_notice: StrictBool
+    replace_phone_ticket: StrictBool = False
 
 
 class ClockChange(StrictModel):
@@ -259,6 +260,11 @@ class BackgroundLetters:
                     or consent.model != line.model or consent.credential != "acct1." + line.line_id):
                 phone._fail()
             phone._advance(db, key, self.accounts.now())
+            if consent.replace_phone_ticket:
+                # Only the legacy Android sheet explicitly offers this switch.
+                # The nonce binds the previous revision. Check it first, then
+                # retire that session's ticket atomically with the new grant.
+                phone._advance(db, phone._hash("session", account, session.session_id), self.accounts.now())
             _pin(db, line)
             line = _line(db, self.settings, self.accounts, account, session.session_id, existing=True)
             if not line:

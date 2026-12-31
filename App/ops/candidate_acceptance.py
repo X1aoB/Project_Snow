@@ -145,9 +145,9 @@ def container_identity(colour: str, image: str, execute: Callable = run) -> dict
 
 
 PROFILE_210 = {
-    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "false",
+    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "true",
     "PUBLIC_HEIM_CIRCLE_V1": "true", "PUBLIC_HEIM_AUTO_V1": "true",
-    "PUBLIC_HEIM_AUTO_WORKER_V1": "false", "PUBLIC_WEATHER_V1": "true",
+    "PUBLIC_HEIM_AUTO_WORKER_V1": "true", "PUBLIC_WEATHER_V1": "true",
     "PUBLIC_WORLD_CIRCLE_V1": "true", "PUBLIC_WORLD_DIRECT_V1": "true",
     "PUBLIC_WORLD_REVIEW_V1": "false",
     "PUBLIC_IMAGE_INPUT_V1": "true", "PUBLIC_IMAGE_CHECK_V1": "true",

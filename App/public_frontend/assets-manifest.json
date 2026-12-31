@@ -603,6 +603,16 @@
       "required_html": false
     },
     {
+      "source": "public_frontend/ui/home-roster.js",
+      "public_url": "/ui/home-roster.js",
+      "dependencies": [
+        "/modules/character-stage/framing.mjs",
+        "/modules/native-ios.mjs",
+        "/ui/dom.js"
+      ],
+      "required_html": false
+    },
+    {
       "source": "public_frontend/ui/legal.js",
       "public_url": "/ui/legal.js",
       "dependencies": [
@@ -808,6 +818,7 @@
         "/modules/credential-retention.js",
         "/modules/hosted-phone.mjs",
         "/ui/dom.js",
+        "/ui/legal.js",
         "/ui/turnstile.js"
       ],
       "required_html": false
@@ -1266,6 +1277,7 @@
         "/ui/floor-plan.css",
         "/ui/floor-plan.js",
         "/ui/forms.css",
+        "/ui/home-roster.js",
         "/ui/map.js",
         "/ui/pages.js",
         "/ui/panels.css",

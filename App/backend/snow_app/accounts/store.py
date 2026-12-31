@@ -118,6 +118,27 @@ def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def hosted_line(db, account_id, session_id, now, version):
+    """Read public line metadata and the live hosting decision under the account lock."""
+    lock = " FOR UPDATE" if db.dialect.name == "postgresql" else ""
+    row = db.execute(text("""SELECT l.line_id,l.provider,l.model,l.expires_ms,l.retention
+        FROM acct_line l JOIN acct_session s ON s.account_id=l.account_id
+        WHERE l.account_id=:a AND l.expires_ms>:now AND s.session_id=:s AND s.expires_ms>:now""" + lock),
+        {"a": account_id, "s": session_id, "now": now}).mappings().first()
+    if not row:
+        return None, "line_expired"
+    decisions = db.execute(text("""SELECT version,accepted_ms,withdrawn_ms FROM acct_consent
+        WHERE account_id=:a AND document='key_hosting'""" + lock), {"a": account_id}).all()
+    current = next((d for d in decisions if d.version == version), None)
+    if current and current.withdrawn_ms is None:
+        return {**row, "accepted_ms": current.accepted_ms}, ""
+    # A previous version can be renewed only while its original authorization
+    # is still live. This path never clears a withdrawal or creates a new line.
+    if current is None and any(d.withdrawn_ms is None for d in decisions):
+        return dict(row), "key_hosting_required"
+    return None, "key_hosting_revoked"
+
+
 class AccountStore:
     def __init__(self, engine: Engine, keys: KeyRing, *, clock: Callable[[], datetime] | None = None,
                  invalidate_letters: Callable[[Connection, str], None] | None = None):
@@ -552,6 +573,42 @@ class AccountStore:
             row = self._rows(db, "SELECT line_id,provider,model,retention,expires_ms FROM acct_line "
                                  "WHERE account_id=:a AND expires_ms>:now", a=account_id, now=self.now_ms()).first()
         return dict(row) if row else None
+
+    def confirm_line_hosting(self, session, line_id, provider, expected_model, model, version):
+        """Confirm only key hosting. Preserve the existing line, key and expiry."""
+        from .hosted_letters import require_session
+
+        owner = session.account_id
+        with self._begin() as db:
+            login_until = require_session(db, self, session)
+            line, reason = hosted_line(db, owner, session.session_id, self.now_ms(), version)
+            if not line:
+                raise AccountError(reason)
+            if line["line_id"] != line_id or line["provider"] != provider:
+                raise AccountError("heim_auto_line_changed")
+            if line["model"] and line["model"] != model:
+                raise AccountError("heim_auto_line_changed")
+            if line["model"] != expected_model and not (
+                    not expected_model and not reason and line["model"] == model):
+                raise AccountError("heim_auto_line_changed")
+            now = self.now_ms()
+            if min(login_until, line["expires_ms"]) <= now:
+                raise AccountError("line_expired")
+            if not reason and line["model"]:
+                return line  # A lost reply must not rotate active grants or their schedules.
+            if reason:
+                self._rows(db, """INSERT INTO acct_consent (account_id,document,version,accepted_ms)
+                    VALUES (:a,'key_hosting',:v,:now)""", a=owner, v=version, now=now)
+            if not line["model"]:
+                written = db.execute(text("""UPDATE acct_line SET model=:model
+                    WHERE account_id=:a AND line_id=:id AND model='' AND expires_ms>:now"""),
+                    {"a": owner, "id": line_id, "now": now, "model": model})
+                if written.rowcount != 1:
+                    raise AccountError("heim_auto_line_changed")
+                line["model"] = model
+            if self._invalidate_letters:
+                self._invalidate_letters(db, owner)
+            return line
 
     def choose_model(self, account_id: str, model: str) -> None:
         with self._begin() as db:

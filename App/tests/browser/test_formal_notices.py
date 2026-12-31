@@ -54,7 +54,7 @@ def test_formal_notice_is_independent_and_persists_across_upgrade(visitor, site,
     assert "消息气泡" in archive.inner_text()
     assert not me.run(PROBLEMS)
     assert me.run("return JSON.parse(host.localPreferences.getItem(value))", READ).count(
-        "update:snow-2-1-0-release:2026-12-30T15:30:00+08:00") == 1
+        "update:snow-2-1-0-release:2026-12-31T11:30:00+08:00") == 1
     page.goto(site.origin + "/#home")
     page.reload()
     me.started()

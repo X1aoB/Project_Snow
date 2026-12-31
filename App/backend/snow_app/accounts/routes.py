@@ -8,7 +8,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import Field, StrictBool
+from pydantic import ConfigDict, Field, StrictBool
 
 from ..public_contracts import StrictModel
 from ..public_security import daily_ip_fingerprint, is_valid_anonymous_id, new_anonymous_id, subject_hash
@@ -126,6 +126,16 @@ class PasskeyRegisterRequest(StrictModel):
 class LineRequest(StrictModel):
     action: Literal["remove", "withdraw", "model"]
     model: str = Field(default="", max_length=160, pattern=_PLAIN)
+
+
+class HostingConfirmation(StrictModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    credential: str = Field(min_length=42, max_length=42, repr=False)
+    provider: str = Field(min_length=1, max_length=24, pattern=_PLAIN)
+    expected_model: str = Field(max_length=160, pattern=_PLAIN, repr=False)
+    model: str = Field(max_length=160, pattern=_PLAIN, repr=False)
+    accepted_key_hosting: str = Field(max_length=32)
+    confirmed: StrictBool
 
 
 class EmptyRequest(StrictModel):
@@ -504,6 +514,35 @@ def install_account_routes(app: FastAPI, settings, gate: AccountGate, async_stor
         else:
             await run(accounts.drop_line, session.account_id, withdraw_consent=payload.action == "withdraw")
         return {"line": line_view(await run(accounts.line, session.account_id))}
+
+    @app.post(PREFIX + "/line/hosting")
+    async def confirm_hosting(request: Request, payload: HostingConfirmation) -> dict:
+        from ..model_catalogue import incompatible_model
+        from ..public_subscription import PROVIDER as SUBSCRIPTION
+
+        session = signed_in(request)
+        if session.closing or request.headers.getlist("X-Snow-Record-Session") != [session.session_id]:
+            raise problem("record_session_changed", 409)
+        if request.query_params or "X-Snow-Recovery-Only" in request.headers:
+            raise problem("invalid_request")
+        if not payload.confirmed:
+            raise problem("agreement_required")
+        check_documents({"key_hosting": payload.accepted_key_hosting}, ("key_hosting",))
+        line_id = payload.credential.removeprefix(LINE_PREFIX)
+        if not re.fullmatch(_ID, line_id):
+            raise problem("invalid_request")
+        if payload.provider == SUBSCRIPTION or payload.provider not in settings.enabled_providers:
+            raise problem("provider_not_enabled", 409)
+        if not payload.model.strip():
+            raise problem("line_model_required", 409)
+        if payload.model != payload.model.strip() or incompatible_model(payload.model):
+            raise problem("model_not_chat")
+        try:
+            saved = await run(accounts.confirm_line_hosting, session, line_id, payload.provider,
+                              payload.expected_model, payload.model, DOCUMENTS["key_hosting"])
+        except AccountError as exc:
+            raise problem(exc.code, 409) from None
+        return {"line": line_view(saved), "accepted_key_hosting": DOCUMENTS["key_hosting"]}
 
     @app.post(PREFIX + "/close")
     async def close(request: Request, payload: EmptyRequest) -> dict:

@@ -52,6 +52,9 @@ def identify(files: dict[str, bytes]) -> str:
     # Installer routes require the current gateway. Never pair them with a
     # rollback Caddyfile, even if the mixed files have been resealed.
     pin = _test_package(files["access.caddy"])
+    if files == release_access.render(infra, sticker, secret, audience=release_access.Audience.PUBLIC,
+                                      formal=True, installers_210=True, android_letters=True, windows_test_210=pin):
+        return release_access.Audience.PUBLIC.value
     for audience in release_access.Audience:
         if files == release_access.render(
                 infra, sticker, secret, audience=audience, formal=True, installers_210=True,

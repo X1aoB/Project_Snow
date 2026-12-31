@@ -14,6 +14,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,6 +30,7 @@ from backend.snow_app.accounts.runtime import create_local_schema
 from backend.snow_app.config import Settings
 from backend.snow_app.group_generation import GroupSources
 from backend.snow_app.public_main import create_app
+from ops.release_access import android_letter_policy
 from scripts.prepare_ci_runtime import load_registry, write_character_views
 from scripts.serve_communicator_200 import production_policy
 from tests.group_fixtures import Sources
@@ -39,6 +41,7 @@ from tests.test_voice_draw import FakeBailian
 KEY = "sk-synthetic-browser-tests-only"
 VOICE_KEY = "sk-synthetic-bailian-voices-only"
 POLICY = production_policy()
+DOCUMENT_POLICY = android_letter_policy((Path(__file__).resolve().parents[2] / "infra/Caddyfile").read_bytes())
 NAMES = {row["display_name"]: row["character_id"] for row in load_registry()["characters"]}
 LIFU, MIYA, FENNI = NAMES["里芙"], NAMES["米娅"], NAMES["芬妮"]
 GROUP_FEATURES = ("mentions", "quote", "stickers", "topic", "invite", "shared_memory", "proactive", "gathering_tools", "continue_chat", "group_profile", "unread_time")
@@ -103,7 +106,9 @@ class Site:
     async def _in_front(request, call_next):
         request.state.local_preview_byok = request.url.path == "/public/v1/byok/session"  # no human check
         response = await call_next(request)
-        response.headers["Content-Security-Policy"] = POLICY
+        document = request.method in ("GET", "HEAD") and request.url.path in ("/", "/index.html") and (
+            response.status_code == 200 and response.headers.get("content-type", "").startswith("text/html"))
+        response.headers["Content-Security-Policy"] = DOCUMENT_POLICY if document else POLICY
         return response
 
     async def _chat(self, request, subject, provider, api_key, *, gate_reserved=False, v2_context=None):

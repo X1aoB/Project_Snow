@@ -56,7 +56,8 @@ def test_isolated_210_build_matches_api_assets_and_head_but_cannot_be_signed_as_
     monkeypatch.setenv("PUBLIC_WORLD_CIRCLE_V1", "false")
     monkeypatch.setenv("PUBLIC_WORLD_DIRECT_V1", "false")
     monkeypatch.setenv("PUBLIC_WORLD_REVIEW_V1", "true")
-    monkeypatch.setenv("PUBLIC_BACKGROUND_LETTERS_ENABLED", "true")
+    monkeypatch.setenv("PUBLIC_BACKGROUND_LETTERS_ENABLED", "false")
+    monkeypatch.setenv("PUBLIC_HEIM_AUTO_WORKER_V1", "false")
     monkeypatch.setenv("PUBLIC_APP_VERSION", "9.9.9")
     version = "2.1.0"
     target = tmp_path / "preview"
@@ -71,10 +72,11 @@ def test_isolated_210_build_matches_api_assets_and_head_but_cannot_be_signed_as_
     assert (target / "public-ui/public_frontend/ui/world-owner.js").is_file()
     assert not (target / "public-ui/backend").exists()
     assert {p.name for p in target.iterdir()} == {"public-ui", "ui-assets.json", "api.env", "candidate.json"}
-    assert "PUBLIC_APP_VERSION=2.1.0" in (target / "api.env").read_text().splitlines()
-    assert {"PUBLIC_HEIM_CIRCLE_V1=true", "PUBLIC_HEIM_AUTO_V1=true", "PUBLIC_HEIM_AUTO_WORKER_V1=false",
+    lines = set((target / "api.env").read_text().splitlines())
+    assert "PUBLIC_APP_VERSION=2.1.0" in lines
+    assert {"PUBLIC_HEIM_CIRCLE_V1=true", "PUBLIC_HEIM_AUTO_V1=true", "PUBLIC_HEIM_AUTO_WORKER_V1=true",
             "PUBLIC_WEATHER_V1=true", "PUBLIC_WORLD_CIRCLE_V1=true", "PUBLIC_WORLD_DIRECT_V1=true",
-            "PUBLIC_WORLD_REVIEW_V1=false"} <= set((target / "api.env").read_text().splitlines())
+            "PUBLIC_WORLD_REVIEW_V1=false", "PUBLIC_BACKGROUND_LETTERS_ENABLED=true"} <= lines
     with pytest.raises(ValueError, match="unused"):
         candidate.build(target)
     with pytest.raises(ValueError, match="differs from the trusted source"):

@@ -33,6 +33,36 @@ INSTALLERS_210 = (
 FILMS = ("/official/media/film/720p.mp4", "/official/media/film/1080p.mp4")
 POSTER = "/official/media/film/poster.webp"
 
+# Hash of the small, fixed fallback in the production HTML. Keep the global
+# policy intact, including on every API, owner, privacy and download route.
+ANDROID_LETTER_HASH = "sha256-8KK6u38OqVAp35TCxzZlb6+2PV8B/2jL70KAXNijh4k="
+
+
+def android_letter_policy(gateway: bytes) -> str:
+    prefix = 'Content-Security-Policy "'
+    [policy] = [line.strip()[len(prefix):-1] for line in gateway.decode().splitlines()
+                if line.strip().startswith(prefix) and line.endswith('"')]
+    if policy.count("script-src 'self' ") != 1:
+        raise ValueError("Unexpected application script policy")
+    return policy.replace("script-src 'self' ", f"script-src 'self' '{ANDROID_LETTER_HASH}' ")
+
+
+def _android_documents(gateway: bytes) -> str:
+    return """@android_letter_document {
+    method GET HEAD
+    path / /index.html
+}
+header @android_letter_document {
+    Content-Security-Policy "__DOCUMENT_POLICY__"
+    match {
+        status 200
+        header Content-Type text/html
+        header Content-Type text/html;*
+    }
+}
+""".replace("__DOCUMENT_POLICY__", android_letter_policy(gateway))
+
+
 # The outer deferred handler runs last on the way out, after the default
 # noindex header. Match the original target, before any route can rewrite it.
 PUBLIC_DOCUMENTS = """@indexable_document {
@@ -146,7 +176,7 @@ respond @restricted 404
 
 
 def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, formal: bool = False,
-           legacy_public: bool = False, installers_210: bool = False,
+           legacy_public: bool = False, installers_210: bool = False, android_letters: bool = False,
            windows_test_210: WindowsTest210 | None = None) -> dict[str, bytes]:
     """Produce root-only files in memory. Reproduce old public seals for rollback only.
 
@@ -166,6 +196,8 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, form
         raise ValueError("Invalid legacy public profile")
     if type(installers_210) is not bool or (installers_210 and (not formal or legacy_public)):
         raise ValueError("Invalid 2.1.0 installer profile")
+    if type(android_letters) is not bool or (android_letters and (audience is not Audience.PUBLIC or not installers_210)):
+        raise ValueError("Invalid Android letter fallback profile")
     if windows_test_210 is not None and (type(windows_test_210) is not WindowsTest210 or not installers_210):
         raise ValueError("Invalid Windows test profile")
     template = (infra / "owner-access.caddy").read_text(encoding="utf-8")
@@ -190,6 +222,8 @@ def render(infra: Path, sticker: bytes, secret: str, *, audience: Audience, form
         policy = _formal(policy)
     if installers_210:
         policy = _installers_210(policy, windows_test_210)
+    if android_letters:
+        policy = _android_documents(files["Caddyfile"]) + policy
     files["access.caddy"] = policy.encode()
     seals = json.loads(files["sealed.json"])
     seals["access.caddy"] = sha256(files["access.caddy"]).hexdigest()

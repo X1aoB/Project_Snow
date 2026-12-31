@@ -7249,7 +7249,12 @@ function syncVoiceAsk() {
   button.disabled = !offered || globalRequestBusy() || !state.writerOwned;
   button.setAttribute("aria-pressed", String(Boolean(state.voiceAsk)));
   button.title = state.voiceAsk ? "下条用语音回复，点击取消" : "下条用语音回复";
-  button.querySelector("span").textContent = state.voiceAsk ? "已选语音" : "语音回复";
+  // Keep each two-character word intact even if WebView scales the glyphs
+  // independently of CSS lengths. Compact photo tools stack these two words.
+  const label = button.querySelector("span"), words = state.voiceAsk ? ["已选", "语音"] : ["语音", "回复"];
+  if (!label.childElementCount || label.textContent !== words.join("")) {
+    label.replaceChildren(...words.map(word => Object.assign(document.createElement("span"), { textContent: word })));
+  }
   button.setAttribute("aria-label", button.title);
 }
 function wantsVoice(blocks) {
@@ -8669,11 +8674,10 @@ window.addEventListener("pagehide", event => {
 
 const WELCOME_KEY = "project-snow-public:welcome:2";
 // 按需加载的页面只通过这个对象使用引擎。
-const host = {
-  foreground, inboxBubbles, readingRoom, persistUnread, notifyMessage, readReceipt,
-  nativeNotifications: ios.available ? enabled => ios.notifications(enabled) : null,
-  notificationState: () => ios.notificationState?.(), noticeControls: ios.available ? ios.noticeControls : null,
-  phoneLetters: phonePage() && !location.search && typeof window.SnowPhone.letterAllowed === "function" ? {
+// The foreground bridge on a network-only update may arrive after module
+// evaluation (Android WebView 91). Keep a single scope and expose it only
+// after the installed app has supplied the real capability.
+const deviceLetterAccess = {
     scope: phoneScope, commit: saveProactiveMessage, account: readAccount, refreshDay: refreshLetterDay, accountActive: false,
     acquireWriter, openDB,
     idle: () => !writerReleasePending && !reloadingHistory && !composingFields.size && !groupsRuntime?.unresolved,
@@ -8681,7 +8685,15 @@ const host = {
     current: () => !leavingSpace && !writerTakeover && !state.changingAccount && !state.staleProactiveWorld &&
       statePackageOrder(state.worldPackage).scheduleDate === localDayKey(),
     effort: () => subscriptionReasoningPayload().reasoning_effort
-  } : null,
+};
+const host = {
+  foreground, inboxBubbles, readingRoom, persistUnread, notifyMessage, readReceipt,
+  nativeNotifications: ios.available ? enabled => ios.notifications(enabled) : null,
+  notificationState: () => ios.notificationState?.(), noticeControls: ios.available ? ios.noticeControls : null,
+  get phoneLetters() {
+    return phonePage() && !location.search && typeof window.SnowPhone.letterAllowed === "function"
+      ? deviceLetterAccess : null;
+  },
   wardrobe: () => wardrobe, openWardrobe, homePortrait, hasActivities, openActivities, operationReceipt,
   activityBook: () => activityJournal?.readBook(host),
   clearActivities: streams => activityJournal?.clearActivities(host, streams),

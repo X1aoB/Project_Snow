@@ -1,5 +1,5 @@
 // 接通线路背后的请求：换凭证、拿型号、断开。界面在 connect.js 和 pages.js。
-import { h, sheet } from "/ui/dom.js";
+import { ask, h, sheet, toast } from "/ui/dom.js";
 import { humanToken } from "/ui/turnstile.js";
 import { revokeBeforeIssue, revokeCredential } from "/modules/credential-retention.js";
 
@@ -8,6 +8,64 @@ export const FIRST = ["deepseek", "dashscope", "zhipu", "moonshot"];
 export const KEEP = [["tab", "只这一次"], ["2h", "2 小时"], ["24h", "1 天"], ["3d", "3 天"], ["7d", "7 天"], ["30d", "30 天"]];
 export const initialTerm = (policy, signedIn) => signedIn && policy?.options.includes("30d") ? "30d" : policy?.options.includes("7d") ? "7d" : "tab";
 export const providerName = (host, id) => NAMES[id] || host.state.config?.providers?.find(item => item.provider_id === id)?.display_name || id;
+
+// Reuse a valid account handle. Never request the original key, renew its
+// lifetime, or turn a document acknowledgement into a paid grant.
+const hostingVersion = "2026-12-30";
+const reviewing = new WeakSet();
+export function needsHostingReview(host) {
+  const { account, credential, model } = host.state;
+  return !!(account?.signed_in && credential?.startsWith(host.constants.ACCOUNT_LINE) &&
+    (account.accepted?.key_hosting === false || account.line?.model === "" && model));
+}
+
+export async function reviewHosting(host, visible) {
+  if (reviewing.has(host) || !needsHostingReview(host) || !visible()) return;
+  const { state } = host, { credential, provider, model, account } = state;
+  const { session_id: session, line } = account;
+  const matches = item => item?.credential === credential && item.provider === provider &&
+    item.expires_ms === line?.expires_ms && item.expires_ms > Date.now();
+  const current = () => state.account?.session_id === session && state.credential === credential &&
+    state.provider === provider && state.model === model && matches(state.account.line) &&
+    state.account.line.model === line.model && state.account.documents?.key_hosting === hostingVersion;
+  reviewing.add(host);
+  try {
+    if (!session || !current() || !model || line.model && line.model !== model) {
+      await host.loadAccount();
+      toast("线路、型号或托管说明已更新，请核对后再确认。");
+      return;
+    }
+    const ok = await ask({ title: "确认当前线路托管？",
+      body: [h("p", {}, "当前线路　", h("bdi", {}, providerName(host, provider) + " · " + model)),
+        h("p", {}, "继续使用账号里加密保存的 API Key，保留原到期时间。", !line.model && "将把当前型号保存到这条线路。"),
+        h("p", {}, "请阅读", h("button.link", { onclick: () => void import("/ui/legal.js").then(m => m.openDocument("key_hosting")) },
+          "《API Key 托管说明》"), "。确认托管不会调用模型。后台来信和海姆圈自动互动仍需分别确认费用。")],
+      action: "同意并确认托管", cancel: "暂不确认" });
+    if (!ok || !visible()) return;
+    if (!current()) return toast("账号或线路已变化，请重新核对。");
+    const result = await host.v2("/account/line/hosting", {
+      method: "POST", cache: "no-store", redirect: "error", timeoutMs: 10000,
+      headers: { "X-Snow-Record-Session": session },
+      body: JSON.stringify({ credential, provider, expected_model: line.model, model,
+        accepted_key_hosting: hostingVersion, confirmed: true })
+    });
+    if (!current()) return;
+    if (result?.accepted_key_hosting !== hostingVersion || !matches(result.line) || result.line.model !== model)
+      throw Error("invalid_response");
+    const updated = await host.loadAccount();
+    if (updated?.session_id !== session || state.credential !== credential) return;
+    if (!updated.accepted?.key_hosting || !matches(updated.line) || updated.line.model !== model)
+      return toast("尚未核对到确认结果，请刷新线路状态。");
+    toast("托管已确认。需要使用的功能请单独开启。");
+  } catch (error) {
+    if (state.account?.session_id !== session || state.credential !== credential) return;
+    if (["record_session_changed", "line_expired", "heim_auto_line_changed", "key_hosting_revoked"].includes(error.message))
+      await host.loadAccount();
+    toast(error.message === "line_expired" ? "线路已过期，请重新接通。" :
+      error.message === "agreement_required" ? "托管说明已更新，请重新打开应用后阅读。" :
+      "未能确认当前线路托管，请核对登录、线路和型号后重试。");
+  } finally { reviewing.delete(host); }
+}
 
 // Help with an existing key inside the app. No navigation, credentials or
 // dismissal of a form underneath the guide, including an unsaved relay draft.

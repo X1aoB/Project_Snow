@@ -1,7 +1,7 @@
 // 设置、用量和收藏夹的外框，以及几页简单的设置。重一点的页面各有自己的文件，点到才加载。
 import { h, icon, loadOptionalModule, ask, sheet, toast, segmented, loadStyles, dayLabel } from "/ui/dom.js";
 import { door, empty, face, group, row, toggle } from "/ui/parts.js";
-import { closeLine, hostedPhone, KEEP, localPhone, localPhoneReady, phoneLetters, providerName, useModel } from "/ui/line.js";
+import { closeLine, hostedPhone, KEEP, localPhone, localPhoneReady, needsHostingReview, phoneLetters, providerName, reviewHosting, useModel } from "/ui/line.js";
 import { loadFeed, markUpdateRead, published } from "/ui/feed.js";
 import { credit } from "/ui/circle-weather.js";
 import { documentTitle, openDocument } from "/ui/legal.js";
@@ -32,11 +32,12 @@ function accountLetterControl(host) {
   const { flag, mark } = pending(note);
   note.refresh = () => paint(host.background.view());
   const retry = h("button.btn.sm", { hidden: true, onclick: () => void check() }, "重新检查");
-  const confirm = ({ provider, model }) => box.isConnected && ask({
+  const confirm = ({ provider, model, replaceTicket }) => box.isConnected && ask({
     title: "允许后台主动来信？",
     body: [
       h("p", {}, "将使用　", h("bdi", {}, `${providerName(host, provider)} · ${model}`)),
       h("p", {}, "每封可能产生模型费用，关闭应用后仍会按计划调用。"),
+      replaceTicket && h("p", {}, "开启时会先停止这台手机原有的短时托管来信。此版本可在重新打开应用后收信。"),
       h("p", {}, "每 2 小时至多 3 封，至少相隔 30 分钟，遵守免打扰时段。来信在账号收件箱加密保留 30 天。"),
       h("p", {}, "确认一次后持续到你在这里关闭，或登录、线路授权失效。系统通知需单独开启。")],
     action: "确认费用并开启", cancel: "先不开"
@@ -55,8 +56,9 @@ function accountLetterControl(host) {
   let request = 0;
   function paint(info) {
     const canStop = info.enabled || info.pendingStop;
+    const review = needsHostingReview(host);
     button.show(canStop);
-    button.disabled = info.changing || !host.state.writerOwned || (!canStop && (!info.known || !info.canStart));
+    button.disabled = info.changing || !host.state.writerOwned || (!canStop && (review || !info.known || !info.canStart));
     retry.hidden = info.known && info.available && !info.pendingStop;
     mark(info.pendingStop ? "关闭待同步" : !info.known && "待核对");
     note.textContent = info.pendingStop ? "上次关闭尚未确认，线路仍可能产生费用。请联网后核对或再次关闭。"
@@ -64,6 +66,8 @@ function accountLetterControl(host) {
       : info.enabled ? `${providerName(host, info.provider)} · ${info.model}。${info.available ?
         "关闭应用后仍会按计划来信，每封可能产生费用。" : "暂时无法确认后台运行状态，授权仍有效，仍可能产生费用。"}关闭此开关可撤销账号授权。`
       : !writingOn(host) ? "请先在「聊天」中打开「她们主动发消息」。"
+      : host.state.account?.line && !host.state.model ? "请先为账号里的线路选择对话型号。"
+      : review ? "请先确认上方的线路托管说明，再单独开启后台来信。"
       : !info.available ? "后台来信服务暂不可用。你仍可以正常聊天。"
       : !info.canStart ? "使用已登录的账号托管线路，选好型号后可开启。"
       : "关闭应用后仍会按计划来信。首次开启需确认费用，无需开启云记录。";
@@ -258,7 +262,14 @@ async function linePage(host, redraw) {
       } }, "断开") : null),
     !ready && !demo ? group("只有手机也能用", row("用自己的 API Key 无需配对电脑",
       "选择对应的服务商，填入 Key 并选好模型。在「消息」里找一位少女聊一句，收到回复后再开群聊或小聚。")) : null,
-    unfinished ? group("还没有选择型号", row(where[0], "已按接通时的选择保留线路。可点「断开」撤销。")) : null,
+    unfinished ? group("还没有选择型号", row(where[0], "已按接通时的选择保留线路。可点「断开」撤销。",
+      hosted ? h("button.btn.sm", { onclick: () => void openModels(host, redraw) }, "选择型号") : null)) : null,
+    ready && needsHostingReview(host) ? group("账号线路托管", row("请确认托管说明",
+      "无需重填 Key，不延长保存期限。后台来信和海姆圈自动互动各自确认费用。",
+      h("button.btn.sm", { onclick: event => {
+        const button = event.currentTarget;
+        void reviewHosting(host, () => button.isConnected && !button.closest("[hidden]"));
+      } }, "确认线路托管"))) : null,
     nativeLetters ? group("设备来信", deviceLetterControl(host),
       door("她们主动发消息", writingOn(host) ? "开 · 聊天设置" : "关 · 聊天设置", () => host.go("page", "chat"))) : null,
     host.background && !demo && signedIn(host) && (hosted || state.account?.line || !phone && !nativeLetters) ?

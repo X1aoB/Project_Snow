@@ -17,10 +17,10 @@ APP = Path(__file__).resolve().parents[1]
 VERSION = "2.1.0"
 HEAD = "20261230_0030"
 SWITCHES = {
-    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "false",
+    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "true",
     "PUBLIC_HEIM_CIRCLE_V1": "true",
     "PUBLIC_HEIM_AUTO_V1": "true",
-    "PUBLIC_HEIM_AUTO_WORKER_V1": "false",
+    "PUBLIC_HEIM_AUTO_WORKER_V1": "true",
     "PUBLIC_WEATHER_V1": "true",
     "PUBLIC_WORLD_CIRCLE_V1": "true",
     "PUBLIC_WORLD_DIRECT_V1": "true",
@@ -85,10 +85,13 @@ def probe():
                 and config["privacy_policy"]["effective_at"] == "2026-12-30", "contract drift")
         require(config["accounts"]["enabled"] and config["heim_circle"]["enabled"]
                 and config["heim_circle"]["auto_enabled"] is True
+                and config["heim_circle"]["auto_notice_version"] == "heim-auto-v1"
                 and config["heim_circle"]["weather_enabled"] is True and config["heim_circle"]["cities"]
-                and config["heim_circle"]["worker_enabled"] is False
+                and config["heim_circle"]["worker_enabled"] is True
                 and config["world_circle"] == {"enabled": True, "direct_publish": True}
-                and not config["proactive_messages"]["letters"]["background"]["enabled"]
+                and config["proactive_messages"]["letters"]["background"] == {
+                    "enabled": True, "notice_version": "background-letter-cost-1", "inbox": True,
+                }
                 and config["image_input"] == {"enabled": True, "check": True, "version": 1}, "feature drift")
         print(json.dumps({"frontend": build["frontend"], "pillow": pillow, "migration_head": HEAD,
                           "privacy_policy": config["privacy_policy"]}))

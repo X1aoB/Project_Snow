@@ -12,10 +12,10 @@ from tests.test_dialogue_deployment import BASE_SETTINGS, build, builder, settin
 
 FLAGS = Path(__file__).resolve().parents[1] / "ops/candidate-flags"
 NEW = {
-    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "false",
+    "PUBLIC_BACKGROUND_LETTERS_ENABLED": "true",
     "PUBLIC_HEIM_CIRCLE_V1": "true",
     "PUBLIC_HEIM_AUTO_V1": "true",
-    "PUBLIC_HEIM_AUTO_WORKER_V1": "false",
+    "PUBLIC_HEIM_AUTO_WORKER_V1": "true",
     "PUBLIC_WEATHER_V1": "true",
     "PUBLIC_WORLD_CIRCLE_V1": "true",
     "PUBLIC_WORLD_DIRECT_V1": "true",
@@ -54,9 +54,9 @@ def test_candidate_template_and_frozen_snapshot_read_back_without_implicit_opt_i
     current = application(frozen)
     assert current.heim_circle_v1 and current.world_circle_v1 and current.world_direct_v1
     assert not current.world_review_v1 and not current.world_filter_path and not current.world_filter_sha256
-    assert current.heim_auto_v1 and current.weather_v1 and not current.heim_auto_worker_v1
+    assert current.heim_auto_v1 and current.weather_v1 and current.heim_auto_worker_v1
     assert current.image_input_v1 and current.image_check_enabled
-    assert not background(current)["enabled"]
+    assert background(current) == {"enabled": True, "notice_version": "background-letter-cost-1", "inbox": True}
     result, again = build(builder, source=frozen)
     assert result.returncode == 0 and again == frozen
 
@@ -66,9 +66,9 @@ def test_candidate_template_and_frozen_snapshot_read_back_without_implicit_opt_i
     alternate = application(changed)
     assert not alternate.heim_circle_v1 and not alternate.world_circle_v1 and not alternate.world_direct_v1
     assert alternate.world_review_v1
-    assert alternate.heim_auto_worker_v1 and not (alternate.heim_auto_v1 or alternate.weather_v1)
+    assert not (alternate.heim_auto_worker_v1 or alternate.heim_auto_v1 or alternate.weather_v1)
     assert not alternate.image_input_v1 and not alternate.image_check_v1
-    assert background(alternate)["enabled"]
+    assert not background(alternate)["enabled"]
 
 
 @pytest.mark.parametrize("key", NEW)
